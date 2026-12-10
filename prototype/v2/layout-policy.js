@@ -1,0 +1,2 @@
+"use strict";
+(function(root){function bankCount(width,strip,gap,total){if(!Number.isFinite(width)||!Number.isFinite(strip)||strip<=0||!Number.isFinite(gap)||gap<0||!Number.isInteger(total)||total<=0)return 0;return Math.max(1,Math.min(total,Math.floor((Math.max(0,width)+gap)/(strip+gap))))}const api={bankCount};if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.ArSonLayout=api})(typeof globalThis!=="undefined"?globalThis:this);

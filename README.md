@@ -13,7 +13,7 @@ ArSonPlay turns an Android phone and USB audio interface into a local digital mi
 - [Research and benchmark](docs/RESEARCH.md) — source evidence, reference observations and open questions.
 - [Figma V2 editable screen board](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=11-2) · [MIX](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=11-708) · [YouTube workspace](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=12-2709).
 
-V2 supersedes V1's narrow channel layout. The old [V1 web prototype](prototype/index.html) and [layout contract](docs/MOBILE_LAYOUT_CONTRACT.md) remain historical, not the Android implementation specification. Original [asset provenance](prototype/asset-provenance.json) remains valid; do not redraw approved assets for production. Original Silver fader, V9 keys and graphite source texture are now present in Figma; V3 wordmark remains a visual candidate; navigation now uses the owner-pasted FLUX hardware faces, not the rejected generated caps. Demo levels are not live audio.
+V2 supersedes V1's narrow channel layout. The old [V1 web prototype](prototype/index.html) and [layout contract](docs/MOBILE_LAYOUT_CONTRACT.md) remain historical, not the Android implementation specification. Original [asset provenance](prototype/asset-provenance.json) remains valid; do not redraw approved assets for production. Original Silver fader, V9 keys and graphite source texture are now present in Figma; V3 wordmark remains a visual candidate; navigation uses the owner-pasted Silver/Green and contextual color artwork; all logical strips are stereo with 102dp body + 6dp gap, 7+MAIN at 873×393. Demo levels are not live audio.
 
 ## Engineering principle
 
@@ -26,3 +26,5 @@ One authoritative engine; UI never owns audio state. First prove real USB duplex
 - [V3 raster assets](prototype/assets/hardware-v3) · [Figma asset masters](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=28-5238).
 
 - [Owner-reference FLUX key assets](prototype/assets/hardware-flux) · [Exact Figma source and export masters](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=34-5192).
+
+- [Current stereo hardware PNGs](prototype/assets/hardware-stereo) · [Figma hardware masters](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=44-5757). Earlier FLUX assets are historical only.

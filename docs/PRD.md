@@ -7,7 +7,7 @@ A smartphone is the audio processor, not merely a network remote. Primary users:
 
 ## 2. Jobs to be done
 - Connect class-compliant USB interface via OTG/USB-C (powered hub when necessary); choose input/output; verify actual route; hear a dry mic with low latency and add FX.
-- Mix two vocals and stereo music, control mute, solo, trim, pan, faders, FX sends and master; change view without dropping audio.
+- Every logical mixer channel is stereo (L/R with one linked fader and independent meters); mono hardware sources can be explicitly mapped to both lanes without claiming a physical stereo input. Mix two vocals and stereo music, control mute, solo, trim, pan, faders, FX sends and master; change view without dropping audio.
 - Play a local track or supported embedded YouTube video with independent volume; retain visible player while YouTube plays. For YouTube control-only path, distinguish volume from PCM DSP and master bus.
 - Edit a selected channel in full landscape workspace; adjust EQ/comp/gate directly; return to mixer in one action.
 - Save/recall session and presets, preserve valid user configuration across app restart and device reconnect; review actual I/O status and resolve faults without resetting mix.
@@ -31,7 +31,7 @@ M1 is a narrow proof, not public release. M2 is minimum professional FIELD candi
 
 ## 4. GUI / UX
 Soundcraft reference: [phone demo](https://www.soundcraft.com/ui24-software-demo/phone.html), [official demo page](https://www.soundcraft.com/ui24demo/). Figma [V2 board](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=11-2). Screen content uses logical dp, not raw hardware pixels.
-- Landscape-first at available 873×393 dp; 74dp example strip pitch, 116dp fixed master; 10 strips + MAIN at that width; 8 with 165dp bus selector. Fit actual insets; horizontal bank/scroll, no forced squeezing. Wide view test 960×432, narrow 640×360, portrait 360/393/412dp with fewer channels and pinned master; preserve selection and audio.
+- Landscape-first at available 873×393 dp; 102dp stereo strip body + 6dp separation (108dp pitch), 116dp fixed master; 7 strips + MAIN at that width; 5 with 165dp bus selector. Fit actual insets; horizontal bank/scroll, no forced squeezing. Wide view test 960×432, narrow 640×360, portrait 360/393/412dp with fewer channels and pinned master; preserve selection and audio.
 - Main fader owns almost all vertical real estate. 44–48dp compact command rail, narrow footer. Visual cap can be small while drag region is broad. Aim 48dp nonoverlapping controls where practical. Compact M/S legend is a state indicator; select channel for accessible explicit action. Test touch with real fingers, multitouch and font scaling, not just screenshot. Don't claim 48dp on tiny V2 graphic.
 - Shared channel deck changes parameter context: MIX fader, GAIN digital trim, AUX/FX selected send. Clearly distinguish modes by colors, labels and values. Meters show actual signal tap. MAIN stays pinned in mixing views. Full editor takes rest of screen. Live gain and routing never conflated with hardware preamp capability.
 - YouTube mode keeps player visible and meaningful controls (at least 200×200 CSS px), independent volume 0–100, no simulated PCM meter. Native master labeled DSP bus, not global YouTube master. Full editor while YouTube plays only if compliant visible split; otherwise offer pause and return. Local PCM may play throughout editor/rotation.
