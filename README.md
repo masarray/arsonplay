@@ -18,3 +18,7 @@ V2 supersedes V1's narrow channel layout. The old [V1 web prototype](prototype/i
 ## Engineering principle
 
 One authoritative engine; UI never owns audio state. First prove real USB duplex monitoring and player coexistence, then expand DSP/routing. Preserve valid user settings. Recover gracefully from route failure; don't silently substitute inputs or claim inaccessible hardware features. Keep desktop ArSonMix unchanged.
+
+## V2 hardware visual correction
+- [Original-hardware visual prototype](prototype/v2/index.html) (open local clone; visual demo only).
+- [V51 meter and original PNG visual contract](docs/HARDWARE_VISUAL_CONTRACT.md).
