@@ -13,12 +13,14 @@ ArSonPlay turns an Android phone and USB audio interface into a local digital mi
 - [Research and benchmark](docs/RESEARCH.md) — source evidence, reference observations and open questions.
 - [Figma V2 editable screen board](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=11-2) · [MIX](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=11-708) · [YouTube workspace](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=12-2709).
 
-V2 supersedes V1's narrow channel layout. The old [V1 web prototype](prototype/index.html) and [layout contract](docs/MOBILE_LAYOUT_CONTRACT.md) remain historical, not the Android implementation specification. Original [asset provenance](prototype/asset-provenance.json) remains valid; do not redraw approved assets for production. The editable V2 material is provisional, not byte-identical to original artwork; transfer the approved PNGs/textures before visual acceptance. Demo levels are not live audio.
+V2 supersedes V1's narrow channel layout. The old [V1 web prototype](prototype/index.html) and [layout contract](docs/MOBILE_LAYOUT_CONTRACT.md) remain historical, not the Android implementation specification. Original [asset provenance](prototype/asset-provenance.json) remains valid; do not redraw approved assets for production. Original Silver fader, V9 keys and graphite source texture are now present in Figma; V3 wordmark and navigation raster assets are visual candidates pending owner approval. Demo levels are not live audio.
 
 ## Engineering principle
 
 One authoritative engine; UI never owns audio state. First prove real USB duplex monitoring and player coexistence, then expand DSP/routing. Preserve valid user settings. Recover gracefully from route failure; don't silently substitute inputs or claim inaccessible hardware features. Keep desktop ArSonMix unchanged.
 
-## V2 hardware visual correction
+## V3 hardware visual correction
 - [Original-hardware visual prototype](prototype/v2/index.html) (open local clone; visual demo only).
 - [V51 meter and original PNG visual contract](docs/HARDWARE_VISUAL_CONTRACT.md).
+
+- [V3 raster assets](prototype/assets/hardware-v3) · [Figma asset masters](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=28-5238).
