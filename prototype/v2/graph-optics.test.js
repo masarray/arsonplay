@@ -1,0 +1,5 @@
+"use strict";const a=require("node:assert/strict"),O=require("./graph-optics.js");
+const f=O.focus(["T","R"],"T");a.equal(f.level("T"),.64);f.press("R");a.equal(f.active("R"),true);a.ok(f.step(0));a.ok(f.level("R")>0&&f.level("R")<1);for(let t=16;t<600;t+=16)f.step(t);a.equal(f.level("R"),1);a.equal(f.level("T"),0);f.release();for(let t=600;t<1500;t+=16)f.step(t);a.equal(f.level("R"),.64);a.equal(f.step(1516),false);f.hover("T");for(let t=1532;t<2100;t+=16)f.step(t);a.equal(f.level("T"),.83);f.clearHover();for(let t=2100;t<3000;t+=16)f.step(t);a.equal(f.level("T"),0);a.equal(f.step(3016),false);
+const r=O.focus([0,1],0,true);r.press(1);r.step(0);a.equal(r.level(1),1);r.release();r.step(16);a.equal(r.level(1),.64);r.press("unknown");a.equal(r.active("unknown"),false);
+const hs=[{k:"T",x:30,y:30},{k:"R",x:60,y:30}];a.equal(O.nearest(hs,45,30).k,"T");a.equal(O.nearest(hs,60,54).k,"R");a.equal(O.nearest(hs,90,90),null);
+console.log("optical focus selection, hover, press, release, settle, reduced motion and hit testing PASS");
