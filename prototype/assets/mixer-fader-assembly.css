@@ -1,0 +1,412 @@
+/* V9 fader CSS ownership. Extracted from canonical Pages source, not copied as an override. Shared rail/WIRE rules stay inline. */
+.console-body.narrow .fader-scale{font-size:8px;width:14px;min-width:14px}
+.fader-section{flex:1;min-height:82px;display:flex;justify-content:center;padding:9px 4px 4px;gap:5px;overflow:hidden}
+.fader-scale{width:18px;min-width:18px;display:flex;flex-direction:column;justify-content:space-between;text-align:right;color:#979da0;font-size:9px;line-height:1;padding:0 0 8px}
+.fader-box{width:30px;height:100%;position:relative;display:flex;justify-content:center}
+.fader-box:before{content:"";position:absolute;top:5px;bottom:12px;width:5px;background:#101112;border:1px solid #4d5052;left:12px}
+.fader{height:calc(100% - 17px);width:27px;margin-top:5px;writing-mode:vertical-lr;direction:rtl;appearance:none;-webkit-appearance:none;background:transparent;position:relative;z-index:1;cursor:ns-resize;touch-action:none}
+.fader::-webkit-slider-runnable-track{background:transparent;border:0}
+.fader::-moz-range-track{background:transparent;border:0}
+.fader::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:15px;border-radius:2px;border:1px solid #0c1619;background:linear-gradient(#d4d8d6 0%,#989fa1 30%,#6f8288 47%,#d8ddde 55%,#78898f 60%,#a1a8aa 100%);box-shadow:0 1px 2px #090909;cursor:ns-resize}
+.fader::-moz-range-thumb{width:22px;height:15px;border-radius:2px;border:1px solid #0c1619;background:#acb6ba;box-shadow:0 1px 2px #090909}
+.master .fader::-webkit-slider-thumb{background:linear-gradient(#b9c7ce,#5986a5 48%,#bad0d7 53%,#5a819b)}
+.fader-meter-legend{position:absolute;bottom:0;right:0;left:0;text-align:center}
+.console-body .fader-section{
+  flex:1 1 0;min-height:118px;display:flex;flex-direction:column;
+  gap:5px;padding:6px 7px 5px;overflow:hidden;
+  background:linear-gradient(90deg,#1c2226 0%,#283039 8%,#252b30 82%,#151b1f 100%);
+}
+.console-body .fader-head{
+  height:37px;min-height:37px;display:flex;align-items:center;gap:4px;
+  padding:3px 4px;border:1px solid #10161a;border-radius:4px;
+  background:linear-gradient(#080f12,#172328 44%,#0d171d);
+  box-shadow:inset 0 1px 3px #030708,0 1px rgba(224,244,255,.12);
+}
+.console-body .fader-readout{
+  min-width:0;flex:1;text-align:center;white-space:nowrap;overflow:hidden;
+  font-family:Consolas,"Segoe UI",monospace;font-size:16px;line-height:24px;
+  font-variant-numeric:tabular-nums;letter-spacing:-.025em;
+  color:#5fe5f0;text-shadow:0 0 5px rgba(76,200,221,.2);
+}
+.console-body .fader-workspace{
+  flex:1 1 0;min-height:0;min-width:0;display:grid;
+  grid-template-columns:23px minmax(56px,1fr) 24px;
+  gap:5px;align-items:stretch;overflow:hidden;
+}
+.console-body .fader-scale{
+  width:auto;min-width:0;min-height:0;display:flex;flex-direction:column;
+  align-items:flex-end;justify-content:space-between;text-align:right;padding:11px 0 14px;
+  color:#a3afb3;font-size:10px;line-height:1;font-variant-numeric:tabular-nums;
+}
+.console-body .fader-box{
+  position:relative;width:100%;min-width:0;height:100%;display:flex;
+  justify-content:center;align-items:center;overflow:hidden;
+  border:1px solid #10171c;border-radius:7px;
+  background:linear-gradient(90deg,#151d22 0%,#343b42 12%,#262b31 31%,#171c21 50%,#2c3238 69%,#343c43 88%,#11171b 100%);
+  box-shadow:inset 2px 0 4px #090f12,inset -2px 0 5px #080e11,0 1px rgba(234,246,255,.13);
+}
+.console-body .fader-box:before{
+  content:"";position:absolute;z-index:0;top:14px;bottom:16px;
+  left:50%;width:10px;transform:translateX(-50%);
+  background:linear-gradient(90deg,#04080b,#151c20 35%,#050a0c 80%);
+  border:1px solid #090d10;border-radius:4px;
+  box-shadow:inset 1px 0 2px #000,1px 0 1px #566169;
+}
+.console-body .fader-box:after{
+  content:"";position:absolute;left:50%;bottom:16px;z-index:1;
+  transform:translateX(-50%);width:3px;height:var(--fader-fill,0%);
+  max-height:calc(100% - 33px);
+  background:var(--track-color,#68b6d2);
+  box-shadow:0 0 4px var(--track-color,#68b6d2);pointer-events:none;
+}
+.console-body .fader{
+  position:relative;z-index:3;display:block;
+  height:calc(100% - 31px);width:54px;max-width:100%;margin:0;
+  writing-mode:vertical-lr;direction:rtl;appearance:none;-webkit-appearance:none;
+  background:transparent;cursor:ns-resize;touch-action:none;
+}
+.console-body .fader::-webkit-slider-runnable-track{background:transparent;border:0}
+.console-body .fader::-moz-range-track{background:transparent;border:0}
+.console-body .fader::-webkit-slider-thumb{
+  -webkit-appearance:none;appearance:none;width:48px;height:27px;
+  border:1px solid #11191d;border-radius:4px;
+  background:
+    repeating-linear-gradient(to bottom,transparent 0,transparent 5px,rgba(28,40,49,.55) 5px,rgba(28,40,49,.55) 6px,transparent 6px,transparent 9px),
+    linear-gradient(to bottom,#f2f5f6 0%,#d1dbe0 18%,#7d99a8 43%,#425766 49%,#f7f9f8 54%,#9eb1bb 75%,#576f7c 100%);
+  box-shadow:0 2px 4px #06090b,inset 0 1px #f9ffff;cursor:ns-resize;
+}
+.console-body .fader::-moz-range-thumb{
+  width:48px;height:27px;border-radius:4px;border:1px solid #131a1d;
+  background:linear-gradient(#f4f7f8,#98adbb 45%,#425766 49%,#eaf2f4 55%,#647e8d);
+  box-shadow:0 2px 4px #090d10;cursor:ns-resize;
+}
+.console-body .strip.master .fader::-webkit-slider-thumb{
+  background:linear-gradient(#fff1c5,#e2cb8c 35%,#8a7650 47%,#fef1c4 55%,#a99160);
+}
+.console-body .strip.master .fader-readout{color:#ffdc82}
+.console-body[data-density="standard"] .fader-readout{font-size:14px}
+.console-body[data-density="standard"] .fader-workspace{grid-template-columns:20px minmax(43px,1fr) 21px;gap:3px}
+.console-body[data-density="standard"] .fader::-webkit-slider-thumb{width:40px;height:24px}
+.console-body[data-density="standard"] .fader::-moz-range-thumb{width:40px;height:24px}
+.console-body[data-density="compact"] .fader-readout{font-size:12px}
+.console-body[data-density="compact"] .fader-workspace{grid-template-columns:16px minmax(35px,1fr) 19px;gap:2px}
+.console-body[data-density="compact"] .fader::-webkit-slider-thumb{width:32px;height:19px}
+.console-body[data-density="compact"] .fader::-moz-range-thumb{width:32px;height:19px}
+.console-body[data-density="compact"] .fader-section{padding:4px 2px;gap:3px}
+@media(max-height:750px){
+.console-body .fader-head{height:31px;min-height:31px}
+}
+@media(max-height:750px){
+.console-body .fader-readout{font-size:13px}
+}
+@media(max-height:750px){
+.console-body .fader-workspace{grid-template-columns:20px minmax(38px,1fr) 21px;gap:3px}
+}
+@media(max-height:610px){
+.console-body .fader-section{min-height:86px}
+}
+@media(max-height:610px){
+.console-body .fader-head{height:27px;min-height:27px}
+}
+@media(max-height:610px){
+.console-body .fader-readout{font-size:12px}
+}
+@media(max-height:610px){
+.console-body .fader-workspace{grid-template-columns:18px minmax(35px,1fr) 19px;gap:2px}
+}
+@media(max-height:610px){
+.console-body .fader::-webkit-slider-thumb{width:36px;height:22px}
+}
+@media(max-height:610px){
+.console-body .fader::-moz-range-thumb{width:36px;height:22px}
+}
+/* Comfort hit-target and channel-role fader accents (iGPU-safe static paint). */
+
+.console-body .strip:not(.master) .fader::-webkit-slider-thumb{
+  background:
+    repeating-linear-gradient(to bottom,transparent 0,transparent 5px,rgba(25,33,43,.45) 5px,rgba(25,33,43,.45) 6px,transparent 6px,transparent 9px),
+    linear-gradient(#f3f7f8 0%,#d2dbdf 21%,color-mix(in srgb,var(--track-color) 35%,#7897aa) 44%,#405763 48%,#f0f6f7 55%,color-mix(in srgb,var(--track-color) 45%,#94a6b1) 79%,#526a78 100%);
+}
+.console-body .strip:not(.master) .fader::-moz-range-thumb{
+  background:linear-gradient(#f2f6f7,#bacad0 25%,color-mix(in srgb,var(--track-color) 40%,#718c9c) 45%,#415560 50%,#cddbe0 60%,#6c8491);
+}
+/* Hardware fader well stays visually invariant across pointer and keyboard
+   focus. Retain keyboard focus and a discreet non-border readout cue. */
+.console-body .fader:focus-visible{outline:none}
+.console-body .fader-section:has(.fader:focus-visible) .fader-readout{text-decoration:underline;text-underline-offset:2px}
+.console-body .fader-section{padding:5px 4px!important;gap:5px!important;box-shadow:none!important}
+.console-body .fader-head{height:31px!important;min-height:31px!important;}
+.console-body .fader-readout{font-size:15px!important;color:#79d3e3!important;text-shadow:none!important}
+.console-body .strip.master .fader-readout{color:#ddc1a1!important}
+.console-body .fader-box{grid-column:2;}
+.console-body .fader-box:before{top:38px!important;bottom:38px!important;width:7px!important;background:linear-gradient(90deg,#030709,#11181d 50%,#030709)!important}
+.console-body .fader-box:after{bottom:38px!important;width:4px!important;height:calc((100% - 77px) * var(--fader-lit,0))!important;max-height:calc(100% - 77px)!important;background:linear-gradient(to top,transparent,#1b6575 28%,#27bfd8 70%,#183e4c)!important;box-shadow:none!important}
+.console-body .fader{width:36px!important;max-width:100%!important;height:calc(100% - 77px)!important;min-height:10px!important;margin:0!important;writing-mode:vertical-lr!important;direction:rtl!important;appearance:none!important;-webkit-appearance:none!important;background:transparent!important}
+.console-body .fader::-webkit-slider-thumb{-webkit-appearance:none!important;appearance:none!important;width:36px!important;height:77px!important;border:0!important;border-radius:0!important;background:var(--ari-silver) center/36px 77px no-repeat!important;box-shadow:none!important}
+.console-body .fader::-moz-range-thumb{width:36px!important;height:77px!important;border:0!important;border-radius:0!important;background:var(--ari-silver) center/36px 77px no-repeat!important;box-shadow:none!important}
+.console-body .strip.master .fader::-webkit-slider-thumb{background:var(--ari-rose) center/36px 77px no-repeat!important}
+.console-body .strip.master .fader::-moz-range-thumb{background:var(--ari-rose) center/36px 77px no-repeat!important}
+.console-body .fader-scale{grid-column:3;align-items:flex-start!important;text-align:left!important;font-size:9px!important;color:#98a7ad!important}
+.console-body .fader-workspace{display:grid!important;min-width:0!important;overflow:hidden!important}
+.console-body .fader-box{
+ grid-column:2!important;position:relative!important;isolation:isolate;
+ min-width:36px!important;width:100%!important;overflow:visible!important;
+ border:0!important;border-radius:0!important;box-shadow:none!important;
+}
+.console-body .fader-box::before{
+ content:"";position:absolute;top:0!important;bottom:0!important;left:50%!important;transform:translateX(-50%)!important;
+ z-index:0;pointer-events:none;box-sizing:border-box;
+ border:0!important;
+}
+.console-body .fader-box::after{
+ content:"";position:absolute;left:50%!important;
+ transform:translateX(-50%)!important;z-index:1;pointer-events:none;
+ border:0!important;max-height:none!important;
+}
+.console-body .fader-travel{
+ position:absolute;top:38px;bottom:39px;left:0;right:0;pointer-events:none;z-index:3;
+}
+.console-body .fader-travel .cap{
+ position:absolute;top:var(--fader-y,50%);left:50%;transform:translate(-50%,-50%);
+ width:36px;height:77px;border:0;border-radius:0;
+ background:var(--ari-silver) center/36px 77px no-repeat;
+ pointer-events:none;filter:none;box-shadow:none;
+}
+.console-body .strip.master .fader-travel .cap{background:var(--ari-rose) center/36px 77px no-repeat}
+.console-body .fader-box .fader{
+ position:absolute;z-index:4;top:38px;bottom:39px;left:50%;transform:translateX(-50%);
+ width:36px!important;min-height:10px!important;
+ writing-mode:vertical-lr!important;direction:rtl!important;cursor:ns-resize;-webkit-appearance:none!important;appearance:none!important;
+ pointer-events:auto;
+}
+.console-body .fader-scale{grid-column:3!important;position:relative;flex:none!important;width:26px!important;min-width:26px!important;padding:0!important;background:none!important}
+/* Exact RAIL3 source copied from web/styles-src/42-mixer-premium.css — operator-approved hardware fader: upper slot unlit black;
+   below the thumb cyan blooms smoothly, then rolls off into black at the foot.
+   The groove is physically ONE 5px machined slot; black sidewalls are static.
+   Three bounded CSS gradients over a tiny area; no blur, shadows animation,
+   filters, extra DOM, observer, RAF, DSP or additional gain handlers. */
+.console-body .fader-box::after{
+ background-color:#10171c;
+ background-image:
+   /* fixed black edge occlusion throughout the physical slot */
+   linear-gradient(90deg,#010508 0%,#03090f 18%,transparent 38%,
+     transparent 62%,#03090f 82%,#010508 100%),
+   /* fade light back into the machined black well at the lower end */
+   linear-gradient(to bottom,transparent 0%,transparent 62%,
+     rgba(1,6,10,.10) 72%,rgba(1,6,10,.52) 86%,
+     rgba(1,6,10,.85) 94%,#01060a 100%),
+   /* above cap black, under cap dark -> gentle cyan; follows existing detent */
+   linear-gradient(to bottom,
+     #12191e 0%,#12191e calc(var(--fader-cut,50%) + 26px),
+     #0e2e39 calc(var(--fader-cut,50%) + 39px),
+     #176d85 calc(var(--fader-cut,50%) + 52px),
+     #27bfd8 calc(var(--fader-cut,50%) + 68px),
+     #27bfd8 100%);
+ box-shadow:inset 1px 0 #010406,inset -1px 0 #010406;
+}
+/* Match the source GUI gain ruler: +10/0/−60, while VU remains 0…−60 dBFS. */
+.console-body .fader-section{background:#0e1a23!important;min-height:0!important}
+.console-body .fader-box::after{height:auto!important;opacity:1!important;}
+.console-body .fader-travel{pointer-events:none!important}
+.console-body .fader-travel .cap{top:var(--fader-y,50%)!important;transform:translate(-50%,-50%)!important;}
+
+.console-body .fader-box .fader{opacity:0!important;pointer-events:none!important}
+.console-body .fader-box{touch-action:none!important;cursor:ns-resize!important}
+
+/* User screenshot: lighten chassis, keep recess visibly DARKER and deeply machined. */
+.console-body .strip .fader-section{
+ padding:6px 6px 6px!important;
+}
+.console-body .fader-workspace{grid-template-columns:49px minmax(35px,1fr) 25px!important;gap:2px!important}
+.console-body .fader-box{
+ background:linear-gradient(90deg,#111f27,#1b2c35 18%,#1d3038 80%,#101e26)!important;
+}
+.console-body .fader-box::before{
+ width:min(36px,100%)!important;border-radius:5px!important;
+ background:linear-gradient(90deg,#050b10 0%,#0d1a22 14%,#101d25 50%,#0b1720 86%,#040a0f 100%)!important;
+ box-shadow:inset 2px 1px 5px #000c,inset -1px 0 #7d899122,0 1px #ffffff20!important;
+}
+.console-body .fader-box::after{
+ background-color:#010508!important;background-image:none!important;
+ top:27px!important;bottom:27px!important;
+ width:5px!important;box-shadow:inset 1px 0 #000,inset -1px 0 #1b2b32!important;
+}
+.console-body .fader-travel{top:27px!important;bottom:27px!important}
+.console-body .fader-travel .cap{
+ background:var(--ari-silver) center/26px 55px no-repeat!important;
+ image-rendering:auto!important;
+ filter:drop-shadow(1px 2px 1px #0008)!important;
+}
+
+.console-body .fader-box .fader{top:27px!important;bottom:27px!important;height:calc(100% - 54px)!important}
+.console-body .fader-head{
+ background:linear-gradient(#07151d,#0a1c26)!important;
+ box-shadow:inset 0 1px 4px #000c!important;
+}
+.console-body:not(.collapsed-fx) .strip .fader-section{
+  flex:0 0 var(--fader-fixed-h)!important;
+  height:var(--fader-fixed-h)!important;
+  min-height:var(--fader-fixed-h)!important;
+  max-height:var(--fader-fixed-h)!important;
+}
+.console-body .strip .fader-readout{font-variant-numeric:tabular-nums!important;}
+/* V13 P0 visual-authority synchronization from approved latest main:
+   graphite inset well is a flat recessed #142530 metal instrument surface,
+   NOT the earlier gradient. Keep original 26x55 cap and meter calibration. */
+.console-body .strip .fader-box::before{
+ background-image:none!important;
+}
+.console-body .strip .fader-section{
+ border-top:1px solid #516b7847!important;
+}
+.console-body .strip .fader-head{border:1px solid #405b69!important;
+}
+.console-body .strip .fader-readout{text-shadow:none!important;color:#98e6f5!important}
+.console-body .strip .fader-box{box-shadow:none!important}
+.console-body .strip .fader-box::after{
+ 
+ box-shadow:inset 1px 0 #80939d3a,inset -1px 0 #000!important;
+}
+.console-body .strip .fader-section{
+ background:#1b2b36!important;
+ box-shadow:inset 0 1px #a5becc0b!important;
+}
+.console-body .strip .fader-box{background:#14232e!important}
+.console-body .strip .fader-box::before{
+ background:#0e1b24!important;
+ box-shadow:inset 1px 0 #91b4c337,inset -1px 0 #0008!important;
+}
+.console-body .strip .fader-head{
+ background:#08151e!important;box-shadow:inset 0 1px #b1d0dc12!important;
+}
+.console-body .strip .fader-travel {
+ top:24px!important;bottom:24px!important;
+}
+.console-body .strip .fader-travel .cap {
+
+ 
+}
+
+
+.console-body .strip .fader-travel .cap,
+.console-body .strip .fader-box .fader {
+ transition:none!important;
+}
+.console-body .fader-travel .cap{
+ width:30px!important;height:64px!important;background-size:30px 64px!important;
+}
+
+
+/* M1 calibrated GAIN scale: position and centerline come from the SAME
+   24px-inset fader cap travel. Quiet minor lines, prominent unity detent.
+   The 26px legend remains within the approved strip geometry. */
+.console-body .strip .gain-scale-travel{top:24px!important;bottom:24px!important}
+.console-body .strip .gain-tick::before{
+  left:0;top:0;width:3px;height:1px;background:#7494a3;opacity:.76;
+}
+.console-body .strip .gain-tick.major::before{width:5px;background:#a6c0cc;opacity:.95}
+.console-body .strip .gain-tick.unity::before{background:#c8eaf2;opacity:1}
+.console-body .strip .gain-tick span{
+  /* Shared right edge: +10 / 0 / -12 / -48 read as ONE numeric column. */
+  left:7px;right:0;top:-5.5px;text-align:right;
+  font:500 9px/11px Inter,"Segoe UI",sans-serif!important;
+  font-variant-numeric:lining-nums tabular-nums!important;letter-spacing:-.03em;
+  white-space:nowrap;color:#b9cbd4;text-shadow:none;
+}
+.console-body .strip .gain-tick.unity span{color:#f0fbff;font-weight:600}
+.console-body .strip .gain-tick.minor span{display:none}
+
+/* M2 — One compact, optically centered hardware instrument.
+   The historical V13 prefix is intentionally unmodified. Meter (51px) +
+   3px + fader pocket (32px) + 3px + gain ruler (26px), no elastic dead zone.
+   Vertical M2 geometry is tied to the cap center and physical dB ticks.
+   No timer, layout JS, animated shadows, blur, or audio DSP changes. */
+.console-body .strip .fader-workspace{
+ grid-template-columns:70px 32px 26px!important;
+ gap:3px!important;justify-content:start!important;
+ background:linear-gradient(90deg,#12232d 0%,#14242e 45%,#10212b 100%);
+ border-radius:3px;
+ box-shadow:inset 0 1px #a7c4d015,inset 0 -1px #050e16;
+}
+.console-body .strip .fader-workspace > .fader-box{
+ width:32px!important;min-width:32px!important;max-width:32px!important;
+ justify-self:center!important;
+}
+.console-body .strip .fader-box::before{width:32px!important}
+.console-body .strip .fader-travel,
+.console-body .strip .gain-scale-travel{top:27px!important;bottom:27px!important}
+.console-body .strip .fader-travel .cap{
+ width:27px!important;height:54px!important;
+ background:var(--ari-silver) center/27px 54px no-repeat!important;
+ background-size:27px 54px!important;
+}
+.console-body .strip.master .fader-travel .cap{
+ background:var(--ari-rose) center/27px 54px no-repeat!important;
+ background-size:27px 54px!important;
+}
+.console-body .strip .fader-box .fader{
+ top:27px!important;bottom:27px!important;height:calc(100% - 54px)!important;
+}
+.console-body .strip .fader-box::after{
+ /* --fader-y comes from the existing interaction model; bright below
+    handle, unlit above. Static paint only, no per-meter-frame work. */
+ top:27px!important;bottom:27px!important;
+ background:linear-gradient(to bottom,
+   #030a10 0%,#030a10 var(--fader-y,50%),
+   color-mix(in srgb,var(--track-color,#6fb4c6) 56%,#164959) calc(var(--fader-y,50%) + 1px),
+   #174354 85%,#0a222e 100%)!important;
+}
+.console-body .strip .gain-tick.unity::before{width:9px}
+
+/* M2 density contracts. Standard gets breathing room without changing
+   its calibrated cap. Compact is a real narrower instrument, not a cropped
+   comfort layout: retain the dBFS numeric column and full drag/keyboard travel. */
+.console-body[data-density="standard"] .strip .fader-section{
+ padding-left:1px!important;padding-right:1px!important;
+}
+.console-body[data-density="compact"] .strip .fader-section{
+ padding-left:1px!important;padding-right:1px!important;
+}
+.console-body[data-density="compact"] .strip .fader-workspace{
+ grid-template-columns:70px 25px 28px!important;gap:1px!important;justify-content:start!important;
+}
+.console-body[data-density="compact"] .strip .fader-workspace > .fader-box{
+ width:25px!important;min-width:25px!important;max-width:25px!important;
+}
+.console-body[data-density="compact"] .strip .fader-box::before{width:25px!important}
+.console-body[data-density="compact"] .strip .fader-scale{
+ width:28px!important;min-width:28px!important;
+}
+.console-body[data-density="compact"] .strip .fader-travel,
+.console-body[data-density="compact"] .strip .gain-scale-travel{
+ top:25px!important;bottom:25px!important;
+}
+.console-body[data-density="compact"] .strip .fader-travel .cap{
+ width:25px!important;height:50px!important;
+ background-size:25px 50px!important;
+}
+.console-body[data-density="compact"] .strip .fader-box .fader{
+ top:25px!important;bottom:25px!important;height:calc(100% - 50px)!important;
+}
+.console-body[data-density="compact"] .strip .fader-box::after{
+ top:25px!important;bottom:25px!important;
+}
+
+/* M3: Standard retains the full 70px dBFS housing with a tighter but readable
+   hardware group. The bank width model reserves the required 124px. */
+.console-body[data-density="standard"] .strip .fader-workspace{
+ grid-template-columns:70px 27px 28px!important;gap:2px!important;justify-content:start!important;
+}
+.console-body[data-density="standard"] .strip .fader-workspace>.fader-box{
+ width:27px!important;min-width:27px!important;max-width:27px!important;
+}
+.console-body[data-density="standard"] .strip .fader-box::before{width:27px!important}
+.console-body[data-density="standard"] .strip .fader-scale{width:28px!important;min-width:28px!important}
+
+/* Owner-requested realistic cast shadow. One static paint on the original
+   transparent PNG fader cap; no CSS filter, animation, extra DOM/layers,
+   will-change or change to input drag / realtime metering. */
+.console-body .strip .fader-travel .cap{
+ box-shadow:0 20px 10px -1px #000c,0 4px 3px -4px #000a!important;
+ filter:none!important;
+}

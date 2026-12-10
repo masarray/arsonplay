@@ -1,0 +1,62 @@
+{
+  "sourceRepository": "masarray/arsonmix",
+  "sourceCommit": "85e321880ff2af00be88a30e315737f86aa44a6e",
+  "approvedPreview": "https://masarray.github.io/arsonmix/preview/",
+  "assets": [
+    {
+      "source": "site/preview-v2/assets/mixer-fader-assembly.css",
+      "destination": "prototype/assets/mixer-fader-assembly.css",
+      "gitBlob": "56de1fc9eca6dac06d5b9a90342d7ad7a437b3cb",
+      "byteIdentical": true
+    },
+    {
+      "source": "site/preview-v2/assets/mixer-meter-display.css",
+      "destination": "prototype/assets/mixer-meter-display.css",
+      "gitBlob": "e168fe3fde3b176ce46f2c637a17db65bc510944",
+      "byteIdentical": true
+    },
+    {
+      "source": "site/preview-v2/assets/mixer-hardware-artwork.css",
+      "destination": "prototype/assets/mixer-hardware-artwork.css",
+      "gitBlob": "c87f1818c38cdba3bc6406b1bcd341a0c6ffecb4",
+      "byteIdentical": true
+    },
+    {
+      "source": "site/preview-buttons/assets/mixer-control-keys.css",
+      "destination": "prototype/assets/mixer-control-keys.css",
+      "gitBlob": "82c7ce2b88cb8a8fb880b407a915ce01ce1324d9",
+      "byteIdentical": true
+    },
+    {
+      "source": "site/preview-buttons/assets/mixer-keys-thin-flat-v9-approved-off-shadow-57x30.png",
+      "destination": "prototype/assets/mixer-keys-thin-flat-v9-approved-off-shadow-57x30.png",
+      "gitBlob": "ad6382ec1c4fa71a2f72cf0f23effcb2d750d44b",
+      "byteIdentical": true
+    },
+    {
+      "source": "site/preview-buttons/assets/mixer-keys-thin-flat-v9-pfl-font-matched-57x30.png",
+      "destination": "prototype/assets/mixer-keys-thin-flat-v9-pfl-font-matched-57x30.png",
+      "gitBlob": "1c3174d26f569c3b1e9ae900c14d3110f8da756c",
+      "byteIdentical": true
+    },
+    {
+      "source": "web/assets/faders/FADER-ARI-SILVER.png",
+      "destination": "prototype/assets/FADER-ARI-SILVER.png",
+      "gitBlob": "69f1d35097a8c438ee9fcc705fc06955d0027307",
+      "byteIdentical": true
+    },
+    {
+      "source": "web/assets/faders/FADER-ARI-ROSEGOLD.png",
+      "destination": "prototype/assets/FADER-ARI-ROSEGOLD.png",
+      "gitBlob": "3ad441ca724e8efea62dd9d25349dc610354bf48",
+      "byteIdentical": true
+    },
+    {
+      "source": "web/assets/pan/PAN-SLIDER.png",
+      "destination": "prototype/assets/PAN-SLIDER.png",
+      "gitBlob": "f9f9699de7fb312b282553d138701017546775bf",
+      "byteIdentical": true
+    }
+  ],
+  "notes": "Internal source CSS belongs to the approved preview assembler; assets are copied without repainting. Mobile layout separate. PAN and PFL are retained as source assets, not yet implemented in the mobile preview."
+}

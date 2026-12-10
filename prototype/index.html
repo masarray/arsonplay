@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>ArSonPlay — mobile hardware reference</title>
+<link rel="stylesheet" href="assets/mixer-hardware-artwork.css"><link rel="stylesheet" href="assets/mixer-fader-assembly.css"><link rel="stylesheet" href="assets/mixer-meter-display.css"><link rel="stylesheet" href="assets/mixer-control-keys.css"><link rel="stylesheet" href="mobile.css"></head>
+<body><main id="app" class="app">
+<header><div class="brand">ArSon<span>Play</span><small>LIVE MIXER</small></div><span class="grow"></span><span class="status">DESIGN PREVIEW</span><button id="setup">I/O</button></header>
+<div class="transport"><button id="playerToggle">PLAYER</button><div class="track"><strong>Backing track</strong><small>Player control • no PCM meter</small></div><button id="play">PLAY</button></div>
+<div id="player" hidden><div class="player-panel"><strong>Player workspace</strong><span>Local / embedded video · not connected in this design preview</span><button id="closePlayer">Back to mixer</button></div></div>
+<div class="bankbar"><span id="bankLabel">INPUTS</span><button id="prev" aria-label="Previous bank">‹</button><button id="next" aria-label="Next bank">›</button><span class="grow"></span><span>MAIN pinned</span></div>
+<section class="console-body collapsed-fx" data-density="standard" id="mixer"><div class="tracks" id="tracks"></div><div id="master"></div></section>
+<footer><button class="selected" id="mixTab">MIXER</button><button id="fxTab">FX</button><button id="mediaTab">PLAYER</button><button id="ioTab">SETUP</button></footer>
+<dialog id="editor"><div class="dialog-header"><strong id="editorTitle">Channel</strong><button id="closeDialog">Close</button></div><p id="editorBody"></p></dialog>
+</main><script src="mobile.js"></script></body></html>
