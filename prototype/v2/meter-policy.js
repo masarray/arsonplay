@@ -3,7 +3,8 @@
  * Display-only V51 contract; no PCM processing. */
 (function(root){
 "use strict";
-const PITCH=14,CELL=12,HOLD=850,RELEASE=120;
+// Compact mobile optics: original V51 geometry scaled ~0.85; same calibrated steps/hold policy.
+const PITCH=12,CELL=10,HOLD=850,RELEASE=120;
 const steps=(db,rows)=>rows<=0||!Number.isFinite(db)?0:Math.max(0,Math.min(rows,Math.round(Math.max(0,Math.min(1,(db+60)/60))*rows)));
 class LaneState{
  constructor(){this.lit=0;this.peak=0;this.holdUntil=0;this.lastRelease=0;this.peakDb=-120;this.lastDb=-120;this.lastFrame=-1}
