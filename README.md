@@ -28,3 +28,5 @@ One authoritative engine; UI never owns audio state. First prove real USB duplex
 - [Owner-reference FLUX key assets](prototype/assets/hardware-flux) · [Exact Figma source and export masters](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=34-5192).
 
 - [Current stereo hardware PNGs](prototype/assets/hardware-stereo) · [Figma hardware masters](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=44-5757). Earlier FLUX assets are historical only.
+
+- Current visual refinement: [shared ArSonMix pocket and calibrated fader contract](docs/HARDWARE_VISUAL_CONTRACT.md); uniform command key geometry and PLAYER volume preview use shared fader rendering.
