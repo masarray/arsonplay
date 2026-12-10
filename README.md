@@ -1,14 +1,20 @@
-# ArSonPlay — Android live digital mixer
+# ArSonPlay — Professional Android Digital Mixer
 
-Design work only; audio engine and Android APK are not implemented yet.
+**Status:** V2 product and technical baseline + editable Figma visual study. Native Android engine / APK not implemented or field-tested yet.
 
-## Visual source of truth
-- ArSonMix PC source: https://github.com/masarray/arsonmix/tree/f52434f8ac2f28b8e7f75eb272baad1631ae0024
-- Original Figma mixer deck: https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=11-2
-- Isolated Android Figma destination: https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN (native editable asset transfer pending).
-- V0 mobile mock rejected. Do not use it as implementation baseline.
+ArSonPlay turns an Android phone and USB audio interface into a local digital mixing console with real-time vocal/instrument DSP, local PCM media, and an embedded YouTube player. Soundcraft Ui24R Phone is the interaction benchmark; ArSonMix is the hardware artwork source. Neither third-party branding nor remote-control hardware dependencies are required.
 
-## Design contract
-Reuse original hardware artwork byte-for-byte and original meter/fader visual rules; adapt layout, not artwork. No newly drawn replacement caps, controls, or fake meters. Phone widths are logical dp, not physical pixels. Review at 360×800, 393×873, 412×915 and 873×393; use actual insets, font scaling, and multi-window width. Keep MAIN reachable, use horizontal channel banking, contextual FX, separate player workspace with optional split. Minimum 48dp interactive targets without inflating visible hardware. No fake PCM level on player-controlled sources. No Android audio implementation or device testing claimed.
+## Current design and engineering authority
 
-References: [Android window classes](https://developer.android.com/develop/adaptive-apps/guides/use-window-size-classes), [touch targets](https://support.google.com/accessibility/android/answer/7101858), [Mixing Station](https://mixingstation.app/docs/custom-layouts/), [Audio Evolution mixer](https://www.audio-evolution.com/manual/android/html/TheMixerScreens.html).
+- [PRD](docs/PRD.md) — scope, personas, workflows, feature priorities and acceptance.
+- [ARD](docs/ARD.md) — native architecture, signal graph, player isolation, Smart I/O and lifecycle.
+- [TRD](docs/TRD.md) — implementation contracts, DSP, latency, hardware capability and qualification.
+- [Implementation strategy](docs/IMPLEMENTATION_STRATEGY.md) — staged field delivery and decision gates.
+- [Research and benchmark](docs/RESEARCH.md) — source evidence, reference observations and open questions.
+- [Figma V2 editable screen board](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=11-2) · [MIX](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=11-708) · [YouTube workspace](https://www.figma.com/design/1KfF1I2yDrN9oPJN8DBCZN?node-id=12-2709).
+
+V2 supersedes V1's narrow channel layout. The old [V1 web prototype](prototype/index.html) and [layout contract](docs/MOBILE_LAYOUT_CONTRACT.md) remain historical, not the Android implementation specification. Original [asset provenance](prototype/asset-provenance.json) remains valid; do not redraw approved assets for production. The editable V2 material is provisional, not byte-identical to original artwork; transfer the approved PNGs/textures before visual acceptance. Demo levels are not live audio.
+
+## Engineering principle
+
+One authoritative engine; UI never owns audio state. First prove real USB duplex monitoring and player coexistence, then expand DSP/routing. Preserve valid user settings. Recover gracefully from route failure; don't silently substitute inputs or claim inaccessible hardware features. Keep desktop ArSonMix unchanged.
