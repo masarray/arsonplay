@@ -89,13 +89,14 @@ class MainActivity : Activity() {
     private lateinit var player: LocalPcmPlayer
     private enum class WebAudio { Auto, Silent, UsbReturn }
     private var webAudio = WebAudio.Auto
-    internal val browserAudio get() = webAudio == WebAudio.Auto
+    internal val browserAudio get() = WebPlaybackPolicy.directAudible(webAudio == WebAudio.Silent, returnReady)
+    internal val directWebControls get() = WebPlaybackPolicy.directControls(browserOwnsMedia, returnReady)
     internal val webMuteAvailable by lazy {
         runCatching { androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MUTE_AUDIO) }
             .getOrDefault(false)
     }
     internal fun toggleWebMute() {
-        if (!webMuteAvailable || returnSelected) return
+        if (!webMuteAvailable || returnReady) return
         selectWebAudio(if (browserAudio) WebAudio.Silent else WebAudio.Auto)
     }
     internal val mediaChannel get() = state.channels.firstOrNull { it.nativeId == sourceOwners[0] } ?: state.mediaReserve
@@ -103,19 +104,22 @@ class MainActivity : Activity() {
     internal val returnChannel get() = state.channels.firstOrNull { it.nativeId == sourceOwners[1] }
     private var returnSignal = false
     private var returnAssigned = false
-    internal val returnReady get() = appliedRoute?.returnInput == true && capturing
+    internal val returnReady get() = WebPlaybackPolicy.returnReady(appliedRoute?.returnInput == true, capturing, actualOutputId)
     internal val webStatus get() = if (browserOwnsMedia) {
         if (player.error != null) "BROWSER AUDIO · ERROR" else if (mediaLoading) "BROWSER AUDIO · LOADING"
         else if (mediaPlaying && !mediaOutput) "BROWSER AUDIO · WAITING OUTPUT"
         else "BROWSER PCM → MAIN"
     } else when (webAudio) {
         WebAudio.Silent -> "WEB MUTED"
-        WebAudio.Auto -> if (deviceVolume.adjustable && deviceVolume.index == 0) "RAISE YOUTUBE FADER" else "DIRECT · NO MIXER PCM"
+        WebAudio.Auto -> when {
+            returnReady -> "SWITCHING AUDIO SOURCE"
+            deviceVolume.adjustable && deviceVolume.index == 0 -> "RAISE YOUTUBE FADER"
+            else -> "DIRECT · NO MIXER PCM"
+        }
         WebAudio.UsbReturn -> when {
-            !hasMicrophone() -> "USB RETURN · ALLOW INPUT"
-            returnChannel == null -> "USB RETURN · ASSIGN CHANNEL"
-            !returnReady -> "USB RETURN · WAITING FOR INPUT"
-            (appliedRoute?.output ?: -1) < 0 -> "USB RETURN · WAITING FOR OUTPUT"
+            !hasMicrophone() -> "USB INPUT DENIED · DIRECT"
+            returnChannel == null -> "USB UNPATCHED · DIRECT"
+            !returnReady -> "USB UNAVAILABLE · DIRECT"
             else -> "USB RETURN → MAIN"
         }
     }
@@ -708,12 +712,9 @@ class MainActivity : Activity() {
 
     private fun selectWebAudio(source: WebAudio) {
         webAudio = source
-        syncBrowserAudio()
-        if (returnSelected) {
-            setInputEnabled(true)
-            if (!hasMicrophone()) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 4)
-        }
+        if (returnSelected) setInputEnabled(true)
         reconcile()
+        if (returnSelected && !hasMicrophone()) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 4)
         console.refresh()
     }
 
@@ -744,8 +745,12 @@ class MainActivity : Activity() {
     }
 
     private fun applyState() {
+        // Request WebView mute before admitting the active return graph.
+        // Restore direct playback after native route publication on loss.
+        if (!browserAudio) syncBrowserAudio()
         controlDispatch.publish(state, returnSignal, capturing, monitoring, mediaPlaying)
         NativeAudio.setSonKuEnabled(state.sonKuOn)
+        if (browserAudio) syncBrowserAudio()
     }
 
 }

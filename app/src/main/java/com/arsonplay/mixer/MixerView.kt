@@ -106,7 +106,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         override fun run() {
             if (!frames) return
             val time = SystemClock.uptimeMillis()
-            if (state.page == Page.PLAYER && browserSelected && !host.returnSelected && !host.browserOwnsMedia && time - volumeCheck >= 250L) {
+            if (state.page == Page.PLAYER && browserSelected && host.directWebControls && time - volumeCheck >= 250L) {
                 volumeCheck = time
                 if (host.readDeviceVolume()) invalidate()
             }
@@ -830,7 +830,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     state.selected = state.channels.indexOf(selected); state.editingMain = false; show(Page.EDIT)
                 }
             }
-            if (browserSelected && !host.returnSelected && !host.browserOwnsMedia) drawWebVolume(c, layout.sourceX)
+            if (browserSelected && host.directWebControls) drawWebVolume(c, layout.sourceX)
             else if (channel != null) {
                 strip(c, layout.sourceX, channel, channel.level, meters[state.channels.indexOf(channel)], false,
                     label = if (host.browserOwnsMedia && browserSelected) "BROWSER" else if (browserSelected) "YOUTUBE" else channel.name,
@@ -849,7 +849,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     faderEnabled = false, set = {}) { host.chooseWebAudio() }
             }
             strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false,
-                source = if (browserSelected && !host.returnSelected && !host.browserOwnsMedia) "NATIVE PCM ONLY" else "STEREO BUS",
+                source = if (browserSelected && host.directWebControls) "NATIVE PCM ONLY" else "STEREO BUS",
                 set = { state.main.level = it; state.changed(); invalidate() }) { showMain() }
         }
         val left = layout.left
