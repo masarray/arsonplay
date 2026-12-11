@@ -109,8 +109,7 @@ internal class MixerState(context: Context) {
         Channel("ch12", "CH 12", Tone.SILVER, -60f, Channel.inputs[0])
     )
     val main = Channel("main", "MAIN", Tone.COPPER, 0f, Channel.inputs[0])
-    val media = Channel("media", "YOUTUBE", Tone.RUBY, -3.1f, Channel.inputs[0])
-    private val all = channels + main + media
+    private val all = channels + main
     val auxBuses = FloatArray(4)
     val fxBuses = FloatArray(4)
     val auxPre = BooleanArray(4)

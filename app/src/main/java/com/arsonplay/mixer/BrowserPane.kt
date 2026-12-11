@@ -20,9 +20,11 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import kotlin.math.roundToInt
 
-internal class BrowserPane(context: Context, private val root: FrameLayout) : LinearLayout(context) {
+internal class BrowserPane(context: Context, private val root: FrameLayout, audible: Boolean) : LinearLayout(context) {
     private val history = context.getSharedPreferences("player-browser", Context.MODE_PRIVATE)
     private val frame = FrameLayout(context)
     private val address = EditText(context)
@@ -36,6 +38,9 @@ internal class BrowserPane(context: Context, private val root: FrameLayout) : Li
     private var currentAddress = history.getString("last-page", null)
         ?.takeIf(BrowserAddress::isPage) ?: BrowserAddress.home
     private var failed = false
+    private var audible = audible
+    private val canMute = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO) }
+        .getOrDefault(false)
 
     init {
         orientation = VERTICAL
@@ -67,7 +72,7 @@ internal class BrowserPane(context: Context, private val root: FrameLayout) : Li
         }
         toolbar.addView(address, LayoutParams(0, dp(34), 1f))
         toolbar.addView(control("GO", "Open address or search") { submit() }, LayoutParams(dp(41), -1))
-        addView(toolbar, LayoutParams(-1, dp(44)))
+        addView(toolbar, LayoutParams(-1, dp(38)))
         loadingBar.max = 100
         loadingBar.visibility = View.INVISIBLE
         addView(loadingBar, LayoutParams(-1, dp(2)))
@@ -111,6 +116,10 @@ internal class BrowserPane(context: Context, private val root: FrameLayout) : Li
     private fun navigate(url: String) {
         currentAddress = url
         address.setText(url)
+        if (!canMute && !audible) {
+            showError("Tap DEVICE to enable Android playback on this WebView")
+            return
+        }
         failed = false
         message.visibility = View.GONE
         val view = web ?: try {
@@ -119,6 +128,7 @@ internal class BrowserPane(context: Context, private val root: FrameLayout) : Li
             showError("Android System WebView unavailable · tap to retry")
             return
         }
+        if (canMute) WebViewCompat.setAudioMuted(view, !audible)
         view.loadUrl(url)
     }
 
@@ -233,7 +243,22 @@ internal class BrowserPane(context: Context, private val root: FrameLayout) : Li
         return true
     }
 
+    fun deviceAudio(enabled: Boolean) {
+        if (audible == enabled) return
+        audible = enabled
+        val view = web
+        if (canMute && view != null) {
+            WebViewCompat.setAudioMuted(view, !enabled)
+        } else if (enabled) {
+            navigate(currentAddress)
+        } else {
+            release()
+            showError("Tap DEVICE to enable Android playback on this WebView")
+        }
+    }
+
     fun pause() {
+        deviceAudio(false)
         hideFullscreen()
         web?.onPause()
     }

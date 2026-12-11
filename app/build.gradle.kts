@@ -12,8 +12,8 @@ android {
         applicationId = "com.arsonplay.mixer"
         minSdk = 28
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2-field"
+        versionCode = 3
+        versionName = "0.3-field"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("approvedArtwork"))
@@ -41,5 +41,6 @@ val stageApprovedArtwork by tasks.registering(Sync::class) {
 tasks.named("preBuild") { dependsOn(stageApprovedArtwork) }
 
 dependencies {
+    implementation("androidx.webkit:webkit:1.11.0")
     testImplementation("junit:junit:4.13.2")
 }

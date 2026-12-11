@@ -1,0 +1,76 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdint>
+
+namespace arsonplay {
+struct StereoFrame {
+    float left = 0.f;
+    float right = 0.f;
+};
+
+// The decoder owns write/reset. The audio callback owns read/phase.
+class PcmSource {
+public:
+    unsigned push(const float* samples, unsigned frames, unsigned rate) noexcept {
+        const auto write = write_.load(std::memory_order_relaxed);
+        const auto room = capacity - (write - read_.load(std::memory_order_acquire));
+        const auto count = std::min(room, frames);
+        for (unsigned i = 0; i < count; ++i) {
+            ring_[(write + i) % capacity] = {{samples[2 * i], samples[2 * i + 1]}, rate};
+        }
+        write_.store(write + count, std::memory_order_release);
+        return count;
+    }
+
+    void reset() noexcept {
+        flush_.store(write_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        revision_.fetch_add(1, std::memory_order_release);
+    }
+
+    void playing(bool enabled) noexcept { playing_.store(enabled, std::memory_order_release); }
+
+    unsigned pending() const noexcept {
+        return write_.load(std::memory_order_acquire) - read_.load(std::memory_order_acquire);
+    }
+
+    void render(StereoFrame* output, unsigned count, unsigned rate) noexcept {
+        auto read = read_.load(std::memory_order_relaxed);
+        const auto revision = revision_.load(std::memory_order_acquire);
+        if (revision != seenRevision_) {
+            read = flush_.load(std::memory_order_relaxed);
+            phase_ = 0;
+            seenRevision_ = revision;
+        }
+        const auto write = write_.load(std::memory_order_acquire);
+        const auto active = playing_.load(std::memory_order_acquire);
+        for (unsigned i = 0; i < count; ++i) {
+            output[i] = {};
+            if (!active || read == write) continue;
+            const auto& a = ring_[read % capacity];
+            const auto& b = write - read > 1 ? ring_[(read + 1) % capacity] : a;
+            const auto mix = static_cast<float>(phase_);
+            output[i] = {
+                a.sample.left + (b.sample.left - a.sample.left) * mix,
+                a.sample.right + (b.sample.right - a.sample.right) * mix
+            };
+            phase_ += static_cast<double>(a.rate) / rate;
+            const auto advance = static_cast<unsigned>(phase_);
+            read += std::min(advance, write - read);
+            phase_ -= advance;
+        }
+        read_.store(read, std::memory_order_release);
+    }
+
+private:
+    struct Sample { StereoFrame sample{}; unsigned rate = 48000; };
+    static constexpr unsigned capacity = 16384;
+    std::array<Sample, capacity> ring_{};
+    std::atomic<unsigned> write_{0}, read_{0}, flush_{0}, revision_{0};
+    std::atomic<bool> playing_{false};
+    unsigned seenRevision_ = 0;
+    double phase_ = 0;
+};
+}
