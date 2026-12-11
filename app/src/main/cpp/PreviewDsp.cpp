@@ -106,6 +106,7 @@ public:
     std::array<std::atomic<float>, channelCount * 2> inputPeaks{};
     std::array<std::atomic<float>, channelCount * 2> gateActivity{};
     std::atomic<int> error{AAUDIO_OK};
+    int outputDeviceId() const noexcept { return output ? AAudioStream_getDeviceId(output) : -1; }
     arsonplay::PcmSource media;
 
 private:
@@ -141,6 +142,10 @@ private:
         AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
         AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
         AAudioStreamBuilder_setChannelCount(builder, 2);
+        if (!capture) {
+            AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
+            AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
+        }
         if (capture) AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_UNPROCESSED);
         if (id > 0) AAudioStreamBuilder_setDeviceId(builder, id);
         if (rate > 0) AAudioStreamBuilder_setSampleRate(builder, rate);
@@ -303,6 +308,10 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_close(JNI
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_fault(JNIEnv*, jobject) {
     return monitor.error.load(std::memory_order_relaxed);
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_outputDeviceId(JNIEnv*, jobject) {
+    // Only queried by the serialized route worker immediately after open.
+    return monitor.outputDeviceId();
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_apply(JNIEnv* env, jobject, jfloatArray array) {
     std::array<float, channelCount * controls + 1> copy{};
