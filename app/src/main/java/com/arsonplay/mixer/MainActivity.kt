@@ -36,6 +36,8 @@ internal object NativeAudio {
     external fun readGateActivity(channel: Int, peaks: FloatArray)
     external fun fault(): Int
     external fun outputDeviceId(): Int
+    external fun setSonKuEnabled(enabled: Boolean)
+    external fun sonKuReady(): Boolean
 }
 
 class MainActivity : Activity() {
@@ -94,6 +96,12 @@ class MainActivity : Activity() {
             (appliedRoute?.output ?: -1) < 0 -> "USB RETURN · WAITING FOR OUTPUT"
             else -> "USB RETURN → MAIN"
         }
+    }
+    internal val sonKuStatus get() = when {
+        !state.sonKuOn -> "BYPASS"
+        (appliedRoute?.output ?: -1) < 0 -> "READY FOR NATIVE AUDIO"
+        NativeAudio.sonKuReady() -> "P9.9 · NATIVE MAIN"
+        else -> "BYPASS · UNSUPPORTED RATE"
     }
     internal var mediaOutput = false
         private set
@@ -651,6 +659,7 @@ class MainActivity : Activity() {
         }
         parameters[parameters.lastIndex] = if (state.main.mute) 0f else amplitude(state.main.level)
         NativeAudio.apply(parameters)
+        NativeAudio.setSonKuEnabled(state.sonKuOn)
     }
 
     private fun amplitude(db: Float) = if (db <= -60f) 0f else 10f.pow(db / 20f)

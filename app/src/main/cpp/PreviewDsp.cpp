@@ -7,6 +7,7 @@
 #include "DownwardExpander.h"
 #include "PcmSource.h"
 #include "ChannelEffects.h"
+#include "SonKuInsert.h"
 
 namespace {
 constexpr int channelCount = 12;
@@ -73,6 +74,7 @@ public:
         streamRate = output ? rate : AAudioStream_getSampleRate(input);
         if (streamRate <= 0) return failed(AAUDIO_ERROR_INVALID_RATE);
         inputChannels = input ? AAudioStream_getChannelCount(input) : 0;
+        sonKuReady.store(output && sonKu.prepare(streamRate), std::memory_order_release);
         for (auto& channel : channels) {
             channel = Channel{};
             channel.gate.prepare(streamRate);
@@ -95,6 +97,7 @@ public:
     }
 
     void stop() noexcept {
+        sonKuReady.store(false, std::memory_order_release);
         close(output);
         close(input);
         for (auto& value : peaks) value.store(0.f);
@@ -106,10 +109,12 @@ public:
     std::array<std::atomic<float>, channelCount * 2> inputPeaks{};
     std::array<std::atomic<float>, channelCount * 2> gateActivity{};
     std::atomic<int> error{AAUDIO_OK};
+    std::atomic<bool> sonKuEnabled{false}, sonKuReady{false};
     int outputDeviceId() const noexcept { return output ? AAudioStream_getDeviceId(output) : -1; }
     arsonplay::PcmSource media;
 
 private:
+    arsonplay::dsp::SonKuInsert sonKu;
     AAudioStream* input = nullptr;
     AAudioStream* output = nullptr;
     int inputChannels = 2;
@@ -230,6 +235,7 @@ private:
         std::array<Frame, chunkSize> source{}, file{};
         std::array<float, chunkSize> sumL{}, sumR{}, l{}, r{};
         const float nextMaster = master;
+        const bool spatial = sonKuEnabled.load(std::memory_order_relaxed);
         const float smooth = .006f;
         for (int offset = 0; offset < frames; offset += chunkSize) {
             const int count = std::min(chunkSize, frames - offset);
@@ -278,6 +284,7 @@ private:
                     }
                 }
             }
+            if (outputData) sonKu.process(sumL.data(), sumR.data(), count, spatial);
             for (int i = 0; i < count; ++i) {
                 masterGain += (nextMaster - masterGain) * smooth;
                 const float left = sumL[i] * masterGain;
@@ -308,6 +315,12 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_close(JNI
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_fault(JNIEnv*, jobject) {
     return monitor.error.load(std::memory_order_relaxed);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setSonKuEnabled(JNIEnv*, jobject, jboolean enabled) {
+    monitor.sonKuEnabled.store(enabled, std::memory_order_relaxed);
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_com_arsonplay_mixer_NativeAudio_sonKuReady(JNIEnv*, jobject) {
+    return monitor.sonKuReady.load(std::memory_order_acquire);
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_outputDeviceId(JNIEnv*, jobject) {
     // Only queried by the serialized route worker immediately after open.

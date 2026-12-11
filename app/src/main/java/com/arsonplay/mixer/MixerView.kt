@@ -689,6 +689,13 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             val transport = if (host.mediaLoading) "CANCEL" else if (host.mediaPlaying) "PAUSE" else "PLAY"
             key(c, transport, first + 2f * (buttonWidth + 6f), 202f, buttonWidth, 42f,
                 host.mediaPlaying, "wide") { host.toggleMedia() }
+            key(c, "8D SONKU", (left + right - min(160f, width - 20f)) * .5f, 270f,
+                min(160f, width - 20f), 42f, state.sonKuOn, "wide") {
+                state.sonKuOn = !state.sonKuOn
+                state.changed()
+                invalidate()
+            }
+            art.text(c, host.sonKuStatus, (left + right) * .5f, 332f, 10f, LABEL)
         }
     }
 

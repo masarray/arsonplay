@@ -122,6 +122,7 @@ internal class MixerState(context: Context) {
     var auxBus = 0
     var fxBus = 0
     var demo = false
+    var sonKuOn = false
     var inputDevice = ""
     var outputDevice = ""
     val channel: Channel get() = channels[selected]
@@ -161,6 +162,7 @@ internal class MixerState(context: Context) {
         .put("page", page.name).put("bank", bank).put("selected", selected).put("band", band)
         .put("auxBus", auxBus).put("fxBus", fxBus).put("explicitDemo", demo)
         .put("inputDevice", inputDevice).put("outputDevice", outputDevice)
+        .put("sonKuOn", sonKuOn)
         .put("auxBuses", JSONArray(auxBuses.toList())).put("fxBuses", JSONArray(fxBuses.toList()))
         .put("auxPre", JSONArray(auxPre.toList())).put("fxPre", JSONArray(fxPre.toList()))
 
@@ -176,6 +178,7 @@ internal class MixerState(context: Context) {
             // the saved settings but require deliberate enable on first migration.
             if (schema == 1) { channel.eqOn = false; channel.compOn = false }
         }
+        sonKuOn = data.optBoolean("sonKuOn", false)
         bank = data.optInt("bank").coerceIn(channels.indices)
         selected = data.optInt("selected").coerceIn(channels.indices)
         band = data.optInt("band").coerceIn(0, 2)
