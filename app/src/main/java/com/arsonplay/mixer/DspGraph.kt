@@ -22,6 +22,10 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
     val panel = RectF()
     private val plot = RectF()
     private val response = Path()
+    private val previews = Array(2) { Path() }
+    private var previewsDirty = true
+    private val previewScreenPath = Path()
+    private val previewTransform = android.graphics.Matrix()
     private val area = Path()
     private val bands = Array(3) { Path() }
     private val telemetry = Path()
@@ -88,7 +92,10 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
     private fun displayPeak(peak: Float): Float =
         (1f + 20f * log10(peak.coerceAtLeast(.00001f)) / 100f).coerceIn(0f, 1f)
 
-    fun dirty() { graphDirty = true }
+    fun dirty() {
+        graphDirty = true
+        previewsDirty = true
+    }
     fun endTouch() { dragIndex = -1 }
 
     fun beginIfHandle(x: Float, y: Float, page: Page) {
@@ -201,6 +208,55 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             h.handle(c, handleX[i], handleY[i], color, label, active || i == dragIndex, i == dragIndex)
         }
         drawLabels(c, eq, isGate, live, gr)
+    }
+
+    fun drawPreview(c: Canvas, eq: Boolean, left: Float, top: Float, width: Float) {
+        if (previewsDirty) {
+            val channel = state.channel
+            val filters = channel.bands.map { coefficients(it.hz.toDouble(), it.db.toDouble(), it.q.toDouble()) }
+            previews.forEach(Path::rewind)
+            for (i in xPositions.indices) {
+                val x = xPositions[i]
+                val db = if (channel.eqOn) filters.sumOf { it.dbAt(frequencies[i], rate).toDouble() }.toFloat() else 0f
+                point(previews[0], i, x, (.5f - db / 36f).coerceIn(0f, 1f))
+                val input = -90f * (1f - x)
+                val threshold = channel.comp[0]
+                val output = if (channel.compOn && input > threshold)
+                    threshold + (input - threshold) / channel.comp[1] else input
+                point(previews[1], i, x, (-output / 90f).coerceIn(0f, 1f))
+            }
+            previewsDirty = false
+        }
+        val h = hardware
+        val start = left + 20f
+        val end = left + width - 7f
+        val plotTop = top + 6f
+        val height = if (eq) 106f else 112f
+        val bottom = plotTop + height
+        h.rect(c, left, top, left + width, top + 130f, 0xff11191d.toInt())
+        for (i in 0..6) {
+            val y = plotTop + height * i / 6f
+            h.line(c, start, y, end, y, if (i == 3) 0xff48585e.toInt() else 0xff2b383e.toInt(), .7f)
+            h.text(c, if (eq) eqTicks[i] else compTicks[6 - i], start - 2f, y, 6.5f, LABEL, Paint.Align.RIGHT)
+        }
+        val columns = if (eq) 10 else 6
+        for (i in 0..columns) {
+            val x = start + (end - start) * i / columns
+            h.line(c, x, plotTop, x, bottom, 0xff2b383e.toInt(), .7f)
+        }
+        if (width >= 133f) {
+            val labels = if (eq) previewFrequencies else previewLevels
+            labels.forEachIndexed { i, label ->
+                val x = start + 9f + (end - start - 21f) * i / labels.lastIndex
+                h.text(c, label, x, bottom + 8f, 6.5f, LABEL)
+            }
+        }
+        // Transform the normalized path without stretching the line width.
+        previewScreenPath.rewind()
+        previewTransform.setScale(end - start, height)
+        previewTransform.postTranslate(start, plotTop)
+        previews[if (eq) 0 else 1].transform(previewTransform, previewScreenPath)
+        stroke(c, previewScreenPath, if (eq) INK else CYAN, 1.3f)
     }
 
     private fun updateEq() {
@@ -401,6 +457,8 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         val rtaLabels = arrayOf("0","−30","−60","−90")
         val eqTicks = arrayOf("18", "12", "6", "0", "−6", "−12", "−18")
         val gateTicks = arrayOf("−100", "−80", "−60", "−40", "−20", "0")
+        val previewFrequencies = arrayOf("20", "100", "500", "2k", "10k", "20k")
+        val previewLevels = arrayOf("−90", "−72", "−54", "−36", "−18", "0")
         val compTicks = arrayOf("−90", "−75", "−60", "−45", "−30", "−15", "0")
     }
 }

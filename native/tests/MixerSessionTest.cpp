@@ -41,5 +41,33 @@ int main(){
     const MixerSession::Change send[]={{58,4},{MixerSession::sends+8*2,0},{MixerSession::buses+8,1},{58+2,-60}};
     assert(session.patch(send,4));assert(controls.readChanged(render,seen));assert(render[MixerSession::renderSends+2*16]==1.f);
     const MixerSession::Change post[]={{MixerSession::buses+8,0}};assert(session.patch(post,1));assert(controls.readChanged(render,seen));assert(render[MixerSession::renderSends+2*16]==0.f);
-    std::cout<<"Canonical mixer: stable IDs, exclusive patch, solo, MAIN mute, hotplug and scalar revision PASS\n";
+    // Run identical FX controls over every fixed channel slot, including both media reserves.
+    in[0] = 1;
+    for (unsigned channel = 0; channel < MixerSession::channels; ++channel) {
+        const auto row = channel * MixerSession::stride;
+        for (unsigned fx = 0; fx < 4; ++fx) {
+            const auto send = MixerSession::sends + channel * 8 + 4 + fx;
+            const auto sendMute = MixerSession::sendMutes + channel * 8 + 4 + fx;
+            const auto returnMute = MixerSession::busMutes + 4 + fx;
+            const auto stereo = MixerSession::renderSends + channel * 16 + 8 + fx * 2;
+            const auto wet = MixerSession::renderBuses + 4 + fx;
+            assert(session.replace(in));
+            const MixerSession::Change enable[] = {{send, 0.f}, {row + 2, -6.f}, {row + 3, .25f}};
+            assert(session.patch(enable, 3));
+            assert(controls.readChanged(render, seen));
+            const auto dry = channel * MixerSession::dspStride;
+            assert(std::abs(render[stereo] - .37589f) < .001f && std::abs(render[stereo + 1] - .50119f) < .001f);
+            assert(render[dry + 2] == render[stereo] && render[dry + 3] == render[stereo + 1]);
+            const MixerSession::Change isolate[] = {{sendMute, 1.f}, {returnMute, 1.f}};
+            assert(session.patch(isolate, 2));
+            assert(controls.readChanged(render, seen));
+            assert(render[stereo] == 0.f && render[stereo + 1] == 0.f && render[wet] == 0.f);
+            assert(render[dry + 2] > .37f && render[dry + 3] > .50f && session.accepted()[send] == 0.f);
+            const MixerSession::Change restore[] = {{sendMute, 0.f}, {returnMute, 0.f}};
+            assert(session.patch(restore, 2));
+            assert(controls.readChanged(render, seen));
+            assert(render[stereo] == render[dry + 2] && render[stereo + 1] == render[dry + 3] && render[wet] == 1.f);
+        }
+    }
+    std::cout<<"Canonical mixer: stable IDs, exclusive patch, solo, MAIN mute, hotplug and scalar revision and 14 × 4 independent sends PASS\n";
 }

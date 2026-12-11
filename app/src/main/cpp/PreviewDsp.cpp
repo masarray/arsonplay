@@ -383,6 +383,7 @@ private:
         mainBus.set(snapshot.data()+mainOffset);
         std::copy_n(snapshot.data()+Session::renderSends,sendTarget.size(),sendTarget.data());
         std::copy_n(snapshot.data()+Session::renderBuses,8,busTargets.data());
+        sendEngine.setParameters(snapshot.data() + Session::renderFx);
         outputPatch=static_cast<unsigned>(std::clamp(snapshot[Session::renderBuses+8],0.f,4.f));
     }
 

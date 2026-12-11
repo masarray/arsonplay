@@ -28,8 +28,9 @@ constexpr SourceId sourceId(Patch patch) noexcept {
 class MixerSession final {
 public:
     static constexpr unsigned channels=14, dspStride=26, stride=29, masterSize=20;
-    static constexpr unsigned main=channels*stride, flags=main+masterSize, sends=flags+6, buses=sends+channels*8, count=buses+17;
-    static constexpr unsigned renderMain=channels*dspStride, renderSends=renderMain+masterSize, renderBuses=renderSends+channels*16, renderCount=renderBuses+9;
+    static constexpr unsigned main=channels*stride, flags=main+masterSize, sends=flags+6, buses=sends+channels*8;
+    static constexpr unsigned sendMutes=buses+17, busMutes=sendMutes+channels*8, fxParams=busMutes+8, count=fxParams+8;
+    static constexpr unsigned renderMain=channels*dspStride, renderSends=renderMain+masterSize, renderBuses=renderSends+channels*16, renderFx=renderBuses+9, renderCount=renderFx+8;
     // Row: patch, trim dB, level dB, pan, existing DSP fields 4..25,
     // stable channel ID, mute, solo. MAIN uses level dB plus existing DSP.
     // Flags: return capture, capturing, monitoring, player playing, MAIN mute.
@@ -132,14 +133,15 @@ private:
                 const bool pre=in[buses+8+b]>.5f;
                 const float send=gain(in[sends+c*8+b]);
                 const bool audible=row[27]<=.5f&&(!anySolo||row[28]>.5f);
-                const float scalar=audible?send*(pre?1.f:gain(row[2])):0.f;
+                const float scalar=audible && in[sendMutes+c*8+b]<=.5f ? send*(pre?1.f:gain(row[2])) : 0.f;
                 out[renderSends+c*16+b*2]=scalar*(1.f-std::max(0.f,pan));
                 out[renderSends+c*16+b*2+1]=scalar*(1.f+std::min(0.f,pan));
             }
         }
         std::copy_n(in.data()+main,masterSize,out.data()+renderMain);
         out[renderMain]=in[flags+4]>.5f?0.f:gain(in[main]);
-        for(unsigned b=0;b<8;++b)out[renderBuses+b]=gain(in[buses+b]);
+        for(unsigned b=0;b<8;++b)out[renderBuses+b]=in[busMutes+b]>.5f ? 0.f : gain(in[buses+b]);
+        std::copy_n(in.data()+fxParams,8,out.data()+renderFx);
         out[renderBuses+8]=std::clamp(std::floor(in[buses+16]),0.f,4.f);
         // Fixed-size preparation on intent thread, not audio callback. Publish
         // one atomic transaction; unchanged effective controls need no write.

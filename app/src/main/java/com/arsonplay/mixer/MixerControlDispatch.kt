@@ -11,7 +11,10 @@ internal class MixerControlDispatch(size: Int) {
         const val MAIN = CHANNELS * STRIDE
         const val SENDS = MAIN + 26
         const val BUSES = SENDS + CHANNELS * 8
-        const val SIZE = BUSES + 17
+        private const val SEND_MUTES = BUSES + 17
+        private const val BUS_MUTES = SEND_MUTES + CHANNELS * 8
+        private const val FX_PARAMS = BUS_MUTES + 8
+        const val SIZE = FX_PARAMS + 8
     }
     val owners = intArrayOf(100, 0, 100, 102)
     private val parameters = FloatArray(size)
@@ -72,6 +75,9 @@ internal class MixerControlDispatch(size: Int) {
             channel.comp.copyInto(parameters, i + 21)
             channel.aux.copyInto(parameters, SENDS + index * 8)
             channel.fx.copyInto(parameters, SENDS + index * 8 + 4)
+            for (b in channel.sendMute.indices) {
+                parameters[SEND_MUTES + index * 8 + b] = if (channel.sendMute[b]) 1f else 0f
+            }
         }
         val base = MAIN
         val main = state.main
@@ -97,6 +103,9 @@ internal class MixerControlDispatch(size: Int) {
         state.fxBuses.copyInto(parameters, BUSES + 4)
         for (i in 0..3) { parameters[BUSES + 8 + i] = if (state.auxPre[i]) 1f else 0f; parameters[BUSES + 12 + i] = if (state.fxPre[i]) 1f else 0f }
         parameters[BUSES + 16] = state.outputPatch.toFloat()
+        for (b in state.busMute.indices) parameters[BUS_MUTES + b] = if (state.busMute[b]) 1f else 0f
+        state.fxTime.copyInto(parameters, FX_PARAMS)
+        state.fxShape.copyInto(parameters, FX_PARAMS + 4)
         val accepted = publish(parameters)
         if (!accepted && hasAccepted) restore(state)
         return accepted
@@ -121,7 +130,8 @@ internal class MixerControlDispatch(size: Int) {
             channel.mute = last[i + 27] > .5f
             channel.solo = last[i + 28] > .5f
             last.copyInto(channel.aux,0,SENDS + index*8,SENDS + index*8+4)
-            last.copyInto(channel.fx,0,SENDS + index*8+4,SENDS + index*8+8)
+            last.copyInto(channel.fx, 0, SENDS + index * 8 + 4, SENDS + index * 8 + 8)
+            for (b in channel.sendMute.indices) channel.sendMute[b] = last[SEND_MUTES + index * 8 + b] > .5f
         }
         val main = state.main
         main.level = last[MAIN]
@@ -139,6 +149,9 @@ internal class MixerControlDispatch(size: Int) {
         last.copyInto(state.auxBuses,0,BUSES,BUSES+4)
         last.copyInto(state.fxBuses,0,BUSES+4,BUSES+8)
         for(i in 0..3){state.auxPre[i]=last[BUSES+8+i]>.5f;state.fxPre[i]=last[BUSES+12+i]>.5f}
-        state.outputPatch=last[BUSES+16].toInt()
+        state.outputPatch = last[BUSES + 16].toInt()
+        for (b in state.busMute.indices) state.busMute[b] = last[BUS_MUTES + b] > .5f
+        last.copyInto(state.fxTime, 0, FX_PARAMS, FX_PARAMS + 4)
+        last.copyInto(state.fxShape, 0, FX_PARAMS + 4, FX_PARAMS + 8)
     }
 }
