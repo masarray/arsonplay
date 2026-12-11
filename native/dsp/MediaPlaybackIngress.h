@@ -10,6 +10,7 @@ void resetDecoded() noexcept;
 unsigned pushDecoded(const float* stereo, unsigned frames, unsigned rate) noexcept;
 void setPlaying(bool enabled) noexcept;
 unsigned pending() noexcept;
+unsigned consumedFrames() noexcept;
 void setSpatialEnabled(bool enabled) noexcept;
 SpatialStatus spatialStatus() noexcept;
 void render(StereoFrame* output, unsigned count, unsigned rate) noexcept;

@@ -514,6 +514,10 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setMediaP
     arsonplay::media::setPlaying(enabled);
 }
 
+extern "C" JNIEXPORT jlong JNICALL Java_com_arsonplay_mixer_NativeAudio_consumedMediaFrames(JNIEnv*, jobject) {
+    return static_cast<jlong>(arsonplay::media::consumedFrames());
+}
+
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_pendingMedia(JNIEnv*, jobject) {
     return static_cast<jint>(arsonplay::media::pending());
 }

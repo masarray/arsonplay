@@ -3,9 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.1.21"
 }
 
+val browserSinkQualification = providers.gradleProperty("browserSinkQualification").orNull == "true"
+
 android {
     namespace = "com.arsonplay.mixer"
-    compileSdk = 35
+    compileSdk = if (browserSinkQualification) 36 else 35
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
@@ -14,9 +16,14 @@ android {
         targetSdk = 35
         versionCode = 16
         versionName = "0.16-field"
+        if (browserSinkQualification) testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("approvedArtwork"))
+    if (browserSinkQualification) {
+        sourceSets["androidTest"].java.srcDir(rootProject.file("qualification/android"))
+        sourceSets["androidTest"].assets.srcDir(rootProject.file("qualification/generated"))
+    }
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
@@ -47,4 +54,9 @@ tasks.named("preBuild") { dependsOn(stageApprovedArtwork) }
 dependencies {
     implementation("androidx.webkit:webkit:1.11.0")
     testImplementation("junit:junit:4.13.2")
+    if (browserSinkQualification) {
+        androidTestImplementation("androidx.media3:media3-exoplayer:1.9.3")
+        androidTestImplementation("androidx.test:runner:1.6.2")
+        androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    }
 }

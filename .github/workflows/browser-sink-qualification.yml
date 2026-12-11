@@ -1,0 +1,66 @@
+name: Browser sink qualification (owned A/V)
+on:
+  pull_request:
+    branches: [main]
+    paths: [qualification/**, native/dsp/PcmSource.h, native/dsp/MediaPlaybackIngress.*, app/src/main/cpp/PreviewDsp.cpp, app/build.gradle.kts, .github/workflows/browser-sink-qualification.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: browser-sink-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  owned-av:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ARSONPLAY_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: "11076708"
+          log-accepted-android-sdk-licenses: false
+          packages: platforms;android-36 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1
+      - name: Generate owned audiovisual fixture
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          mkdir -p qualification/generated
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=25 -f lavfi -i sine=frequency=1000:sample_rate=48000 -t 20 -c:v libx264 -pix_fmt yuv420p -c:a aac -ac 2 qualification/generated/owned-av.mp4
+      - name: Compile targeted qualification APKs
+        run: ./gradlew --no-daemon -PbrowserSinkQualification=true :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
+          script: |
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            mkdir -p qualification/results
+            adb shell am instrument -w -r -e class com.arsonplay.mixer.BrowserSinkQualificationTest com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/instrumentation.txt
+            adb logcat -d -s ArSonPlayQualification:I > qualification/results/logcat.txt
+            grep -F 'OK (1 test)' qualification/results/instrumentation.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owned-av-qualification-${{ github.event.pull_request.head.sha || github.sha }}
+          path: qualification/results/
+          if-no-files-found: ignore

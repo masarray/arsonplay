@@ -40,6 +40,15 @@ public:
         return write_.load(std::memory_order_acquire) - read_.load(std::memory_order_acquire);
     }
 
+    // Decoder/playback-thread clock in SOURCE frames retired by the mixer.
+    // Not a hardware presentation clock. Reset invalidates prior epochs
+    // immediately; the RT owner publishes the new epoch after flushing.
+    unsigned consumedFrames() const noexcept {
+        const auto revision = revision_.load(std::memory_order_acquire);
+        if (appliedRevision_.load(std::memory_order_acquire) != revision) return 0;
+        return read_.load(std::memory_order_acquire) - flush_.load(std::memory_order_relaxed);
+    }
+
     void render(StereoFrame* output, unsigned count, unsigned rate) noexcept {
         auto read = read_.load(std::memory_order_relaxed);
         const auto revision = revision_.load(std::memory_order_acquire);
@@ -66,6 +75,8 @@ public:
             phase_ -= advance;
         }
         read_.store(read, std::memory_order_release);
+        if (appliedRevision_.load(std::memory_order_relaxed) != seenRevision_)
+            appliedRevision_.store(seenRevision_, std::memory_order_release);
     }
 
 private:
@@ -74,6 +85,8 @@ private:
     std::array<Sample, capacity> ring_{};
     std::atomic<unsigned> write_{0}, read_{0}, flush_{0}, revision_{0};
     std::atomic<bool> playing_{false};
+    static_assert(std::atomic<unsigned>::is_always_lock_free);
+    std::atomic<unsigned> appliedRevision_{0};
     unsigned seenRevision_ = 0;
     double phase_ = 0;
 };
