@@ -1,0 +1,9 @@
+# ArSonPlay engineering contract
+
+## Audio ownership — non-negotiable
+- ArSonPlay is the Android ArSonMix counterpart; approved Figma is the visual authority. Preserve working source routing and user settings.
+- Live microphone/USB monitoring is a separate deadline-critical domain. No SonKu/HRTF/HRIR, spatial reverb, heavy convolution, media decode or network I/O in its graph or AAudio callback.
+- 8D SonKu is entertainment processing ONLY: app-owned player PCM and future authorized YouTube PCM. Never a MAIN/master insert; never arbitrary physical capture. Preserve original upstream DSP and approved preset. Decoder/media worker owns all heavy processing before the bounded PCM queue; callback only consumes ready PCM. No extra queue unless justified by measured needs. No wait/lock/allocation/I/O in RT callback.
+- Unsupported rate, absent PCM, preparation failure, denied mic permission or input failure must not silence healthy sources. Bypass only the affected effect. Direct YouTube remains audible through Android media policy; no fabricated meters or unauthorized extraction. Do not claim PCM processing without evidence.
+- Output route recovery must not needlessly restart healthy sources. AUTO selection and explicit user intent are authoritative; protect against acoustic feedback without blocking ordinary playback.
+- Before editing/merging refresh live main, relevant PRs and rules; preserve concurrent work. Run targeted tests including media isolation regression. Distinguish source, CI artifact, physical acceptance and public release.

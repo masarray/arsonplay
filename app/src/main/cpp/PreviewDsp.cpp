@@ -5,9 +5,8 @@
 #include <cmath>
 #include <algorithm>
 #include "DownwardExpander.h"
-#include "PcmSource.h"
+#include "MediaPlaybackIngress.h"
 #include "ChannelEffects.h"
-#include "SonKuInsert.h"
 
 namespace {
 constexpr int channelCount = 12;
@@ -74,7 +73,6 @@ public:
         streamRate = output ? rate : AAudioStream_getSampleRate(input);
         if (streamRate <= 0) return failed(AAUDIO_ERROR_INVALID_RATE);
         inputChannels = input ? AAudioStream_getChannelCount(input) : 0;
-        sonKuReady.store(output && sonKu.prepare(streamRate), std::memory_order_release);
         for (auto& channel : channels) {
             channel = Channel{};
             channel.gate.prepare(streamRate);
@@ -97,7 +95,6 @@ public:
     }
 
     void stop() noexcept {
-        sonKuReady.store(false, std::memory_order_release);
         close(output);
         close(input);
         for (auto& value : peaks) value.store(0.f);
@@ -109,12 +106,9 @@ public:
     std::array<std::atomic<float>, channelCount * 2> inputPeaks{};
     std::array<std::atomic<float>, channelCount * 2> gateActivity{};
     std::atomic<int> error{AAUDIO_OK};
-    std::atomic<bool> sonKuEnabled{false}, sonKuReady{false};
     int outputDeviceId() const noexcept { return output ? AAudioStream_getDeviceId(output) : -1; }
-    arsonplay::PcmSource media;
 
 private:
-    arsonplay::dsp::SonKuInsert sonKu;
     AAudioStream* input = nullptr;
     AAudioStream* output = nullptr;
     int inputChannels = 2;
@@ -235,11 +229,10 @@ private:
         std::array<Frame, chunkSize> source{}, file{};
         std::array<float, chunkSize> sumL{}, sumR{}, l{}, r{};
         const float nextMaster = master;
-        const bool spatial = sonKuEnabled.load(std::memory_order_relaxed);
         const float smooth = .006f;
         for (int offset = 0; offset < frames; offset += chunkSize) {
             const int count = std::min(chunkSize, frames - offset);
-            if (outputData) media.render(file.data(), count, streamRate);
+            if (outputData) arsonplay::media::render(file.data(), count, streamRate);
             for (int i = 0; i < count; ++i) {
                 if (inputData) {
                     const auto* frame = inputData + (offset + i) * inputChannels;
@@ -284,7 +277,6 @@ private:
                     }
                 }
             }
-            if (outputData) sonKu.process(sumL.data(), sumR.data(), count, spatial);
             for (int i = 0; i < count; ++i) {
                 masterGain += (nextMaster - masterGain) * smooth;
                 const float left = sumL[i] * masterGain;
@@ -317,10 +309,10 @@ extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_fault(JNI
     return monitor.error.load(std::memory_order_relaxed);
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setSonKuEnabled(JNIEnv*, jobject, jboolean enabled) {
-    monitor.sonKuEnabled.store(enabled, std::memory_order_relaxed);
+    arsonplay::media::setSpatialEnabled(enabled);
 }
-extern "C" JNIEXPORT jboolean JNICALL Java_com_arsonplay_mixer_NativeAudio_sonKuReady(JNIEnv*, jobject) {
-    return monitor.sonKuReady.load(std::memory_order_acquire);
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_sonKuStatus(JNIEnv*, jobject) {
+    return static_cast<jint>(arsonplay::media::spatialStatus());
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_outputDeviceId(JNIEnv*, jobject) {
     // Only queried by the serialized route worker immediately after open.
@@ -355,15 +347,15 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readGateA
 
 
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_resetMedia(JNIEnv*, jobject) {
-    monitor.media.reset();
+    arsonplay::media::resetDecoded();
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setMediaPlaying(JNIEnv*, jobject, jboolean enabled) {
-    monitor.media.playing(enabled);
+    arsonplay::media::setPlaying(enabled);
 }
 
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_pendingMedia(JNIEnv*, jobject) {
-    return static_cast<jint>(monitor.media.pending());
+    return static_cast<jint>(arsonplay::media::pending());
 }
 
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_pushMedia(
@@ -372,5 +364,5 @@ extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_pushMedia
     const auto size = env->GetDirectBufferCapacity(buffer);
     if (!pcm || offset < 0 || frames <= 0 || rate < 8000 || rate > 384000 ||
         (static_cast<jlong>(offset) + frames) * 2 * static_cast<jlong>(sizeof(float)) > size) return 0;
-    return static_cast<jint>(monitor.media.push(pcm + offset * 2, frames, rate));
+    return static_cast<jint>(arsonplay::media::pushDecoded(pcm + offset * 2, frames, rate));
 }
