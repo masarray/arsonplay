@@ -271,8 +271,8 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             for (i in eqTicks.indices) h.text(c, eqTicks[i], 20f, plot.top + plot.height() * i / 6f,
                 8f, LABEL, Paint.Align.RIGHT)
             val band = state.channel.bands[state.band]
-            h.text(c, "BAND ${state.band + 1}   ${band.hz.toInt()} Hz    ${"%.1f".format(java.util.Locale.US, band.db)} dB",
-                15f, 370f, if (touchBounds.width() < 300) 9f else 12f, CYAN, Paint.Align.LEFT)
+            h.text(c, "BAND ${state.band + 1}   ${band.hz.toInt()} Hz    ${"%.1f".format(java.util.Locale.US, band.db)} dB    Q ${"%.1f".format(java.util.Locale.US, band.q)}",
+                15f, 370f, if (touchBounds.width() < 300) 7f else 12f, CYAN, Paint.Align.LEFT)
         } else {
             val labels = if (gate) gateTicks else compTicks
             for (i in labels.indices) {

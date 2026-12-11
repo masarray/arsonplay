@@ -5,7 +5,6 @@ import android.os.Handler
 import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.math.roundToInt
 
 internal enum class Page(val title: String) {
     MIX("MIX"), GAIN("INPUT GAIN"), AUX("AUX SENDS"), FX("FX SENDS"),
@@ -26,31 +25,6 @@ internal enum class Tone(val asset: String, val rgb: Int) {
     val color: Int get() = rgb or 0xff000000.toInt()
 }
 
-internal data class Control(val label: String, val min: Float, val max: Float, val initial: Float, val thumb: String, val unit: String) {
-    fun constrain(value: Float): Float = if (value.isFinite()) value.coerceIn(min, max) else initial
-    fun position(value: Float) = (max - constrain(value)) / (max - min)
-    fun valueAt(position: Float) = constrain(max - position * (max - min))
-    fun text(value: Float): String = when (unit) {
-        ":1" -> String.format(java.util.Locale.US, "%.1f:1", value)
-        "Q" -> String.format(java.util.Locale.US, "Q %.1f", value)
-        else -> "${value.roundToInt()} $unit"
-    }
-}
-
-internal val compressorControls = listOf(
-    Control("THRESH", -90f, 0f, -34f, "amber_gold", "dB"),
-    Control("RATIO", 1f, 12f, 2f, "amethyst_purple", ":1"),
-    Control("ATTACK", 1f, 100f, 13f, "sapphire_blue", "ms"),
-    Control("RELEASE", 10f, 1000f, 120f, "teal_cyan", "ms"),
-    Control("MAKEUP", 0f, 24f, 3f, "rose_pink", "dB")
-)
-internal val gateControls = listOf(
-    Control("THRESH", -90f, 0f, -56f, "amber_gold", "dB"),
-    Control("DEPTH", 0f, 80f, 31f, "emerald_green", "dB"),
-    Control("ATTACK", 1f, 100f, 18f, "sapphire_blue", "ms"),
-    Control("RELEASE", 10f, 1000f, 470f, "teal_cyan", "ms"),
-    Control("HOLD", 0f, 500f, 40f, "amethyst_purple", "ms")
-)
 internal data class Band(var hz: Float, var db: Float, var q: Float, val tone: Tone)
 internal fun defaultBands() = arrayOf(
     Band(155f, 9.6f, 1f, Tone.GREEN), Band(1800f, -5.5f, 1.6f, Tone.RUBY),
@@ -121,7 +95,7 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
 
 internal class MixerState(context: Context) {
     val channels = listOf(
-        Channel("ch1", "VOCAL 1", Tone.GREEN, -4.6f, Channel.inputs[1]),
+        Channel("ch1", "VOCAL 1", Tone.GREEN, -0.6f, Channel.inputs[1]),
         Channel("ch2", "VOCAL 2", Tone.LIME, -4.7f, Channel.inputs[2]),
         Channel("ch3", "MUSIC 1", Tone.BLUE, -10.7f, Channel.inputs[4]),
         Channel("ch4", "MUSIC 2", Tone.ICE, -15.3f, Channel.inputs[0]),
