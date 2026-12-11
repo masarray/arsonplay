@@ -35,6 +35,7 @@ internal object NativeAudio {
     external fun readPeaks(peaks: FloatArray, preFader: Boolean)
     external fun readGateActivity(channel: Int, peaks: FloatArray)
     external fun fault(): Int
+    external fun outputDeviceId(): Int
 }
 
 class MainActivity : Activity() {
@@ -52,10 +53,11 @@ class MainActivity : Activity() {
     private var foreground = false
     private var wantMonitor = false
     private var inputEnabled = true
-    private data class AudioRoute(val input: Int, val output: Int, val listenMic: Boolean, val returnInput: Boolean = false)
     private var requestedRoute: AudioRoute? = null
     private var appliedRoute: AudioRoute? = null
     private var routeOpening = false
+    private var routeFailures = 0
+    private val recovery = Runnable { if (foreground && !routeOpening) reconcile(retry = true) }
     internal val monitorArmed get() = wantMonitor
     internal val inputArmed get() = inputEnabled && hasMicrophone()
     internal var capturing = false
@@ -188,6 +190,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         foreground = false
+        handler.removeCallbacks(recovery)
         devices.unregisterAudioDeviceCallback(deviceChanges)
         console.stopFrames()
         browser?.pause()
@@ -250,12 +253,14 @@ class MainActivity : Activity() {
     }
 
     private fun devicesChanged() {
+        routeFailures = 0
         reconcile(retry = !routeOpening && requestedRoute != appliedRoute)
         console.invalidate()
     }
 
     internal fun checkFault() {
-        if (metersLive && NativeAudio.fault() != 0) reconcile(retry = true)
+        if (foreground && !routeOpening && appliedRoute != null && NativeAudio.fault() != 0)
+            reconcile(retry = true)
     }
 
     private fun reconcile(retry: Boolean = false) {
@@ -270,15 +275,16 @@ class MainActivity : Activity() {
         val fallbackInput = if (usb != null) resolve(candidates.filter { !isUsb(it) }, state.inputDevice, false) else null
         val useReturn = usb != null
         val wantsOutput = foreground && (wantsMediaOutput || useReturn)
+        val outputInventory = audioDevices(false)
+        val outputs = rankedOutputs(outputInventory.map { endpoint(it) }, state.outputDevice)
         val output = if (wantsOutput || (input != null && wantMonitor))
-            resolve(audioDevices(false), state.outputDevice, true) else null
-        val outputId = output?.id ?: if (wantsOutput && state.outputDevice.isEmpty()) 0 else -1
-        val listenMic = input != null && wantMonitor && output != null
+            outputs.firstOrNull() else null
+        val outputId = output?.id ?: if (wantsOutput) 0 else -1
+        val listenMic = input != null && wantMonitor && output?.kind?.monitorSafe == true
         val next = if (input != null || outputId >= 0) AudioRoute(input?.id ?: -1, outputId, listenMic, useReturn) else null
         if (next == null) {
             audioStatus = when {
-                foreground && inputEnabled && !hasMicrophone() -> "TAP ENABLE LIVE INPUT"
-                allowed -> "WAITING FOR SELECTED INPUT"
+                foreground -> "READY · ANDROID MEDIA"
                 else -> "INPUT OFF"
             }
         }
@@ -287,6 +293,8 @@ class MainActivity : Activity() {
             console.refresh()
             return
         }
+        handler.removeCallbacks(recovery)
+        if (requestedRoute != next) routeFailures = 0
         requestedRoute = next
         routeOpening = next != null
         appliedRoute = null
@@ -298,7 +306,7 @@ class MainActivity : Activity() {
         mediaOutput = false
         if (next != null) audioStatus = "OPENING AUDIO"
         console.refresh()
-        val fileRequested = wantsMediaOutput
+        val attempts = next?.let { routeAttempts(it, outputs, fallbackInput?.id) }.orEmpty()
         worker.execute {
             if (ticket != revision) return@execute
             if (next == null) {
@@ -306,19 +314,17 @@ class MainActivity : Activity() {
                 return@execute
             }
             var applied = next
-            var result = NativeAudio.open(applied.input, applied.output, applied.listenMic, applied.returnInput)
-            if (result != 0 && next.output >= 0 && fileRequested && ticket == revision) {
-                applied = AudioRoute(-1, next.output, false)
-                result = NativeAudio.open(-1, applied.output, false, false)
+            var result = -1
+            for (attempt in attempts) {
+                if (ticket != revision) return@execute
+                applied = attempt
+                result = NativeAudio.open(attempt.input, attempt.output, attempt.listenMic, attempt.returnInput)
+                if (result == 0) break
             }
-            if (result != 0 && next.input >= 0 && next.output >= 0 && ticket == revision) {
-                applied = next.copy(output = -1, listenMic = false)
-                result = NativeAudio.open(applied.input, -1, false, applied.returnInput)
-            }
-            if (result != 0 && fallbackInput != null && ticket == revision) {
-                applied = AudioRoute(fallbackInput.id, -1, false)
-                result = NativeAudio.open(applied.input, -1, false, false)
-            }
+            val actualOutput = if (result == 0 && applied.output >= 0) NativeAudio.outputDeviceId() else -1
+            val outputName = outputInventory.firstOrNull { it.id == actualOutput }?.productName
+                ?: "ANDROID OUTPUT"
+            val inputName = candidates.firstOrNull { it.id == applied.input }?.productName ?: "INPUT"
             handler.post {
                 if (ticket == revision) {
                     routeOpening = false
@@ -329,22 +335,46 @@ class MainActivity : Activity() {
                     monitoring = capturing && applied.listenMic
                     mediaOutput = result == 0 && applied.output >= 0 && wantsMediaOutput
                     audioStatus = when {
-                        result != 0 -> "AUDIO ROUTE UNAVAILABLE ($result)"
-                        monitoring -> "MONITOR · ${output?.productName}"
-                        mediaOutput -> "MAIN · ${output?.productName ?: "ANDROID OUTPUT"}"
-                        wantMonitor -> "LIVE METERS · CHECK WIRED / USB OUTPUT"
-                        else -> "LIVE METERS · ${input?.productName}"
+                        result != 0 -> "RECOVERING · ANDROID MEDIA AVAILABLE"
+                        monitoring -> "MONITOR · $outputName"
+                        mediaOutput -> "MAIN · $outputName"
+                        wantsMediaOutput -> "RECOVERING OUTPUT"
+                        capturing -> "LIVE INPUT · $inputName"
+                        else -> "READY · ANDROID MEDIA"
                     }
+                    // A healthy fallback is not torn down just to retry a missing device.
+                    // Retry only when the demanded output (or all native streams) is absent.
+                    if (result != 0 || (wantsMediaOutput && applied.output < 0)) {
+                        handler.postDelayed(recovery, recoveryDelay(routeFailures))
+                        routeFailures = (routeFailures + 1).coerceAtMost(4)
+                    } else routeFailures = 0
                     console.refresh()
                 }
             }
         }
     }
 
-    private fun resolve(list: List<AudioDeviceInfo>, key: String, output: Boolean): AudioDeviceInfo? =
-        if (key.isNotEmpty()) list.find { deviceKey(it) == key } else
-            list.firstOrNull { isUsb(it) } ?: if (output) list.firstOrNull() else
-                list.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC } ?: list.firstOrNull()
+    private fun resolve(list: List<AudioDeviceInfo>, key: String, output: Boolean): AudioDeviceInfo? {
+        if (output) {
+            val selected = rankedOutputs(list.map { endpoint(it) }, key).firstOrNull()
+            return list.firstOrNull { it.id == selected?.id }
+        }
+        return list.firstOrNull { key.isNotEmpty() && deviceKey(it) == key }
+            ?: list.firstOrNull { isUsb(it) }
+            ?: list.firstOrNull { it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET }
+            ?: list.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+            ?: list.firstOrNull { it.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+    }
+
+    private fun endpoint(device: AudioDeviceInfo) = Endpoint(device.id, deviceKey(device), when {
+        isUsb(device) -> EndpointKind.USB
+        device.type in intArrayOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL) -> EndpointKind.WIRED
+        device.type in intArrayOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HEARING_AID) -> EndpointKind.BLUETOOTH
+        device.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> EndpointKind.SPEAKER
+        else -> EndpointKind.OTHER
+    })
 
     private fun deviceKey(device: AudioDeviceInfo) = "${device.type}:${device.address}:${device.productName}"
 
@@ -353,22 +383,29 @@ class MainActivity : Activity() {
 
     private fun audioDevices(input: Boolean): List<AudioDeviceInfo> =
         devices.getDevices(if (input) AudioManager.GET_DEVICES_INPUTS else AudioManager.GET_DEVICES_OUTPUTS)
-            .filter { input || isUsb(it) || it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET }
+            .filter { input || endpoint(it).kind != EndpointKind.OTHER }
 
     internal fun deviceName(input: Boolean): String {
         val id = if (input) state.inputDevice else state.outputDevice
         val device = resolve(audioDevices(input), id, !input)
         return when {
             id.isEmpty() -> if (device == null) "AUTO" else "AUTO · ${device.productName}"
-            device != null -> device.productName.toString()
-            else -> "SELECTED DEVICE DISCONNECTED"
+            device != null && deviceKey(device) == id -> device.productName.toString()
+            device != null -> "AUTO FALLBACK · ${device.productName}"
+            else -> "ANDROID DEFAULT"
         }
+    }
+
+    internal fun autoSetup() {
+        state.inputDevice = ""
+        state.outputDevice = ""
+        state.changed(false)
+        reconcile(retry = true)
     }
 
     internal fun chooseDevice(input: Boolean) {
         val options = audioDevices(input)
-        AlertDialog.Builder(this).setTitle(if (input) "Input device" else "Monitor output")
+        AlertDialog.Builder(this).setTitle(if (input) "Input device" else "Audio output")
             .setItems((listOf("Auto") + options.map { it.productName.toString() }).toTypedArray()) { _, index ->
                 val id = if (index == 0) "" else deviceKey(options[index - 1])
                 if (input) state.inputDevice = id else state.outputDevice = id

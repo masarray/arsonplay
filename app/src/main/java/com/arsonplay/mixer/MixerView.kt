@@ -70,7 +70,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 if (state.page == Page.GATE) graph.sampleGate(host.metersLive)
                 invalidate()
             }
-            if (host.metersLive && SystemClock.uptimeMillis() - faultCheck >= 500L) {
+            if (SystemClock.uptimeMillis() - faultCheck >= 500L) {
                 faultCheck = SystemClock.uptimeMillis()
                 host.checkFault()
             }
@@ -266,8 +266,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         host.mediaOutput -> "LIVE FILE"
         host.capturing -> "LIVE INPUT"
         demoActive -> "DEMO SIGNALS"
-        host.inputArmed -> "INPUT UNAVAILABLE"
-        else -> "INPUT OFF"
+        else -> "READY · ANDROID MEDIA"
     }
 
     private fun bankCapacity(withBus: Boolean) =
@@ -709,7 +708,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun drawIo(c: Canvas) {
-        editorHeader(c, Page.IO.title, if (host.metersLive) "LIVE PCM" else "FIELD")
+        editorHeader(c, Page.IO.title, if (host.metersLive) "LIVE PCM" else "AUTO")
         val col = (canvasWidth - 24f) / 2
         val x1 = 8f
         val x2 = 16f + col
@@ -724,13 +723,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         art.text(c, host.audioStatus.take(46), x2, 194f, if (col < 210f) 8f else 11f, LABEL, Paint.Align.LEFT)
         key(c, if (host.monitorArmed) "STOP MONITOR" else "MONITOR", x1, 221f, min(col, 146f), 40f,
             host.monitoring, "wide") { host.toggleMonitor() }
-        art.text(c, "WIRED / USB OUTPUT", x2, 241f, if (col < 210f) 8f else 10f, LABEL, Paint.Align.LEFT)
-        if (!host.inputArmed) key(c, "DEMO", x1, 270f, min(col, 146f), 34f, demoActive, "wide") {
-            state.demo = !state.demo
-            state.changed(false)
-            updateMeters()
-            invalidate()
-        }
+        art.text(c, "AUTO · USB / TWS / SPEAKER", x2, 241f, if (col < 210f) 8f else 10f, LABEL, Paint.Align.LEFT)
+        key(c, "AUTO SETUP", x1, 270f, min(col, 146f), 34f, style = "wide") { host.autoSetup() }
         art.text(c, state.channel.name, x2, 289f, 11f, CYAN, Paint.Align.LEFT, 600)
         key(c, "CHANNEL SOURCE", x1, 314f, min(col, 146f), 40f, style = "wide") { host.chooseInput(state.channel) }
         art.text(c, sourceLabel(state.channel), x2, 328f, 10f, LABEL, Paint.Align.LEFT)

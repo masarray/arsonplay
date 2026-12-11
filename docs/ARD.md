@@ -1,5 +1,5 @@
 # Architecture Requirements / Decision Document — ArSonPlay V2
-Date: 2026-12-10 | proposed architecture, no implemented native engine yet.
+Date: 2026-12-10 | architecture target; current implementation and limitations are recorded in the continuity section below.
 Links: [PRD](PRD.md), [TRD](TRD.md), [strategy](IMPLEMENTATION_STRATEGY.md).
 
 ## 1. Decision: local native engine; separate control plane
@@ -49,3 +49,10 @@ Versioned session file atomic temp-write/rename; migrate schemas and validate ra
 
 ## 8. Tradeoffs and unresolved decisions
 Native Compose Canvas vs porting WebView: prioritize native touch latency and isolation; reusable artwork and DSP, not desktop DOM structure. Candidate 2×2 first then multichannel; UAC driver licensing, supported hardware rates, output sharing, audio focus and latency are device-dependent and must be measured. Choose minSdk 29 proposal (AAudio + capture-era OS; capture optional), targetSdk set from current build/Play requirements at implementation. No fixed Android tool versions invented until pinned. All choices subject to physical M1 findings. 
+
+## 2026-12-11 — Adaptive Continuous Audio Engine (owner direction)
+ArSonPlay is the native Android counterpart to ArSonMix; Figma remains the approved visual reference. AUTO output preference is compatible USB > wired > stereo Bluetooth > speaker > Android default fallback; explicit available selection wins. Browser uses Android media policy, not the native stream's chosen ID. Never gate ordinary media playback on mic permission or a successful native route. Output-only fallback precedes capture-only; retain a working fallback, retry missing demanded output with bounded backoff. No automatic live mic to phone speaker/unknown output; do not force telephony SCO for stereo music. Explicit mute, OS focus/volume, app lifecycle and physical unplugging are still respected. AAudio shared low latency is preferred to allow coexistence; actual round-trip latency and negotiated route require device measurement. ASIO is not an Android driver API; USB Audio Class compatibility and OEM routing determine availability. Zero added algorithmic latency is the goal for causal processing, not zero physical latency.
+
+8D SonKu is the flagship native effect: reuse the portable original `engine/builtin_fx/sonku/SonKuSpatialCore.h` from ArSonMix at `69133189e0a2a7870569add466979347671d0da1`, resolve production feature macros, measured HRTF assets and attribution, replace only JUCE host adapter with Android binding. Prepare off audio thread, bounded PCM processing, bypass on unsupported route or preparation failure; no substitute auto-pan and no promise of physical zero latency. Integrate first on app-owned stereo PCM, with headphone listening acceptance and ARM profiling; speaker behavior must be intentional. Do not apply the effect to direct YouTube playback without authorized PCM access. See https://developer.android.com/games/sdk/oboe/low-latency-audio and https://source.android.com/docs/core/audio/usb and https://developers.google.com/youtube/terms/developer-policies .
+
+Current stage: output route ranking, degraded fallback and retry, no fake preview mode on launch. Native stream transitions still reopen both streams; independent input rebind and measured hotplug continuity are follow-up implementation. Not hardware-qualified.

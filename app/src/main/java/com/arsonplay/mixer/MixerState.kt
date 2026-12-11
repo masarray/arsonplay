@@ -181,7 +181,8 @@ internal class MixerState(context: Context) {
         band = data.optInt("band").coerceIn(0, 2)
         auxBus = data.optInt("auxBus").coerceIn(0, 3)
         fxBus = data.optInt("fxBus").coerceIn(0, 3)
-        if (restorePage) demo = data.optBoolean("explicitDemo", false)
+        // Legacy preview/demo state is intentionally not restored into live operation.
+        demo = false
         if (restorePage) {
             page = Page.entries.find { it.name == data.optString("page") } ?: Page.MIX
             inputDevice = data.optString("inputDevice")
