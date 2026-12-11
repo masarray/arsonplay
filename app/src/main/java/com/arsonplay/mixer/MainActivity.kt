@@ -48,13 +48,14 @@ class MainActivity : Activity() {
         private set
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
-    private val parameters = FloatArray(121)
+    private val parameters = FloatArray(12 * 26 + 1)
     private var foreground = false
     private var wantMonitor = false
     private var inputEnabled = true
     private data class AudioRoute(val input: Int, val output: Int, val listenMic: Boolean, val returnInput: Boolean = false)
     private var requestedRoute: AudioRoute? = null
     private var appliedRoute: AudioRoute? = null
+    private var routeOpening = false
     internal val monitorArmed get() = wantMonitor
     internal val inputArmed get() = inputEnabled && hasMicrophone()
     internal var capturing = false
@@ -68,6 +69,14 @@ class MainActivity : Activity() {
     private enum class WebAudio { Auto, Silent, UsbReturn }
     private var webAudio = WebAudio.Auto
     internal val browserAudio get() = webAudio == WebAudio.Auto
+    internal val webMuteAvailable by lazy {
+        runCatching { androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MUTE_AUDIO) }
+            .getOrDefault(false)
+    }
+    internal fun toggleWebMute() {
+        if (!webMuteAvailable || returnSelected) return
+        selectWebAudio(if (browserAudio) WebAudio.Silent else WebAudio.Auto)
+    }
     internal val returnSelected get() = webAudio == WebAudio.UsbReturn
     internal val returnChannel get() = state.channels.firstOrNull { it.input == Channel.playerReturn }
     private var returnSignal = false
@@ -75,7 +84,7 @@ class MainActivity : Activity() {
     internal val returnReady get() = appliedRoute?.returnInput == true && capturing
     internal val webStatus get() = when (webAudio) {
         WebAudio.Silent -> "WEB MUTED"
-        WebAudio.Auto -> if (deviceVolume.percent == 0) "MEDIA VOLUME 0%" else "ANDROID MEDIA VOLUME"
+        WebAudio.Auto -> if (deviceVolume.percent == 0) "MEDIA VOLUME 0%" else "DIRECT · NO MIXER PCM"
         WebAudio.UsbReturn -> when {
             !hasMicrophone() -> "USB RETURN · ALLOW INPUT"
             returnChannel == null -> "USB RETURN · ASSIGN CHANNEL"
@@ -241,7 +250,7 @@ class MainActivity : Activity() {
     }
 
     private fun devicesChanged() {
-        reconcile()
+        reconcile(retry = !routeOpening && requestedRoute != appliedRoute)
         console.invalidate()
     }
 
@@ -273,12 +282,13 @@ class MainActivity : Activity() {
                 else -> "INPUT OFF"
             }
         }
-        if (!retry && requestedRoute == next) {
+        if (!retry && requestedRoute == next && (next == null || routeOpening || appliedRoute != null)) {
             mediaOutput = wantsMediaOutput && (appliedRoute?.output ?: -1) >= 0
             console.refresh()
             return
         }
         requestedRoute = next
+        routeOpening = next != null
         appliedRoute = null
         returnSignal = useReturn
         applyState()
@@ -311,6 +321,7 @@ class MainActivity : Activity() {
             }
             handler.post {
                 if (ticket == revision) {
+                    routeOpening = false
                     appliedRoute = applied.takeIf { result == 0 }
                     returnSignal = appliedRoute?.returnInput == true
                     applyState()
@@ -583,7 +594,7 @@ class MainActivity : Activity() {
             selectedReturn != null, channel === selectedReturn)
         val soloed = state.channels.any { it.solo && route(it) != 0 }
         state.channels.forEachIndexed { index, channel ->
-            val i = index * 10
+            val i = index * 26
             parameters[i] = route(channel).toFloat()
             parameters[i + 1] = 10f.pow(channel.trim / 20f)
             val gain = if (channel.mute || (soloed && !channel.solo)) 0f else amplitude(channel.level)
@@ -591,8 +602,17 @@ class MainActivity : Activity() {
             parameters[i + 3] = gain * (1f + channel.pan.coerceAtMost(0f))
             parameters[i + 4] = if (channel.gateOn) 1f else 0f
             channel.gate.copyInto(parameters, i + 5)
+            parameters[i + 10] = if (channel.eqOn) 1f else 0f
+            channel.bands.forEachIndexed { bandIndex, band ->
+                val b = i + 11 + bandIndex * 3
+                parameters[b] = band.hz
+                parameters[b + 1] = band.db
+                parameters[b + 2] = band.q
+            }
+            parameters[i + 20] = if (channel.compOn) 1f else 0f
+            channel.comp.copyInto(parameters, i + 21)
         }
-        parameters[120] = if (state.main.mute) 0f else amplitude(state.main.level)
+        parameters[parameters.lastIndex] = if (state.main.mute) 0f else amplitude(state.main.level)
         NativeAudio.apply(parameters)
     }
 

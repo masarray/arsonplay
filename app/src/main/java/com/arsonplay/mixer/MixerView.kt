@@ -55,7 +55,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         override fun run() {
             if (!frames) return
             val time = SystemClock.uptimeMillis()
-            if (state.page == Page.PLAYER && browserSelected && host.browserAudio && time - volumeCheck >= 250L) {
+            if (state.page == Page.PLAYER && browserSelected && !host.returnSelected && time - volumeCheck >= 250L) {
                 volumeCheck = time
                 if (host.readDeviceVolume()) invalidate()
             }
@@ -367,21 +367,29 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
 
     private fun strip(c: Canvas, x: Float, channel: Channel, value: Float, meter: StereoMeter, trim: Boolean,
         label: String = channel.name, source: String = sourceLabel(channel), tone: Tone = channel.tone,
-        keys: Boolean = true, width: Float = 116f, set: (Float) -> Unit, edit: () -> Unit) {
+        keys: Boolean = true, width: Float = 116f, readout: String? = null,
+        position: Float? = null, onPosition: ((Float) -> Unit)? = null, faderEnabled: Boolean = true,
+        muteLit: Boolean = channel.mute, muteAction: (() -> Unit)? = null,
+        set: (Float) -> Unit, edit: () -> Unit) {
         val sx = width / 116f
         c.save()
         c.translate(x, 44f)
         c.scale(sx, 1f)
         art.strip(c)
         art.rounded(c, 2f, 2f, 113f, 5f, 1f, tone.color)
-        art.text(c, formatDb(value, trim), 57f, 15f, 12f, weight = 700)
-        art.image(c, "hardware-stereo/mute-${if (keys && channel.mute) "on" else "off"}.png", 13f, 20f, 42f, 27.75f)
+        art.text(c, readout ?: formatDb(value, trim), 57f, 15f, 12f, weight = 700)
+        art.image(c, "hardware-stereo/mute-${if ((keys || muteAction != null) && muteLit) "on" else "off"}.png", 13f, 20f, 42f, 27.75f)
         art.image(c, "hardware-stereo/solo-${if (keys && channel.solo) "on" else "off"}.png", 59f, 20f, 42f, 27.75f)
         if (keys) {
             click(x + 8f * sx, 64f, 48f * sx, 29f) { channel.mute = !channel.mute; state.changed(); invalidate() }
             if (channel !== state.main) {
                 click(x + 58f * sx, 64f, 48f * sx, 29f) { channel.solo = !channel.solo; state.changed(); invalidate() }
             }
+        }
+        if (!keys) {
+            if (muteAction != null) click(x + 8f * sx, 64f, 48f * sx, 29f, muteAction)
+            else art.rounded(c, 13f, 20f, 55f, 47.75f, 3f, 0x66000000)
+            art.rounded(c, 59f, 20f, 101f, 47.75f, 3f, 0x66000000)
         }
         meter.housing(c, art, 3f, 49f)
         art.image(c, "hardware-stereo/fader-pocket-original.png", 69f, 48f, 32f, 263f)
@@ -390,10 +398,13 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             val y = 75f + 209f * ticks[i]
             art.line(c, 103f, y, if (i == 2) 112f else 109f, y, if (i == 2) 0xff9ba6aa.toInt() else 0xff505d62.toInt())
         }
-        val capY = 75f + 209f * FaderLaw.position(value, trim)
+        val capY = 75f + 209f * (position ?: FaderLaw.position(value, trim))
         art.rounded(c, 72f, capY - 20f, 99f, capY + 32f, 4f, 0x88000000.toInt())
         art.image(c, "fader-colors/${tone.asset}.png", 71.5f, capY - 27f, 27f, 54f)
-        drag(x + 64f * sx, 92f, 51f * sx, 263f) { _, y -> set(FaderLaw.value((y - 119f) / 209f, trim)) }
+        if (faderEnabled) drag(x + 64f * sx, 92f, 51f * sx, 263f) { _, y ->
+            val pos = ((y - 119f) / 209f).coerceIn(0f, 1f)
+            if (onPosition != null) onPosition(pos) else set(FaderLaw.value(pos, trim))
+        }
         art.rect(c, 0f, 317f, 116f, 349f, 0xff1e2325.toInt())
         art.rect(c, 0f, 317f, 116f, 349f, art.tint(tone.color, 102))
         art.rect(c, 0f, 317f, 116f, 319f, tone.color)
@@ -488,7 +499,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val area = graph.touchBounds
         drag(area.left, area.top, area.width(), area.height()) { x, y ->
             if (graph.move(x, y, page)) {
-                state.changed(page == Page.GATE)
+                state.changed()
                 invalidate()
             }
         }
@@ -502,13 +513,13 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 val values = defaultBands()
                 values.forEachIndexed { i, new ->
                     channel.bands[i].hz = new.hz
-                    channel.bands[i].db = new.db
+                    channel.bands[i].db = 0f
                     channel.bands[i].q = new.q
                 }
-                state.changed(false); graph.dirty(); invalidate()
+                state.changed(); graph.dirty(); invalidate()
             }
             key(c, "BYPASS", x, 107f, w, 43f, !channel.eqOn, "wide") {
-                channel.eqOn = !channel.eqOn; state.changed(false); graph.dirty(); invalidate()
+                channel.eqOn = !channel.eqOn; state.changed(); graph.dirty(); invalidate()
             }
             key(c, "RTA", x, 166f, w, 43f, channel.rta, "wide") {
                 channel.rta = !channel.rta; state.changed(false); invalidate()
@@ -527,16 +538,16 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 val sliderWidth = step - 5f
                 horizontal(c, "FREQ", left, 349f, sliderWidth, log10(band.hz), log10(20f), log10(20000f), "${band.hz.toInt()} Hz") {
                     channel.bands[state.band].hz = 10f.pow(it)
-                    state.changed(false)
+                    state.changed()
                 }
                 horizontal(c, "GAIN", left + step, 349f, sliderWidth, band.db, -18f, 18f, formatDb(band.db, false)) {
                     channel.bands[state.band].db = it
-                    state.changed(false)
+                    state.changed()
                 }
                 val qDisplay = String.format(java.util.Locale.US, "%.1f", band.q)
                 horizontal(c, "Q", left + 2 * step, 349f, sliderWidth, band.q, .2f, 12f, qDisplay) {
                     channel.bands[state.band].q = it
-                    state.changed(false)
+                    state.changed()
                 }
             }
         } else {
@@ -555,7 +566,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 art.image(c, "dsp-thumbs/${control.thumb}.png", x - 15f, y - 12.35f, 30f, 24.7f)
                 drag(x - step * .48f, 98f, step * .96f, 266f) { _, py ->
                     values[i] = control.valueAt((py - 108f) / 245f)
-                    state.changed(page == Page.GATE)
+                    state.changed()
                     graph.dirty()
                     invalidate()
                 }
@@ -572,7 +583,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 band.hz = default.hz
                 band.db = when (choice) { 0 -> 0f; 1 -> vocalPreset[index]; else -> default.db }
             }
-            state.changed(false)
+            state.changed()
             graph.dirty()
             invalidate()
         }.show()
@@ -608,7 +619,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
 
     private fun playerHasStrips(): Boolean = canvasWidth >= 540f && (!browserSelected || !focusBrowser)
     private fun browserLeft(): Float =
-        if (playerHasStrips() && (!browserSelected || host.returnSelected || host.browserAudio)) 124f else 5f
+        if (playerHasStrips() && (!browserSelected || !host.returnSelected || host.returnChannel != null)) 124f else 5f
     private fun browserRight(): Float = canvasWidth - if (playerHasStrips()) 122f else 5f
 
     private fun drawPlayer(c: Canvas) {
@@ -631,8 +642,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         }
         if (browserSelected) {
             tab(3, if (host.returnSelected) "USB" else "SOURCE", host.returnSelected) { host.chooseWebAudio() }
-            if (host.browserAudio) tab(4, "VOL") { host.showDeviceVolume() }
-            if (canvasWidth >= 540f) tab(if (host.browserAudio) 5 else 4,
+            if (!host.returnSelected) tab(4, "VOL") { host.showDeviceVolume() }
+            if (canvasWidth >= 540f) tab(if (!host.returnSelected) 5 else 4,
                 if (focusBrowser) "STRIPS" else "WIDE", focusBrowser) {
                 focusBrowser = !focusBrowser
                 refresh()
@@ -646,16 +657,18 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val channel = if (browserSelected) host.returnChannel
             else state.channels.firstOrNull { it.input == "LOCAL MEDIA" }
         if (playerHasStrips()) {
-            if (browserSelected && host.browserAudio) drawWebVolume(c)
+            if (browserSelected && !host.returnSelected) drawWebVolume(c)
             if (channel != null && (!browserSelected || host.returnSelected)) {
                 strip(c, 4f, channel, channel.level, meters[state.channels.indexOf(channel)], false,
                     label = if (browserSelected) "PLAYER RETURN" else channel.name,
+                    tone = if (browserSelected) Tone.RUBY else channel.tone,
                     source = if (browserSelected) {
                         if (host.returnReady) "USB PCM → MAIN" else "WAITING FOR USB"
                     } else sourceLabel(channel),
                     set = { v -> channel.level = v; state.changed(); invalidate() }) { host.chooseInput(channel) }
             }
-            strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false, set = { v ->
+            strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false,
+                source = if (browserSelected && !host.returnSelected) "NATIVE PCM ONLY" else "STEREO BUS", set = { v ->
                 state.main.level = v; state.changed(); invalidate()
             }) { show(Page.METERS) }
         }
@@ -682,28 +695,17 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
 
     private fun drawWebVolume(c: Canvas) {
         val volume = host.deviceVolume
-        val x = 4f
-        c.save()
-        c.translate(x, 44f)
-        art.strip(c)
-        art.rounded(c, 2f, 2f, 113f, 5f, 1f, Tone.ICE.color)
-        art.text(c, if (volume.fixed) "EXTERNAL" else "${volume.percent}%", 58f, 26f, 13f, weight = 700)
-        art.image(c, "hardware-stereo/fader-pocket-original.png", 43f, 48f, 32f, 263f)
-        for (i in 0..4) {
-            val y = 75f + i * 52.25f
-            art.line(c, 79f, y, 86f, y, DIM)
-        }
-        val capY = 75f + 209f * (1f - volume.fraction)
-        art.image(c, "fader-colors/${Tone.ICE.asset}.png", 45.5f, capY - 27f, 27f, 54f)
-        art.rect(c, 0f, 317f, 116f, 349f, art.tint(Tone.ICE.color, 92))
-        art.rect(c, 0f, 317f, 116f, 319f, Tone.ICE.color)
-        art.text(c, "YOUTUBE / WEB", 58f, 329f, 11f, weight = 700)
-        art.text(c, "DEVICE VOLUME", 58f, 342f, 8f, DIM)
-        c.restore()
-        if (!volume.fixed) drag(x + 25f, 92f, 66f, 263f) { _, y ->
-            host.setDeviceVolume(1f - (y - 119f) / 209f)
-        }
-        click(x, 361f, 116f, 32f) { host.showDeviceVolume() }
+        // Use the same native instrument geometry and approved Ruby artwork.
+        // Android volume indices are not PCM amplitudes; the readout is percent,
+        // and the unconnected meter and SOLO key must not imply a mixer route.
+        strip(c, 4f, state.main, 0f, emptyMeter, false,
+            label = "YOUTUBE", source = if (host.browserAudio) "DIRECT · NO PCM" else "WEB MUTED",
+            tone = Tone.RUBY, keys = false,
+            readout = if (volume.fixed) "EXTERNAL" else "${volume.percent}%",
+            position = 1f - volume.fraction, onPosition = { host.setDeviceVolume(1f - it) },
+            faderEnabled = !volume.fixed, muteLit = !host.browserAudio,
+            muteAction = if (host.webMuteAvailable) ({ host.toggleWebMute() }) else null,
+            set = {}) { host.showDeviceVolume() }
     }
 
     private fun drawIo(c: Canvas) {
@@ -732,7 +734,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         art.text(c, state.channel.name, x2, 289f, 11f, CYAN, Paint.Align.LEFT, 600)
         key(c, "CHANNEL SOURCE", x1, 314f, min(col, 146f), 40f, style = "wide") { host.chooseInput(state.channel) }
         art.text(c, sourceLabel(state.channel), x2, 328f, 10f, LABEL, Paint.Align.LEFT)
-        art.text(c, "LIVE: INPUT · FADER · PAN · MUTE/SOLO · EXPANDER", x1 + 3f, 375f, 9f, DIM, Paint.Align.LEFT)
+        art.text(c, "LIVE: INPUT · PEQ · COMP · EXPANDER · FADER", x1 + 3f, 375f, 9f, DIM, Paint.Align.LEFT)
     }
 
     private fun drawSession(c: Canvas) {

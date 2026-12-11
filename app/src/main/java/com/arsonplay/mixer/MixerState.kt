@@ -39,7 +39,7 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
     var mute = false
     var solo = false
     var pan = 0f
-    var eqOn = true
+    var eqOn = false
     var compOn = false
     var gateOn = false
     var rta = true
@@ -48,7 +48,7 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
     val fx = FloatArray(4) { -60f }
     val comp = compressorControls.map { it.initial }.toFloatArray()
     val gate = gateControls.map { it.initial }.toFloatArray()
-    val bands = defaultBands()
+    val bands = defaultBands().also { bands -> bands.forEach { it.db = 0f } }
 
     fun encode() = JSONObject().put("id", id).put("name", name).put("input", input)
         .put("level", level).put("trim", trim).put("mute", mute).put("solo", solo)
@@ -66,7 +66,7 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
         pan = data.number("pan", 0f, -1f, 1f)
         mute = data.optBoolean("mute")
         solo = data.optBoolean("solo")
-        eqOn = data.optBoolean("eqOn", true)
+        eqOn = data.optBoolean("eqOn", false)
         compOn = data.optBoolean("compOn")
         gateOn = data.optBoolean("gateOn")
         rta = data.optBoolean("rta", true)
@@ -79,7 +79,7 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
         data.optJSONArray("gate")?.let { array ->
             gateControls.forEachIndexed { i, control -> gate[i] = control.constrain(array.optDouble(i).toFloat()) }
         }
-        val defaults = defaultBands()
+        val defaults = defaultBands().also { bands -> bands.forEach { it.db = 0f } }
         bands.forEachIndexed { i, band ->
             val values = data.optJSONArray("bands")?.optJSONArray(i)
             band.hz = values?.number(0, defaults[i].hz, 20f, 20000f) ?: defaults[i].hz
@@ -157,7 +157,7 @@ internal class MixerState(context: Context) {
         changed()
     }
 
-    private fun capture() = JSONObject().put("schema", 1).put("channels", JSONArray(all.map { it.encode() }))
+    private fun capture() = JSONObject().put("schema", 2).put("channels", JSONArray(all.map { it.encode() }))
         .put("page", page.name).put("bank", bank).put("selected", selected).put("band", band)
         .put("auxBus", auxBus).put("fxBus", fxBus).put("explicitDemo", demo)
         .put("inputDevice", inputDevice).put("outputDevice", outputDevice)
@@ -166,10 +166,16 @@ internal class MixerState(context: Context) {
 
     private fun load(raw: String?, restorePage: Boolean) {
         val data = raw?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
-        if (data.optInt("schema") != 1) return
+        val schema = data.optInt("schema")
+        if (schema !in 1..2) return
         val saved = data.optJSONArray("channels") ?: return
         val byId = (0 until saved.length()).mapNotNull { saved.optJSONObject(it) }.associateBy { it.optString("id") }
-        all.forEach { channel -> byId[channel.id]?.let(channel::decode) }
+        all.forEach { channel ->
+            byId[channel.id]?.let(channel::decode)
+            // Existing editor states were previews, not audible effects. Keep
+            // the saved settings but require deliberate enable on first migration.
+            if (schema == 1) { channel.eqOn = false; channel.compOn = false }
+        }
         bank = data.optInt("bank").coerceIn(channels.indices)
         selected = data.optInt("selected").coerceIn(channels.indices)
         band = data.optInt("band").coerceIn(0, 2)

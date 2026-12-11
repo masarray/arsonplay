@@ -6,10 +6,11 @@
 #include <algorithm>
 #include "DownwardExpander.h"
 #include "PcmSource.h"
+#include "ChannelEffects.h"
 
 namespace {
 constexpr int channelCount = 12;
-constexpr int controls = 10;
+constexpr int controls = 26;
 constexpr unsigned ringSize = 4096;
 constexpr int chunkSize = 64;
 static_assert(std::atomic<float>::is_always_lock_free);
@@ -26,6 +27,8 @@ void publishPeak(std::atomic<float>& meter, float peak) noexcept {
 using Frame = arsonplay::StereoFrame;
 struct Channel {
     arsonplay::dsp::DownwardExpander gate;
+    arsonplay::dsp::StereoEq eq;
+    arsonplay::dsp::StereoCompressor comp;
     std::array<float, controls> applied{};
     float leftGain = 0, rightGain = 0;
     float trim = 1;
@@ -73,6 +76,8 @@ public:
         for (auto& channel : channels) {
             channel = Channel{};
             channel.gate.prepare(streamRate);
+            channel.eq.prepare(streamRate);
+            channel.comp.prepare(streamRate);
         }
         seenVersion = ~0u;
         masterGain = 0.f;
@@ -195,8 +200,14 @@ private:
             auto& channel = channels[i];
             const auto* next = snapshot.data() + i * controls;
             const auto* old = channel.applied.data();
-            if (!std::equal(next + 5, next + controls, old + 5)) {
+            if (!std::equal(next + 5, next + 10, old + 5)) {
                 channel.gate.setParams({next[5], next[6], 3.f, 12.f, next[7], next[8], next[9]});
+            }
+            if (!std::equal(next + 10, next + 20, old + 10)) {
+                channel.eq.set(next[10] > .5f, next + 11);
+            }
+            if (!std::equal(next + 20, next + 26, old + 20)) {
+                channel.comp.set(next[20] > .5f, next + 21);
             }
             std::copy_n(next, controls, channel.applied.data());
         }
@@ -246,6 +257,10 @@ private:
                 if (p[4] > .5f) ch.gate.process(l.data(), r.data(), static_cast<unsigned>(count));
                 for (int i = 0; i < count; ++i) {
                     activity[c * 2 + 1] = std::max({activity[c * 2 + 1], std::abs(l[i]), std::abs(r[i])});
+                }
+                ch.eq.process(l.data(), r.data(), count);
+                ch.comp.process(l.data(), r.data(), count);
+                for (int i = 0; i < count; ++i) {
                     ch.leftGain += (p[2] - ch.leftGain) * smooth;
                     ch.rightGain += (p[3] - ch.rightGain) * smooth;
                     const float left = l[i] * ch.leftGain;
