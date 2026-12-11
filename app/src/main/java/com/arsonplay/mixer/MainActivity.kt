@@ -97,7 +97,11 @@ class MainActivity : Activity() {
     private var returnSignal = false
     private var returnAssigned = false
     internal val returnReady get() = appliedRoute?.returnInput == true && capturing
-    internal val webStatus get() = when (webAudio) {
+    internal val webStatus get() = if (browserOwnsMedia) {
+        if (player.error != null) "BROWSER AUDIO · ERROR" else if (mediaLoading) "BROWSER AUDIO · LOADING"
+        else if (mediaPlaying && !mediaOutput) "BROWSER AUDIO · WAITING OUTPUT"
+        else "BROWSER PCM → MAIN"
+    } else when (webAudio) {
         WebAudio.Silent -> "WEB MUTED"
         WebAudio.Auto -> if (deviceVolume.percent == 0) "MEDIA VOLUME 0%" else "DIRECT · NO MIXER PCM"
         WebAudio.UsbReturn -> when {
@@ -132,6 +136,9 @@ class MainActivity : Activity() {
     // a previously full playback queue can acknowledge its decoder-side reset.
     private val wantsMediaOutput get() = mediaPlaying
     private var mediaUri: Uri? = null
+    private var browserMediaUri: Uri? = null
+    private var browserMediaName = ""
+    internal val browserOwnsMedia get() = browserMediaUri != null
 
     private val deviceChanges = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = devicesChanged()
@@ -151,6 +158,7 @@ class MainActivity : Activity() {
         readDeviceVolume()
         console = MixerView(this, state)
         player = LocalPcmPlayer(this) {
+            updateBrowserMediaStatus()
             reconcile()
             console.refresh()
         }
@@ -297,7 +305,7 @@ class MainActivity : Activity() {
         val input = usb ?: resolve(candidates, state.inputDevice, false)
         val fallbackInput = resolve(candidates.filter { it.id != input?.id && (usb == null || !isUsb(it)) }, "", false)
         val useReturn = usb != null
-        val wantsOutput = foreground && (wantsMediaOutput || useReturn || (mediaUri != null && (appliedRoute?.output ?: -1) >= 0))
+        val wantsOutput = foreground && (wantsMediaOutput || useReturn || ((mediaUri != null || browserOwnsMedia) && (appliedRoute?.output ?: -1) >= 0))
         val outputInventory = audioDevices(false)
         val outputs = rankedOutputs(outputInventory.map { endpoint(it) }, state.outputDevice)
         val output = if (wantsOutput || (input != null && wantMonitor))
@@ -546,6 +554,11 @@ class MainActivity : Activity() {
     }
 
     private fun openMedia(uri: Uri, label: String, remember: Boolean) {
+        if (browserOwnsMedia) {
+            webPlaybackSelected = false
+            syncBrowserAudio()
+            browser?.leaveMedia()
+        }
         if (!selectMediaChannel()) return
         mediaUri = uri
         mediaName = label
@@ -584,6 +597,39 @@ class MainActivity : Activity() {
     internal fun switchToFile() {
         webPlaybackSelected = false
         syncBrowserAudio()
+        browser?.leaveMedia()
+    }
+
+    private fun openBrowserMedia(url: String) {
+        if (!BrowserAddress.isDirectAudio(url)) return
+        // BrowserPane already released the renderer. The existing single
+        // media decoder/queue is reused, not a second audio output.
+        browserMediaUri = Uri.parse(url)
+        browserMediaName = browserMediaUri?.lastPathSegment.orEmpty().take(100)
+        webPlaybackSelected = true
+        webAudio = WebAudio.Auto
+        selectMediaChannel()
+        player.play(requireNotNull(browserMediaUri), replace = true, audioOnly = true)
+    }
+
+    private fun leaveBrowserMedia() {
+        browserMediaUri = null
+        browserMediaName = ""
+        player.stop()
+        syncBrowserAudio()
+        reconcile()
+    }
+
+    private fun toggleBrowserMedia() {
+        val uri = browserMediaUri ?: return
+        if (mediaPlaying) player.pause()
+        else player.play(uri, audioOnly = true)
+    }
+
+    private fun updateBrowserMediaStatus() {
+        if (!browserOwnsMedia) return
+        browser?.updateMediaStatus(player.error ?: if (mediaLoading) "Downloading $browserMediaName"
+            else browserMediaName, mediaPlaying)
     }
 
     internal fun readDeviceVolume(): Boolean {
@@ -626,10 +672,11 @@ class MainActivity : Activity() {
     }
 
     private fun syncBrowserAudio() {
-        browser?.deviceAudio(foreground && webPlaybackSelected && browserAudio)
+        browser?.deviceAudio(foreground && webPlaybackSelected && browserAudio && !browserOwnsMedia)
     }
 
     internal fun chooseWebAudio() {
+        if (browserOwnsMedia) return
         AlertDialog.Builder(this).setTitle("Player audio source")
             .setSingleChoiceItems(arrayOf("Auto · play web audio on Android", "Silent web",
                 "USB return · stereo from another player"), webAudio.ordinal) { dialog, index ->
@@ -671,7 +718,8 @@ class MainActivity : Activity() {
             return
         }
         if (!foreground) return
-        val pane = browser ?: BrowserPane(this, content, webPlaybackSelected && browserAudio).also {
+        val pane = browser ?: BrowserPane(this, content, webPlaybackSelected && browserAudio,
+            ::openBrowserMedia, ::leaveBrowserMedia, ::toggleBrowserMedia).also {
             content.addView(it, FrameLayout.LayoutParams(1, 1))
             browser = it
         }
@@ -686,6 +734,7 @@ class MainActivity : Activity() {
         }
         pane.visibility = View.VISIBLE
         syncBrowserAudio()
+        updateBrowserMediaStatus()
     }
 
     private fun applyState() {
