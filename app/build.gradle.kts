@@ -1,0 +1,45 @@
+plugins {
+    id("com.android.application") version "8.9.2"
+    id("org.jetbrains.kotlin.android") version "2.1.21"
+}
+
+android {
+    namespace = "com.arsonplay.mixer"
+    compileSdk = 35
+    ndkVersion = "27.2.12479018"
+
+    defaultConfig {
+        applicationId = "com.arsonplay.mixer"
+        minSdk = 28
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1-field"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+    }
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("approvedArtwork"))
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+
+val stageApprovedArtwork by tasks.registering(Sync::class) {
+    from(rootProject.file("prototype/assets")) {
+        include("hardware-stereo/*.png", "hardware-v3/graphite-brushed.png",
+            "hardware-v3/arsonplay-wordmark.png", "fader-colors/*.png", "dsp-thumbs/*.png")
+    }
+    from("src/main/artwork")
+    into(layout.buildDirectory.dir("approvedArtwork"))
+}
+tasks.named("preBuild") { dependsOn(stageApprovedArtwork) }
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}

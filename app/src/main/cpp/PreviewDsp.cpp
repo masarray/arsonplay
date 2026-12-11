@@ -1,0 +1,256 @@
+#include <aaudio/AAudio.h>
+#include <jni.h>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <algorithm>
+#include "DownwardExpander.h"
+
+namespace {
+constexpr int channelCount = 12;
+constexpr int controls = 10;
+constexpr unsigned ringSize = 4096;
+constexpr int chunkSize = 64;
+static_assert(std::atomic<float>::is_always_lock_free);
+static_assert(std::atomic<unsigned>::is_always_lock_free);
+
+struct Frame { float left = 0, right = 0; };
+struct Channel {
+    arsonplay::dsp::DownwardExpander gate;
+    std::array<float, controls> applied{};
+    float leftGain = 0, rightGain = 0;
+    float trim = 1;
+};
+
+class Monitor {
+public:
+    void publish(const float* values) noexcept {
+        version.fetch_add(1);
+        for (int i = 0; i < channelCount * controls + 1; ++i) parameters[i].store(values[i]);
+        version.fetch_add(1);
+    }
+
+    int start(int inputId, int outputId) {
+        stop();
+        error.store(AAUDIO_OK);
+        auto result = open(&output, false, outputId, 0, outputCallback);
+        if (result != AAUDIO_OK) return result;
+        const auto rate = AAudioStream_getSampleRate(output);
+        const auto burst = AAudioStream_getFramesPerBurst(output);
+        if (burst > 0) AAudioStream_setBufferSizeInFrames(output, burst * 2);
+        result = open(&input, true, inputId, rate, inputCallback);
+        if (result != AAUDIO_OK) return failed(result);
+        if (AAudioStream_getSampleRate(input) != rate) return failed(AAUDIO_ERROR_INVALID_RATE);
+        if ((inputId > 0 && AAudioStream_getDeviceId(input) != inputId)
+            || (outputId > 0 && AAudioStream_getDeviceId(output) != outputId)) {
+            return failed(AAUDIO_ERROR_UNAVAILABLE);
+        }
+        inputChannels = AAudioStream_getChannelCount(input);
+        for (auto& channel : channels) {
+            channel = Channel{};
+            channel.gate.prepare(rate);
+        }
+        seenVersion = ~0u;
+        masterGain = 0.f;
+        read.store(0);
+        write.store(0);
+        result = AAudioStream_requestStart(input);
+        if (result != AAUDIO_OK) return failed(result);
+        result = AAudioStream_requestStart(output);
+        if (result != AAUDIO_OK) return failed(result);
+        return AAUDIO_OK;
+    }
+
+    void stop() noexcept {
+        close(output);
+        close(input);
+        for (auto& value : peaks) value.store(0.f);
+        for (auto& value : gateActivity) value.store(0.f);
+    }
+
+    std::array<std::atomic<float>, (channelCount + 1) * 2> peaks{};
+    std::array<std::atomic<float>, channelCount * 2> gateActivity{};
+    std::atomic<int> error{AAUDIO_OK};
+
+private:
+    AAudioStream* input = nullptr;
+    AAudioStream* output = nullptr;
+    int inputChannels = 2;
+    std::array<Frame, ringSize> ring{};
+    std::atomic<unsigned> read{0}, write{0}, version{0};
+    std::array<std::atomic<float>, channelCount * controls + 1> parameters{};
+    std::array<Channel, channelCount> channels{};
+    unsigned seenVersion = ~0u;
+    float master = 0;
+    float masterGain = 0;
+
+    int failed(aaudio_result_t result) { stop(); return result; }
+    static void close(AAudioStream*& stream) noexcept {
+        if (!stream) return;
+        AAudioStream_requestStop(stream);
+        AAudioStream_close(stream);
+        stream = nullptr;
+    }
+
+    int open(AAudioStream** stream, bool capture, int id, int rate, AAudioStream_dataCallback callback) {
+        AAudioStreamBuilder* builder = nullptr;
+        auto result = AAudio_createStreamBuilder(&builder);
+        if (result != AAUDIO_OK) return result;
+        AAudioStreamBuilder_setDirection(builder, capture ? AAUDIO_DIRECTION_INPUT : AAUDIO_DIRECTION_OUTPUT);
+        AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+        AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+        AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
+        AAudioStreamBuilder_setChannelCount(builder, 2);
+        if (capture) AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_UNPROCESSED);
+        if (id > 0) AAudioStreamBuilder_setDeviceId(builder, id);
+        if (rate > 0) AAudioStreamBuilder_setSampleRate(builder, rate);
+        AAudioStreamBuilder_setDataCallback(builder, callback, this);
+        AAudioStreamBuilder_setErrorCallback(builder, errorCallback, this);
+        result = AAudioStreamBuilder_openStream(builder, stream);
+        if (capture && result != AAUDIO_OK) {
+            AAudioStreamBuilder_setChannelCount(builder, 1);
+            AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_VOICE_RECOGNITION);
+            result = AAudioStreamBuilder_openStream(builder, stream);
+        }
+        AAudioStreamBuilder_delete(builder);
+        if (result == AAUDIO_OK && (AAudioStream_getFormat(*stream) != AAUDIO_FORMAT_PCM_FLOAT
+            || (!capture && AAudioStream_getChannelCount(*stream) != 2))) {
+            close(*stream);
+            return AAUDIO_ERROR_INVALID_FORMAT;
+        }
+        return result;
+    }
+
+    static void errorCallback(AAudioStream*, void* user, aaudio_result_t result) {
+        static_cast<Monitor*>(user)->error.store(result, std::memory_order_relaxed);
+    }
+
+    static aaudio_data_callback_result_t inputCallback(AAudioStream*, void* user, void* buffer, int32_t frames) {
+        auto& self = *static_cast<Monitor*>(user);
+        const auto* samples = static_cast<const float*>(buffer);
+        const auto head = self.write.load(std::memory_order_relaxed);
+        const auto tail = self.read.load(std::memory_order_acquire);
+        const auto count = std::min(static_cast<unsigned>(frames), ringSize - (head - tail));
+        const int stride = self.inputChannels;
+        for (unsigned i = 0; i < count; ++i) {
+            self.ring[(head + i) % ringSize] = { samples[i * stride], stride > 1 ? samples[i * stride + 1] : samples[i * stride] };
+        }
+        self.write.store(head + count, std::memory_order_release);
+        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    }
+
+    static aaudio_data_callback_result_t outputCallback(AAudioStream*, void* user, void* buffer, int32_t frames) {
+        auto& self = *static_cast<Monitor*>(user);
+        self.render(static_cast<float*>(buffer), frames);
+        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    }
+
+    void readControls() noexcept {
+        const auto before = version.load();
+        if ((before & 1u) != 0 || before == seenVersion) return;
+        std::array<float, channelCount * controls + 1> snapshot;
+        for (unsigned i = 0; i < snapshot.size(); ++i) snapshot[i] = parameters[i].load();
+        if (version.load() != before) return;
+        seenVersion = before;
+        for (int i = 0; i < channelCount; ++i) {
+            auto& channel = channels[i];
+            const auto* next = snapshot.data() + i * controls;
+            const auto* old = channel.applied.data();
+            if (!std::equal(next + 5, next + controls, old + 5)) {
+                channel.gate.setParams({next[5], next[6], 3.f, 12.f, next[7], next[8], next[9]});
+            }
+            std::copy_n(next, controls, channel.applied.data());
+        }
+        master = snapshot.back();
+    }
+
+    void render(float* outputData, int frames) noexcept {
+        readControls();
+        auto tail = read.load(std::memory_order_relaxed);
+        const auto head = write.load(std::memory_order_acquire);
+        if (head - tail > static_cast<unsigned>(frames) * 3u) tail = head - static_cast<unsigned>(frames);
+        std::array<float, (channelCount + 1) * 2> peak{};
+        std::array<float, channelCount * 2> activity{};
+        std::array<Frame, chunkSize> source{};
+        std::array<float, chunkSize> sumL{}, sumR{}, l{}, r{};
+        const float nextMaster = master;
+        const float smooth = .006f;
+        for (int offset = 0; offset < frames; offset += chunkSize) {
+            const int count = std::min(chunkSize, frames - offset);
+            for (int i = 0; i < count; ++i) {
+                source[i] = tail != head ? ring[tail++ % ringSize] : Frame{};
+                sumL[i] = sumR[i] = 0.f;
+            }
+            for (int c = 0; c < channelCount; ++c) {
+                auto& ch = channels[c];
+                const auto& p = ch.applied;
+                const int route = static_cast<int>(p[0]);
+                if (route == 0) continue;
+                for (int i = 0; i < count; ++i) {
+                    ch.trim += (p[1] - ch.trim) * smooth;
+                    auto frame = source[i];
+                    if (!std::isfinite(frame.left)) frame.left = 0.f;
+                    if (!std::isfinite(frame.right)) frame.right = 0.f;
+                    l[i] = (route == 2 ? frame.right : frame.left) * ch.trim;
+                    r[i] = (route == 1 ? frame.left : frame.right) * ch.trim;
+                    activity[c * 2] = std::max({activity[c * 2], std::abs(l[i]), std::abs(r[i])});
+                }
+                if (p[4] > .5f) ch.gate.process(l.data(), r.data(), static_cast<unsigned>(count));
+                for (int i = 0; i < count; ++i) {
+                    activity[c * 2 + 1] = std::max({activity[c * 2 + 1], std::abs(l[i]), std::abs(r[i])});
+                    ch.leftGain += (p[2] - ch.leftGain) * smooth;
+                    ch.rightGain += (p[3] - ch.rightGain) * smooth;
+                    const float left = l[i] * ch.leftGain;
+                    const float right = r[i] * ch.rightGain;
+                    peak[c * 2] = std::max(peak[c * 2], std::abs(left));
+                    peak[c * 2 + 1] = std::max(peak[c * 2 + 1], std::abs(right));
+                    sumL[i] += left;
+                    sumR[i] += right;
+                }
+            }
+            for (int i = 0; i < count; ++i) {
+                masterGain += (nextMaster - masterGain) * smooth;
+                const float left = sumL[i] * masterGain;
+                const float right = sumR[i] * masterGain;
+                peak[channelCount * 2] = std::max(peak[channelCount * 2], std::abs(left));
+                peak[channelCount * 2 + 1] = std::max(peak[channelCount * 2 + 1], std::abs(right));
+                outputData[2 * (offset + i)] = std::clamp(left, -1.f, 1.f);
+                outputData[2 * (offset + i) + 1] = std::clamp(right, -1.f, 1.f);
+            }
+        }
+        read.store(tail, std::memory_order_release);
+        for (unsigned i = 0; i < peak.size(); ++i) peaks[i].store(peak[i], std::memory_order_relaxed);
+        for (unsigned i = 0; i < activity.size(); ++i) gateActivity[i].store(activity[i], std::memory_order_relaxed);
+    }
+};
+
+Monitor monitor;
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_open(JNIEnv*, jobject, jint input, jint output) {
+    return monitor.start(input, output);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_close(JNIEnv*, jobject) {
+    monitor.stop();
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_fault(JNIEnv*, jobject) {
+    return monitor.error.load(std::memory_order_relaxed);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_apply(JNIEnv* env, jobject, jfloatArray array) {
+    std::array<float, channelCount * controls + 1> copy{};
+    env->GetFloatArrayRegion(array, 0, static_cast<jsize>(copy.size()), copy.data());
+    if (!env->ExceptionCheck()) monitor.publish(copy.data());
+}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readPeaks(JNIEnv* env, jobject, jfloatArray array) {
+    std::array<float, (channelCount + 1) * 2> copy{};
+    for (unsigned i = 0; i < copy.size(); ++i) copy[i] = monitor.peaks[i].load(std::memory_order_relaxed);
+    env->SetFloatArrayRegion(array, 0, static_cast<jsize>(copy.size()), copy.data());
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readGateActivity(JNIEnv* env, jobject, jint channel, jfloatArray array) {
+    if (channel < 0 || channel >= channelCount) return;
+    const int index = channel * 2;
+    const float result[] = {monitor.gateActivity[index].load(std::memory_order_relaxed),
+        monitor.gateActivity[index + 1].load(std::memory_order_relaxed)};
+    env->SetFloatArrayRegion(array, 0, 2, result);
+}

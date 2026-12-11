@@ -1,0 +1,227 @@
+package com.arsonplay.mixer
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.roundToInt
+
+internal enum class Page(val title: String) {
+    MIX("MIX"), GAIN("INPUT GAIN"), AUX("AUX SENDS"), FX("FX SENDS"),
+    METERS("METER OVERVIEW"), PLAYER("PLAYER"), EDIT("CHANNEL EDIT"),
+    EQ("PARAMETRIC EQ"), COMP("COMPRESSOR"), GATE("NOISE GATE / EXPANDER"),
+    IO("ROUTING / SMART I/O"), SESSION("SNAPSHOTS")
+}
+
+internal enum class Tone(val asset: String, val rgb: Int) {
+    GREEN("emerald_green", 0x45bc8a), LIME("lime_green", 0xb3d768),
+    BLUE("sapphire_blue", 0x739be6), ICE("ice_cyan", 0x79cfdd),
+    TEAL("teal", 0x51b9b2), GOLD("amber_gold", 0xd6af52),
+    PURPLE("amethyst_purple", 0xa98bdc), PINK("rose_pink", 0xda8ab4),
+    CHAMPAGNE("champagne", 0xd8c3a0), GRAPHITE("graphite", 0x89949e),
+    SILVER("original_silver", 0xc3cbd0), COPPER("copper_orange", 0xe78450),
+    RUBY("ruby_red", 0xe46a6c);
+
+    val color: Int get() = rgb or 0xff000000.toInt()
+}
+
+internal data class Control(val label: String, val min: Float, val max: Float, val initial: Float, val thumb: String, val unit: String) {
+    fun constrain(value: Float): Float = if (value.isFinite()) value.coerceIn(min, max) else initial
+    fun position(value: Float) = (max - constrain(value)) / (max - min)
+    fun valueAt(position: Float) = constrain(max - position * (max - min))
+    fun text(value: Float): String = when (unit) {
+        ":1" -> String.format(java.util.Locale.US, "%.1f:1", value)
+        "Q" -> String.format(java.util.Locale.US, "Q %.1f", value)
+        else -> "${value.roundToInt()} $unit"
+    }
+}
+
+internal val compressorControls = listOf(
+    Control("THRESH", -90f, 0f, -34f, "amber_gold", "dB"),
+    Control("RATIO", 1f, 12f, 2f, "amethyst_purple", ":1"),
+    Control("ATTACK", 1f, 100f, 13f, "sapphire_blue", "ms"),
+    Control("RELEASE", 10f, 1000f, 120f, "teal_cyan", "ms"),
+    Control("MAKEUP", 0f, 24f, 3f, "rose_pink", "dB")
+)
+internal val gateControls = listOf(
+    Control("THRESH", -90f, 0f, -56f, "amber_gold", "dB"),
+    Control("DEPTH", 0f, 80f, 31f, "emerald_green", "dB"),
+    Control("ATTACK", 1f, 100f, 18f, "sapphire_blue", "ms"),
+    Control("RELEASE", 10f, 1000f, 470f, "teal_cyan", "ms"),
+    Control("HOLD", 0f, 500f, 40f, "amethyst_purple", "ms")
+)
+internal data class Band(var hz: Float, var db: Float, var q: Float, val tone: Tone)
+internal fun defaultBands() = arrayOf(
+    Band(155f, 9.6f, 1f, Tone.GREEN), Band(1800f, -5.5f, 1.6f, Tone.RUBY),
+    Band(5000f, -0.5f, 2.4f, Tone.PURPLE)
+)
+
+internal class Channel(val id: String, val originalName: String, val tone: Tone, val initialLevel: Float, val defaultInput: String) {
+    var name = originalName
+    var input = defaultInput
+    var level = initialLevel
+    var trim = 0f
+    var mute = false
+    var solo = false
+    var pan = 0f
+    var eqOn = true
+    var compOn = false
+    var gateOn = false
+    var rta = true
+    var deEsser = false
+    val aux = FloatArray(4) { -60f }
+    val fx = FloatArray(4) { -60f }
+    val comp = compressorControls.map { it.initial }.toFloatArray()
+    val gate = gateControls.map { it.initial }.toFloatArray()
+    val bands = defaultBands()
+
+    fun encode() = JSONObject().put("id", id).put("name", name).put("input", input)
+        .put("level", level).put("trim", trim).put("mute", mute).put("solo", solo)
+        .put("pan", pan).put("eqOn", eqOn).put("compOn", compOn).put("gateOn", gateOn)
+        .put("rta", rta).put("deEsser", deEsser)
+        .put("aux", JSONArray(aux.toList())).put("fx", JSONArray(fx.toList()))
+        .put("comp", JSONArray(comp.toList())).put("gate", JSONArray(gate.toList()))
+        .put("bands", JSONArray(bands.map { JSONArray(listOf(it.hz, it.db, it.q)) }))
+
+    fun decode(data: JSONObject) {
+        name = data.optString("name", originalName).trim().take(24).ifBlank { originalName }
+        input = data.optString("input", defaultInput).takeIf { it in inputs } ?: defaultInput
+        level = data.number("level", initialLevel, -60f, 10f)
+        trim = data.number("trim", 0f, -24f, 24f)
+        pan = data.number("pan", 0f, -1f, 1f)
+        mute = data.optBoolean("mute")
+        solo = data.optBoolean("solo")
+        eqOn = data.optBoolean("eqOn", true)
+        compOn = data.optBoolean("compOn")
+        gateOn = data.optBoolean("gateOn")
+        rta = data.optBoolean("rta", true)
+        deEsser = data.optBoolean("deEsser")
+        data.read("aux", aux, -60f, 10f, -60f)
+        data.read("fx", fx, -60f, 10f, -60f)
+        data.optJSONArray("comp")?.let { array ->
+            compressorControls.forEachIndexed { i, control -> comp[i] = control.constrain(array.optDouble(i).toFloat()) }
+        }
+        data.optJSONArray("gate")?.let { array ->
+            gateControls.forEachIndexed { i, control -> gate[i] = control.constrain(array.optDouble(i).toFloat()) }
+        }
+        val defaults = defaultBands()
+        bands.forEachIndexed { i, band ->
+            val values = data.optJSONArray("bands")?.optJSONArray(i)
+            band.hz = values?.number(0, defaults[i].hz, 20f, 20000f) ?: defaults[i].hz
+            band.db = values?.number(1, defaults[i].db, -18f, 18f) ?: defaults[i].db
+            band.q = values?.number(2, defaults[i].q, 0.2f, 12f) ?: defaults[i].q
+        }
+    }
+
+    companion object {
+        val inputs = listOf("UNASSIGNED", "INPUT L → L/R", "INPUT R → L/R", "INPUT L/R", "LOCAL MEDIA")
+    }
+}
+
+internal class MixerState(context: Context) {
+    val channels = listOf(
+        Channel("ch1", "VOCAL 1", Tone.GREEN, -4.6f, Channel.inputs[1]),
+        Channel("ch2", "VOCAL 2", Tone.LIME, -4.7f, Channel.inputs[2]),
+        Channel("ch3", "MUSIC 1", Tone.BLUE, -10.7f, Channel.inputs[4]),
+        Channel("ch4", "MUSIC 2", Tone.ICE, -15.3f, Channel.inputs[0]),
+        Channel("ch5", "AUX IN", Tone.TEAL, -0.9f, Channel.inputs[0]),
+        Channel("ch6", "GUITAR", Tone.GOLD, -7.4f, Channel.inputs[0]),
+        Channel("ch7", "KEYS", Tone.PURPLE, -21f, Channel.inputs[0]),
+        Channel("ch8", "FX RTN", Tone.PINK, -4f, Channel.inputs[0]),
+        Channel("ch9", "CH 9", Tone.CHAMPAGNE, 2f, Channel.inputs[0]),
+        Channel("ch10", "CH 10", Tone.GRAPHITE, -28f, Channel.inputs[0]),
+        Channel("ch11", "CH 11", Tone.SILVER, -60f, Channel.inputs[0]),
+        Channel("ch12", "CH 12", Tone.SILVER, -60f, Channel.inputs[0])
+    )
+    val main = Channel("main", "MAIN", Tone.COPPER, 0f, Channel.inputs[0])
+    val media = Channel("media", "YOUTUBE", Tone.RUBY, -3.1f, Channel.inputs[0])
+    private val all = channels + main + media
+    val auxBuses = FloatArray(4)
+    val fxBuses = FloatArray(4)
+    val auxPre = BooleanArray(4)
+    val fxPre = BooleanArray(4)
+    var page = Page.MIX
+    var bank = 0
+    var selected = 0
+    var band = 0
+    var auxBus = 0
+    var fxBus = 0
+    var demo = true
+    var inputDevice = ""
+    var outputDevice = ""
+    val channel: Channel get() = channels[selected]
+    var onChange: (() -> Unit)? = null
+
+    private val preferences = context.getSharedPreferences("arsonplay-session", Context.MODE_PRIVATE)
+    private val handler = Handler(Looper.getMainLooper())
+    private val save = Runnable { flush() }
+
+    init {
+        load(preferences.getString("current", null), restorePage = true)
+    }
+
+    fun changed(audio: Boolean = true) {
+        handler.removeCallbacks(save)
+        handler.postDelayed(save, 450)
+        if (audio) onChange?.invoke()
+    }
+
+    fun flush() {
+        handler.removeCallbacks(save)
+        preferences.edit().putString("current", capture().toString()).apply()
+    }
+
+    fun snapshotExists(slot: Int) = preferences.contains("snapshot-$slot")
+
+    fun saveSnapshot(slot: Int) {
+        preferences.edit().putString("snapshot-$slot", capture().toString()).apply()
+    }
+
+    fun recallSnapshot(slot: Int) {
+        load(preferences.getString("snapshot-$slot", null), restorePage = false)
+        changed()
+    }
+
+    private fun capture() = JSONObject().put("schema", 1).put("channels", JSONArray(all.map { it.encode() }))
+        .put("page", page.name).put("bank", bank).put("selected", selected).put("band", band)
+        .put("auxBus", auxBus).put("fxBus", fxBus).put("demo", demo)
+        .put("inputDevice", inputDevice).put("outputDevice", outputDevice)
+        .put("auxBuses", JSONArray(auxBuses.toList())).put("fxBuses", JSONArray(fxBuses.toList()))
+        .put("auxPre", JSONArray(auxPre.toList())).put("fxPre", JSONArray(fxPre.toList()))
+
+    private fun load(raw: String?, restorePage: Boolean) {
+        val data = raw?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
+        if (data.optInt("schema") != 1) return
+        val saved = data.optJSONArray("channels") ?: return
+        val byId = (0 until saved.length()).mapNotNull { saved.optJSONObject(it) }.associateBy { it.optString("id") }
+        all.forEach { channel -> byId[channel.id]?.let(channel::decode) }
+        bank = data.optInt("bank").coerceIn(channels.indices)
+        selected = data.optInt("selected").coerceIn(channels.indices)
+        band = data.optInt("band").coerceIn(0, 2)
+        auxBus = data.optInt("auxBus").coerceIn(0, 3)
+        fxBus = data.optInt("fxBus").coerceIn(0, 3)
+        demo = data.optBoolean("demo", true)
+        if (restorePage) {
+            page = Page.entries.find { it.name == data.optString("page") } ?: Page.MIX
+            inputDevice = data.optString("inputDevice")
+            outputDevice = data.optString("outputDevice")
+        }
+        data.read("auxBuses", auxBuses, -60f, 10f, 0f)
+        data.read("fxBuses", fxBuses, -60f, 10f, 0f)
+        for (i in 0..3) {
+            auxPre[i] = data.optJSONArray("auxPre")?.optBoolean(i) ?: false
+            fxPre[i] = data.optJSONArray("fxPre")?.optBoolean(i) ?: false
+        }
+    }
+}
+
+private fun JSONObject.number(key: String, default: Float, min: Float, max: Float) =
+    optDouble(key, default.toDouble()).toFloat().safe(default, min, max)
+private fun JSONArray.number(key: Int, default: Float, min: Float, max: Float) =
+    optDouble(key, default.toDouble()).toFloat().safe(default, min, max)
+private fun Float.safe(default: Float, min: Float, max: Float) = if (isFinite()) coerceIn(min, max) else default
+private fun JSONObject.read(key: String, target: FloatArray, min: Float, max: Float, default: Float) {
+    val array = optJSONArray(key) ?: return
+    target.indices.forEach { target[it] = array.number(it, default, min, max) }
+}

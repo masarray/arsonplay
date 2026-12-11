@@ -1,8 +1,19 @@
 # ArSonPlay — Professional Android Digital Mixer
 
-**Status:** V2 product and technical baseline + editable Figma visual study. Native Android engine / APK not implemented or field-tested yet.
+**Status:** Android M1 FIELD candidate. Hardware and visual acceptance are pending.
 
 ArSonPlay turns an Android phone and USB audio interface into a local digital mixing console with real-time vocal/instrument DSP, local PCM media, and an embedded YouTube player. Soundcraft Ui24R Phone is the interaction benchmark; ArSonMix is the hardware artwork source. Neither third-party branding nor remote-control hardware dependencies are required.
+
+## Android FIELD
+
+The app requires Android 9 or newer. The [Android FIELD workflow](https://github.com/masarray/arsonplay/actions/workflows/android-field.yml) builds a debug-signed APK with the exact commit in the artifact name. Extract the Actions artifact ZIP, then open the APK on the phone.
+
+- **Visual and touch** — In landscape, test channel banking and MAIN access, drag faders and DSP handles, and check mute/solo, routing, snapshots, and session restoration after relaunch. DEMO SIGNALS can be disabled in I/O.
+- **Audio monitor** — Connect wired headphones or a USB interface, select the input and output in I/O, then enable MONITOR and grant mic access. Check L/R routing, gain, pan, mute/solo, MAIN, and the expander. Start with the MAIN fader down and raise it to a comfortable level. Test unplug/reconnect with the same route.
+- **Player** — Select a local audio file and try transport and level. LOCAL MEDIA uses direct volume control. YouTube opens externally.
+- **Current DSP scope** — Input monitor, channel gain/fader/pan, mute/solo, MAIN, and stereo expander process PCM. PEQ, compressor, AUX/FX and their pending DSP operations are editable previews. Meter DEMO, PEQ RTA DEMO, and compressor GR DEMO are synthesized. The expander PRE/POST and mixer meters read monitored PCM when LIVE.
+
+The approved hardware PNGs are staged from the existing prototype asset library at build time. The bundled Inter is a variable-font subset under the SIL Open Font License.
 
 ## Current design and engineering authority
 

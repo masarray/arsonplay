@@ -1,0 +1,395 @@
+package com.arsonplay.mixer
+
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.ln
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+
+internal class DspGraph(private val hardware: Hardware, private val state: MixerState) {
+    val touchBounds = RectF()
+    val panel = RectF()
+    private val plot = RectF()
+    private val response = Path()
+    private val area = Path()
+    private val bands = Array(3) { Path() }
+    private val telemetry = Path()
+    private val secondary = Path()
+    private val xPositions = FloatArray(145) { it / 144f }
+    private val frequencies = DoubleArray(145) { 20.0 * 1000.0.pow(it / 144.0) }
+    private val handleX = FloatArray(3)
+    private val handleY = FloatArray(3)
+    private var handleCount = 0
+    private var dragIndex = -1
+    private var graphDirty = true
+    private var lastPage = Page.EQ
+    private var lastWidth = 0f
+    private var dragX = 0f
+    private var dragY = 0f
+    private var dragHandleX = 0f
+    private var dragHandleY = 0f
+    private var shade = arrayOfNulls<LinearGradient>(3)
+    private var telemetryShade: LinearGradient? = null
+    private var preShade: LinearGradient? = null
+    private var postShade: LinearGradient? = null
+    private val gatePeaks = FloatArray(2)
+    private val gatePre = FloatArray(100)
+    private val gatePost = FloatArray(100)
+    private var gateWrite = 0
+    private var gateChannel = -1
+
+    fun sampleGate(live: Boolean) {
+        if (!live || gateChannel != state.selected) {
+            gatePre.fill(0f)
+            gatePost.fill(0f)
+            gateWrite = 0
+            gateChannel = if (live) state.selected else -1
+        }
+        if (!live) return
+        NativeAudio.readGateActivity(state.selected, gatePeaks)
+        gatePre[gateWrite] = displayPeak(gatePeaks[0])
+        gatePost[gateWrite] = displayPeak(gatePeaks[1])
+        gateWrite = (gateWrite + 1) % gatePre.size
+    }
+
+    private fun displayPeak(peak: Float): Float =
+        (1f + 20f * log10(peak.coerceAtLeast(.00001f)) / 100f).coerceIn(0f, 1f)
+
+    fun dirty() { graphDirty = true }
+    fun endTouch() { dragIndex = -1 }
+
+    fun beginIfHandle(x: Float, y: Float, page: Page) {
+        dragIndex = -1
+        if (page !in pages || !touchBounds.contains(x, y)) return
+        var nearest = 24f
+        for (i in 0 until handleCount) {
+            val distance = hypot(x - handleX[i], y - handleY[i])
+            if (distance <= nearest) {
+                nearest = distance
+                dragIndex = i
+            }
+        }
+        if (dragIndex >= 0) {
+            dragX = x
+            dragY = y
+            dragHandleX = handleX[dragIndex]
+            dragHandleY = handleY[dragIndex]
+            if (page == Page.EQ) state.band = dragIndex
+        }
+    }
+
+    fun move(x: Float, y: Float, page: Page): Boolean {
+        val index = dragIndex
+        if (index < 0 || page !in pages) return false
+        val nx = ((dragHandleX + x - dragX - plot.left) / plot.width()).coerceIn(0f, 1f)
+        val ny = ((plot.bottom - (dragHandleY + y - dragY)) / plot.height()).coerceIn(0f, 1f)
+        val channel = state.channel
+        when (page) {
+            Page.EQ -> {
+                channel.bands[index].hz = 20f * 1000f.pow(nx)
+                channel.bands[index].db = ny * 36f - 18f
+            }
+            Page.COMP -> {
+                if (index == 0) channel.comp[0] = nx * 90f - 90f
+                else {
+                    val output = ny * 90f - 90f
+                    val threshold = channel.comp[0]
+                    val inAtHandle = threshold + (0f - threshold) * .83f
+                    channel.comp[1] = ((inAtHandle - threshold) / max(.1f, output - threshold)).coerceIn(1f, 12f)
+                }
+            }
+            Page.GATE -> {
+                if (index == 0) channel.gate[0] = (nx * 100f - 100f).coerceIn(-90f, 0f)
+                else channel.gate[1] = (channel.gate[0] - (ny * 100f - 100f)).coerceIn(0f, 80f)
+            }
+            else -> return false
+        }
+        dirty()
+        return true
+    }
+
+    fun draw(c: Canvas, width: Float, page: Page, time: Long, demo: Boolean, live: Boolean) {
+        val eq = page == Page.EQ
+        val isGate = page == Page.GATE
+        if (width != lastWidth || page != lastPage) {
+            lastWidth = width
+            lastPage = page
+            val panelSize = if (eq) min(145f, width * .26f) else min(330f, width * .42f)
+            touchBounds.set(5f, 49f, width - panelSize - 8f, if (eq) 351f else 387f)
+            panel.set(touchBounds.right + if (eq) 26f else 4f, 49f, width - 14f, 386f)
+            plot.set(if (eq) 31f else 39f, if (eq) 65f else 75f,
+                touchBounds.right - if (eq) 32f else if (isGate) 17f else 33f, if (eq) 329f else 353f)
+            telemetryShade = LinearGradient(0f, plot.top, 0f, plot.bottom,
+                0x7059a4be, 0x064b8793, Shader.TileMode.CLAMP)
+            val historyTop = plot.bottom - min(58f, plot.height() * .21f)
+            preShade = LinearGradient(0f, historyTop, 0f, plot.bottom,
+                0x748fa461, 0x0f537449, Shader.TileMode.CLAMP)
+            postShade = LinearGradient(0f, historyTop, 0f, plot.bottom,
+                0xc798d5aa.toInt(), 0x1a61a77d, Shader.TileMode.CLAMP)
+            graphDirty = true
+        }
+        if (graphDirty) {
+            if (eq) updateEq() else updateDynamics(isGate)
+            graphDirty = false
+        }
+        val h = hardware
+        h.rounded(c, touchBounds.left, touchBounds.top, touchBounds.right, touchBounds.bottom, 2f, 0xff36474f.toInt())
+        h.rounded(c, touchBounds.left + .8f, touchBounds.top + .8f, touchBounds.right - .8f,
+            touchBounds.bottom - .8f, 1.6f, 0xff111a1e.toInt())
+        h.text(c, if (eq) (if (demo && state.channel.rta) "RTA PRE · DEMO" else "PEQ · RESPONSE PREVIEW")
+            else "OUT dBFS", if (eq) 36f else 10f, 57f, 7.6f, DIM, Paint.Align.LEFT)
+        c.save()
+        c.clipRect(plot.left - .5f, plot.top - .5f, plot.right + .5f, plot.bottom + .5f)
+        if (eq) {
+            if (demo && state.channel.rta) drawSpectrum(c, time)
+            for (i in 0..2) {
+                fill(c, bands[i], shade[i])
+                stroke(c, bands[i], h.tint(state.channel.bands[i].tone.color, 110), .65f)
+            }
+        } else {
+            fill(c, area, shade[0])
+            if (isGate && (demo || live)) drawGateHistory(c, time, live)
+            if (!isGate && demo) drawGainHistory(c, time)
+        }
+        drawGrid(c, eq, isGate)
+        if (!eq) {
+            val paint = h.paint
+            paint.pathEffect = dash
+            h.line(c, plot.left, plot.bottom, plot.right, plot.top, 0x79617b83, .8f)
+            paint.pathEffect = null
+        }
+        stroke(c, response, if (eq) INK else if (isGate) 0xff80d8b3.toInt() else CYAN, 2f)
+        c.restore()
+        for (i in 0 until handleCount) {
+            val active = if (eq) i == state.band else i == 0
+            val color = if (eq) state.channel.bands[i].tone.color else if (i == 0) Tone.GOLD.color
+                else if (isGate) Tone.GREEN.color else CYAN
+            val label = if (eq) bandLabels[i] else if (i == 0) "T" else if (isGate) "D" else "R"
+            h.handle(c, handleX[i], handleY[i], color, label, active || i == dragIndex, i == dragIndex)
+        }
+        drawLabels(c, eq, isGate, demo, live)
+    }
+
+    private fun updateEq() {
+        response.rewind()
+        val channel = state.channel
+        val coefficients = channel.bands.map { coefficients(it.hz.toDouble(), it.db.toDouble(), it.q.toDouble()) }
+        val zero = toY(0f, -18f, 18f)
+        for (band in bands) band.rewind()
+        for (i in xPositions.indices) {
+            val x = toX(xPositions[i])
+            var total = 0f
+            for (j in 0..2) {
+                val amplitude = if (channel.eqOn) coefficients[j].dbAt(frequencies[i]) else 0f
+                val y = toY(amplitude, -18f, 18f)
+                point(bands[j], i, x, y)
+                total += amplitude
+            }
+            point(response, i, x, toY(total, -18f, 18f))
+        }
+        channel.bands.forEachIndexed { i, band ->
+            val color = band.tone.color
+            bands[i].lineTo(plot.right, zero)
+            bands[i].lineTo(plot.left, zero)
+            bands[i].close()
+            val extremum = toY(if (abs(band.db) < .05f) .05f else band.db, -18f, 18f)
+            shade[i] = LinearGradient(0f, zero, 0f, extremum,
+                hardware.tint(color, 4), hardware.tint(color, 78), Shader.TileMode.CLAMP)
+            handleX[i] = frequencyX(band.hz)
+            handleY[i] = toY(band.db, -18f, 18f)
+        }
+        handleCount = 3
+    }
+
+    private fun updateDynamics(gate: Boolean) {
+        response.rewind()
+        val values = if (gate) state.channel.gate else state.channel.comp
+        val minDb = if (gate) -100f else -90f
+        val threshold = values[0]
+        val range = values[1]
+        fun transfer(input: Float): Float {
+            if (!gate) return if (input <= threshold) input else threshold + (input - threshold) / range
+            val distance = threshold - input
+            val shaping = if (distance > -6 && distance < 6) (distance + 6) * (distance + 6) / 24f else max(0f, distance)
+            return input - min(range, 2f * shaping)
+        }
+        for (i in xPositions.indices) {
+            val input = minDb * (1 - xPositions[i])
+            point(response, i, toX(xPositions[i]), toY(transfer(input), minDb, 0f))
+        }
+        area.set(response)
+        area.lineTo(plot.right, plot.bottom)
+        area.lineTo(plot.left, plot.bottom)
+        area.close()
+        val color = if (gate) 0x9c30896b.toInt() else 0x9c3584a6.toInt()
+        shade[0] = LinearGradient(0f, plot.top, 0f, plot.bottom, color, 0x08194e68, Shader.TileMode.CLAMP)
+        val second = if (gate) threshold else threshold + (0 - threshold) * .83f
+        handleX[0] = toX(1f - threshold / minDb)
+        handleY[0] = toY(transfer(threshold), minDb, 0f)
+        handleX[1] = toX(1f - second / minDb)
+        handleY[1] = toY(if (gate) threshold - range else transfer(second), minDb, 0f)
+        handleCount = 2
+    }
+
+    private fun drawGrid(c: Canvas, eq: Boolean, gate: Boolean) {
+        val color = 0xff293a41.toInt()
+        if (eq) {
+            for (f in freqTicks) {
+                val x = frequencyX(f)
+                hardware.line(c, x, plot.top, x, plot.bottom, color, .7f)
+            }
+        } else {
+            val segments = if (gate) 5 else 6
+            for (i in 0..segments) {
+                val x = toX(i.toFloat() / segments)
+                hardware.line(c, x, plot.top, x, plot.bottom, color, .7f)
+            }
+        }
+        val rows = if (gate) 5 else 6
+        for (i in 0..rows) {
+            val y = plot.top + plot.height() * i / rows
+            hardware.line(c, plot.left, y, plot.right, y, if (eq && i == 3) 0x867e9299.toInt() else color, .7f)
+        }
+    }
+
+    private fun drawLabels(c: Canvas, eq: Boolean, gate: Boolean, demo: Boolean, live: Boolean) {
+        val h = hardware
+        if (eq) {
+            for (i in freqTicks.indices) h.text(c, freqLabels[i], frequencyX(freqTicks[i]), 339f, 7.5f, LABEL)
+            for (i in eqTicks.indices) h.text(c, eqTicks[i], 20f, plot.top + plot.height() * i / 6f,
+                8f, LABEL, Paint.Align.RIGHT)
+            val band = state.channel.bands[state.band]
+            h.text(c, "BAND ${state.band + 1}   ${band.hz.toInt()} Hz    ${"%.1f".format(java.util.Locale.US, band.db)} dB",
+                15f, 370f, if (touchBounds.width() < 300) 9f else 12f, CYAN, Paint.Align.LEFT)
+        } else {
+            val labels = if (gate) gateTicks else compTicks
+            for (i in labels.indices) {
+                val f = i.toFloat() / labels.lastIndex
+                h.text(c, labels[i], 32f, plot.bottom - plot.height() * f, 8f, LABEL, Paint.Align.RIGHT)
+                h.text(c, labels[i], toX(f), 362f, 8f, LABEL)
+            }
+            h.text(c, "INPUT dBFS", plot.centerX(), 376f, 8f, DIM)
+            val ratio = state.channel.comp[1]
+            val name = if (gate) "EXPANDER · 3:1" else "TRANSFER · ${"%.1f".format(java.util.Locale.US, ratio)}:1 · PRE MAKEUP"
+            h.text(c, name, 88f, 61f, if (plot.width() < 250) 6.8f else 9f, LABEL, Paint.Align.LEFT, 600)
+            val status = if (demo) if (gate) "PRE / POST · DEMO" else "GR · DEMO 6s"
+                else if (gate && live) "PRE / POST · LIVE" else if (gate) "TRANSFER" else "PREVIEW"
+            h.text(c, status, touchBounds.right - 10f, 61f, if (plot.width() < 250) 6.8f else 9f,
+                if (gate) Tone.GREEN.color else Tone.GOLD.color, Paint.Align.RIGHT)
+        }
+    }
+
+    private fun drawSpectrum(c: Canvas, time: Long) {
+        telemetry.rewind()
+        val phase = time / 1750.0
+        for (i in 0 until 96) {
+            val k = i / 95.0
+            val hill = exp(-((k - .41) * 3.9).pow(2.0))
+            val ripple = sin(k * 67 + phase) * .05 + cos(k * 143 - phase * 1.3) * .027
+            val y = plot.bottom - plot.height() * (.18 + hill * .31 + ripple).toFloat()
+            point(telemetry, i, toX(k.toFloat()), y)
+        }
+        secondary.set(telemetry)
+        secondary.lineTo(plot.right, plot.bottom)
+        secondary.lineTo(plot.left, plot.bottom)
+        secondary.close()
+        fill(c, secondary, telemetryShade)
+        stroke(c, telemetry, 0x81538a9d.toInt(), .8f)
+    }
+
+    private fun drawGateHistory(c: Canvas, time: Long, live: Boolean) {
+        val extent = min(58f, plot.height() * .21f)
+        telemetry.rewind()
+        secondary.rewind()
+        val step = plot.width() / 100f
+        for (i in 0 until 100) {
+            val index = (gateWrite + i) % gatePre.size
+            val phase = (time / 50.0 - (99 - i)) * .071
+            val pre = extent * if (live) gatePre[index] else abs(sin(phase) * cos(phase * 2.49)).toFloat()
+            val post = if (live) extent * gatePost[index] else pre * if (pre / extent > .5f) .84f else .28f
+            val x = plot.left + i * step
+            telemetry.addRect(x, plot.bottom - pre, x + step * .8f, plot.bottom, Path.Direction.CW)
+            secondary.addRect(x, plot.bottom - post, x + step * .62f, plot.bottom, Path.Direction.CW)
+        }
+        fill(c, telemetry, preShade)
+        fill(c, secondary, postShade)
+    }
+
+    private fun drawGainHistory(c: Canvas, time: Long) {
+        telemetry.rewind()
+        for (i in 0 until 180) {
+            val phase = (time / 33.0 - (179 - i)) * .098
+            val amount = max(0.0, sin(phase) + .27 * sin(phase * 1.7)) * .56
+            point(telemetry, i, toX(i / 179f), plot.top + plot.height() * amount.toFloat())
+        }
+        stroke(c, telemetry, 0x887c544d.toInt(), 1f)
+    }
+
+    private fun point(path: Path, index: Int, x: Float, y: Float) {
+        if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+
+    private fun fill(c: Canvas, path: Path, shader: Shader?) {
+        val paint = hardware.paint
+        paint.color = 0xffffffff.toInt()
+        paint.shader = shader
+        c.drawPath(path, paint)
+        paint.shader = null
+    }
+
+    private fun stroke(c: Canvas, path: Path, color: Int, width: Float) {
+        val paint = hardware.paint
+        paint.color = color
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = width
+        c.drawPath(path, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    private fun frequencyX(hz: Float) = toX((ln(hz / 20f) / ln(1000f)).coerceIn(0f, 1f))
+    private fun toX(fraction: Float) = plot.left + plot.width() * fraction
+    private fun toY(value: Float, low: Float, high: Float) =
+        plot.bottom - plot.height() * ((value - low) / (high - low)).coerceIn(0f, 1f)
+
+    private data class Peaking(val b0: Double, val b1: Double, val b2: Double, val a0: Double, val a1: Double, val a2: Double) {
+        fun dbAt(hz: Double): Float {
+            val w = 2 * PI * hz / 48000
+            val nReal = b0 + b1 * cos(w) + b2 * cos(2 * w)
+            val nImag = -b1 * sin(w) - b2 * sin(2 * w)
+            val dReal = a0 + a1 * cos(w) + a2 * cos(2 * w)
+            val dImag = -a1 * sin(w) - a2 * sin(2 * w)
+            return (10 * log10((nReal * nReal + nImag * nImag) / (dReal * dReal + dImag * dImag))).toFloat()
+        }
+    }
+
+    private fun coefficients(hz: Double, gain: Double, q: Double): Peaking {
+        val a = 10.0.pow(gain / 40)
+        val w = 2 * PI * hz / 48000
+        val alpha = sin(w) / (2 * q)
+        val b = -2 * cos(w)
+        return Peaking(1 + alpha * a, b, 1 - alpha * a, 1 + alpha / a, b, 1 - alpha / a)
+    }
+
+    private companion object {
+        val pages = setOf(Page.EQ, Page.COMP, Page.GATE)
+        val dash = android.graphics.DashPathEffect(floatArrayOf(4f, 5f), 0f)
+        val bandLabels = arrayOf("1", "2", "3")
+        val freqTicks = floatArrayOf(20f, 50f, 100f, 200f, 500f, 1000f, 2000f, 5000f, 10000f, 20000f)
+        val freqLabels = arrayOf("20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k")
+        val eqTicks = arrayOf("18", "12", "6", "0", "−6", "−12", "−18")
+        val gateTicks = arrayOf("−100", "−80", "−60", "−40", "−20", "0")
+        val compTicks = arrayOf("−90", "−75", "−60", "−45", "−30", "−15", "0")
+    }
+}
