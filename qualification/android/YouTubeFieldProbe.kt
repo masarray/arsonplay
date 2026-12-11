@@ -51,12 +51,18 @@ class YouTubeFieldProbe {
                 view.settings.domStorageEnabled = true
                 view.settings.mediaPlaybackRequiresUserGesture = false
                 bridge.install(view)
+                bridge.enable(view, true)
                 WebViewCompat.setAudioMuted(view, true)
                 view.webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                         bridge.intercept(request.url)
 
-                    override fun onPageFinished(view: WebView, url: String) {
+                    override fun onPageStarted(view: WebView, url: String?, icon: android.graphics.Bitmap?) {
+                        status.set("NAVIGATION STARTED")
+                    }
+
+                    override fun onPageCommitVisible(view: WebView, url: String) {
+                        status.set("PAGE COMMITTED")
                         bridge.enable(view, true)
                     }
 
@@ -70,7 +76,7 @@ class YouTubeFieldProbe {
                 }
                 view.loadUrl("https://m.youtube.com/watch?v=NWzesjl3NUg")
             }
-            val deadline = SystemClock.elapsedRealtime() + 25000
+            val deadline = SystemClock.elapsedRealtime() + 45000
             while (SystemClock.elapsedRealtime() < deadline && signal.get() < 8) {
                 inst.runOnMainSync {
                     web?.evaluateJavascript("""

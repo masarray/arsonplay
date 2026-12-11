@@ -27,6 +27,7 @@ internal class BrowserPcmBridge(
     @Volatile private var installed = false
     private var installedView: WebView? = null
     private var enabled = false
+    private var requested = false
 
     fun install(web: WebView) {
         val features = listOf(WebViewFeature.DOCUMENT_START_SCRIPT, WebViewFeature.WEB_MESSAGE_LISTENER,
@@ -39,6 +40,11 @@ internal class BrowserPcmBridge(
         WebViewCompat.addWebMessageListener(web, "ArSonPlayPcm", origins) { view, message, origin, top, reply ->
             if (view !== installedView || !top || origin.toString() !in origins) return@addWebMessageListener
             if (message.type == WebMessageCompat.TYPE_STRING) {
+                if (message.data == "ready") {
+                    enabled = requested
+                    runCatching { reply.postMessage(if (enabled) "enable" else "disable") }
+                    return@addWebMessageListener
+                }
                 if (enabled) when (message.data) {
                     "idle" -> idle()
                     "probing" -> status("MIXER · CHECKING AUDIO")
@@ -70,12 +76,14 @@ internal class BrowserPcmBridge(
         if (installedView !== web) return
         installedView = null
         installed = false
+        requested = false
         enabled = false
     }
 
     fun detachDocument() { enabled = false }
 
     fun enable(web: WebView, value: Boolean) {
+        requested = value
         enabled = installedView === web && value && web.url?.let { address ->
             val uri = Uri.parse(address)
             "${uri.scheme}://${uri.authority}" in origins

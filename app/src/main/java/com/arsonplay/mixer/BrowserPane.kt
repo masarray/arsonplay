@@ -160,6 +160,7 @@ internal class BrowserPane(
             return
         }
         if (canMute) WebViewCompat.setAudioMuted(view, !audible)
+        pcmBridge.enable(view, captureWanted)
         view.loadUrl(url)
     }
 
@@ -226,6 +227,10 @@ internal class BrowserPane(
                     if (url != null && BrowserAddress.isPage(url)) currentAddress = url
                     if (!address.hasFocus()) address.setText(currentAddress)
                     updateBack(view)
+                }
+
+                override fun onPageCommitVisible(view: WebView, url: String?) {
+                    if (web === view && !failed) pcmBridge.enable(view, captureWanted)
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {

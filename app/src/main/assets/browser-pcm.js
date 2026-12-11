@@ -21,6 +21,10 @@
     const replies = [];
 
     bridge.onmessage = ({data}) => {
+        if (data === 'enable' || data === 'disable') {
+            window.ArSonPlaySetPcmEnabled(data === 'enable');
+            return;
+        }
         if (data !== 'ack') return;
         const reply = replies.shift();
         if (reply && reply.capture === current) reply.capture.recycle(reply.buffer);
@@ -212,4 +216,5 @@
             if (context?.state === 'running') context.suspend().catch(() => {});
         }
     };
+    bridge.postMessage('ready');
 })();

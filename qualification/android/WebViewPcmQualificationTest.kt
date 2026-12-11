@@ -94,6 +94,7 @@ class WebViewPcmQualificationTest {
                         }
                     }
                     bridge.install(web)
+                    bridge.enable(web, true)
                     WebViewCompat.setAudioMuted(web, true)
                     web.webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -106,11 +107,9 @@ class WebViewPcmQualificationTest {
                             return bridge.intercept(request.url) ?: loader.shouldInterceptRequest(request.url)
                         }
 
-                        override fun onPageFinished(view: WebView, url: String) {
-                            bridge.enable(view, true)
+                        override fun onPageCommitVisible(view: WebView, url: String) {
                             view.evaluateJavascript("""
                                 (async () => {
-                                    window.ArSonPlaySetPcmEnabled(true, true);
                                     const response = await fetch('/assets/owned-av.mp4');
                                     const video = document.querySelector('video');
                                     video.src = URL.createObjectURL(new Blob([await response.arrayBuffer()], {type: 'video/mp4'}));
