@@ -10,6 +10,8 @@ class MixerLayoutTest {
         assertEquals(122f, reference.sourceX, .001f)
         assertEquals(246f, reference.left, .001f)
         assertEquals(747f, reference.right, .001f)
+        assertEquals(388f, PlayerLayout.bottom, .001f)
+        assertEquals(339f, PlayerLayout.bottom - PlayerLayout.top, .001f)
         for (width in listOf(358f, 539f, 540f, 739f, 740f, 873f, 1600f)) {
             val normal = PlayerLayout.resolve(width, false)
             val wide = PlayerLayout.resolve(width, true)

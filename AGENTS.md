@@ -7,3 +7,8 @@
 - Unsupported rate, absent PCM, preparation failure, denied mic permission or input failure must not silence healthy sources. Bypass only the affected effect. Direct YouTube remains audible through Android media policy; no fabricated meters or unauthorized extraction. Do not claim PCM processing without evidence.
 - Output route recovery must not needlessly restart healthy sources. AUTO selection and explicit user intent are authoritative; protect against acoustic feedback without blocking ordinary playback.
 - Before editing/merging refresh live main, relevant PRs and rules; preserve concurrent work. Run targeted tests including media isolation regression. Distinguish source, CI artifact, physical acceptance and public release.
+
+## PLAYER acceptance (owner correction)
+- Product requirement: YouTube is intended as a real mixer source, not a browser with an Android device-volume proxy. Direct playback is a compatibility fallback only, not fulfillment of this requirement. Never declare PLAYER/P1 acceptance or public release on CI alone while direct audio bypasses the graph.
+- Required evidence on the intended Android device: real YouTube source PCM, independent source fader and genuine meters, MAIN mute/fader/DSP governing audible playback with no parallel dry output, mic-independent music, and SonKu only in authorized media worker. No fabricated telemetry or unsafe capture/feedback workaround. If platform or service authorization prevents this, record the blocker and feasible alternatives explicitly.
+- Preserve clean full-height video viewport between the approved strips. No persistent secondary button row below video. Put optional actions in the contextual PLAYER header menu.

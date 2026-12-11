@@ -15,7 +15,7 @@ internal fun mixerStripWidth(deckWidth: Float, start: Float, inputCount: Int): F
 internal data class PlayerLayout(val strips: Boolean, val selected: Boolean, val sourceX: Float, val left: Float, val right: Float) {
     companion object {
         const val top = 49f
-        const val bottom = 313f
+        const val bottom = 388f
         fun resolve(width: Float, wide: Boolean): PlayerLayout {
             val strips = width >= 540f && !wide
             val selected = strips && width >= 740f
