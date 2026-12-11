@@ -21,6 +21,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private val emptyMeter = StereoMeter()
     private val meters = Array(13) { StereoMeter() }
     private val peak = FloatArray(26)
+    private val mainDynamics = FloatArray(2)
+    private val limiterControls = listOf(Control("CEILING", -24f, 0f, -1f, "amber_gold", "dB", .18f),
+        Control("RELEASE", 10f, 1000f, 120f, "teal_cyan", "ms", .54f))
     private var canvasWidth = 873f
     private var scale = 1f
     private var originX = 0f
@@ -68,6 +71,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             } else if (state.page in graphPages && (demoActive || host.metersLive)) {
                 now = SystemClock.uptimeMillis()
                 if (state.page == Page.GATE) graph.sampleGate(host.metersLive)
+                if (state.editingMain) NativeAudio.readMainDynamics(mainDynamics)
                 invalidate()
             }
             if (SystemClock.uptimeMillis() - faultCheck >= 500L) {
@@ -125,6 +129,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             Page.MIX, Page.GAIN, Page.AUX, Page.FX -> drawMixer(c)
             Page.EDIT -> drawEdit(c)
             Page.EQ, Page.COMP, Page.GATE -> drawDsp(c)
+            Page.LIMITER -> drawLimiter(c)
             Page.METERS -> drawMeters(c)
             Page.PLAYER -> drawPlayer(c)
             Page.IO -> drawIo(c)
@@ -142,7 +147,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun show(page: Page) {
-        if (page in graphPages) parentPage = state.page
+        if (page in graphPages) parentPage = Page.EDIT
+        if (page !in setOf(Page.EDIT, Page.EQ, Page.COMP, Page.LIMITER)) state.editingMain = false
         showEqControls = false
         state.page = page
         state.changed(false)
@@ -152,6 +158,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     fun back() = show(if (state.page in graphPages) parentPage else Page.MIX)
+
+    private fun showMain() { state.editingMain = true; show(Page.EDIT) }
 
     private fun click(l: Float, t: Float, w: Float, h: Float, onClick: () -> Unit) {
         if (collecting) hits += Hit(RectF(l, t, l + w, t + h), click = onClick)
@@ -255,7 +263,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private fun editorHeader(c: Canvas, title: String, detail: String) {
         key(c, "MIX", 5f, 2f, 60f, 37f) { show(Page.MIX) }
         art.text(c, title, 86f, 22f, if (canvasWidth < 450) 12f else 15f, INK, Paint.Align.LEFT, 600)
-        if (canvasWidth >= 510f) art.text(c, detail.take(32), canvasWidth - 99, 22f, 12f, CYAN, Paint.Align.RIGHT, 600)
+        if (canvasWidth >= 510f) art.text(c, detail.take(32), canvasWidth - 99, 22f, 12f, if (state.editingMain) Tone.COPPER.color else CYAN, Paint.Align.RIGHT, 600)
         key(c, "BACK", canvasWidth - 65f, 2f, 60f, 37f) { back() }
     }
 
@@ -321,6 +329,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             }
             strip(c, x, channel, value, meters[index], page == Page.GAIN, width = stripWidth, set = write) {
                 state.selected = index
+                state.editingMain = false
                 show(Page.EDIT)
             }
         }
@@ -350,7 +359,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 state.main.level = v
                 state.changed()
                 invalidate()
-            }) { show(Page.METERS) }
+            }) { showMain() }
         }
     }
 
@@ -426,6 +435,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         if (value <= -60 && !trim) "−∞ dB" else String.format(java.util.Locale.US, "%.1f dB", value)
 
     private fun drawEdit(c: Canvas) {
+        if (state.editingMain) { drawMainEdit(c); return }
         val channel = state.channel
         editorHeader(c, Page.EDIT.title, channel.name)
         strip(c, 4f, channel, channel.level, meters[state.selected], false, set = { v ->
@@ -433,7 +443,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         }) { host.rename(channel) }
         strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false, set = { v ->
             state.main.level = v; state.changed(); invalidate()
-        }) { show(Page.METERS) }
+        }) { showMain() }
         val left = 128f
         val width = canvasWidth - left - 124f
         val margin = if (width >= 250f) 10f else 3f
@@ -494,7 +504,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private fun drawDsp(c: Canvas) {
         val page = state.page
         editorHeader(c, page.title, state.channel.name)
-        graph.draw(c, canvasWidth, page, now, demoActive && !host.metersLive, host.metersLive)
+        graph.draw(c, canvasWidth, page, now, demoActive && !host.metersLive, host.metersLive, if (state.editingMain) mainDynamics[0] else 0f)
         val area = graph.touchBounds
         drag(area.left, area.top, area.width(), area.height()) { x, y ->
             if (graph.move(x, y, page)) {
@@ -520,13 +530,19 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             key(c, "BYPASS", x, 107f, w, 43f, !channel.eqOn, "wide") {
                 channel.eqOn = !channel.eqOn; state.changed(); graph.dirty(); invalidate()
             }
-            key(c, "RTA", x, 166f, w, 43f, channel.rta, "wide") {
-                channel.rta = !channel.rta; state.changed(false); invalidate()
+            if (state.editingMain) {
+                key(c, "PRESETS", x, 166f, w, 43f, style = "wide") { eqPresets(channel) }
+                key(c, "COMP", x, 224f, w, 43f, style = "wide") { show(Page.COMP) }
+                key(c, "LIMITER", x, 282f, w, 43f, style = "wide") { show(Page.LIMITER) }
+            } else {
+                key(c, "RTA", x, 166f, w, 43f, channel.rta, "wide") {
+                    channel.rta = !channel.rta; state.changed(false); invalidate()
+                }
+                key(c, "DE-ESSER", x, 224f, w, 43f, channel.deEsser, "wide") {
+                    channel.deEsser = !channel.deEsser; state.changed(false); invalidate()
+                }
+                key(c, "PRESETS", x, 282f, w, 43f, style = "wide") { eqPresets(channel) }
             }
-            key(c, "DE-ESSER", x, 224f, w, 43f, channel.deEsser, "wide") {
-                channel.deEsser = !channel.deEsser; state.changed(false); invalidate()
-            }
-            key(c, "PRESETS", x, 282f, w, 43f, style = "wide") { eqPresets(channel) }
             click(5f, 352f, min(204f, area.right - 12f), 41f) {
                 showEqControls = !showEqControls
                 refresh()
@@ -554,34 +570,151 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             val values = if (page == Page.COMP) state.channel.comp else state.channel.gate
             val panel = graph.panel
             val step = panel.width() / controls.size
+            val travel = if (state.editingMain) 211f else 245f
             controls.forEachIndexed { i, control ->
                 val x = panel.left + (i + .5f) * step
-                val y = 108f + 245f * control.position(values[i])
+                val y = 108f + travel * control.position(values[i])
                 art.text(c, control.label, x, 69f, if (step < 44f) 7f else 10f, LABEL)
                 art.text(c, control.text(values[i]), x, 88f, if (step < 44f) 9f else 12f, weight = 700)
-                art.rounded(c, x - 3f, 108f, x + 3f, 353f, 2f, 0xff39494f.toInt())
-                art.rounded(c, x - 2f, 109f, x + 2f, 352f, 1f, 0xff090d0f.toInt())
-                for (j in 0..4) art.line(c, x - 14f, 108f + j * 61.25f, x - 6f, 108f + j * 61.25f, 0xff506169.toInt())
+                art.rounded(c, x - 3f, 108f, x + 3f, 108f + travel, 2f, 0xff39494f.toInt())
+                art.rounded(c, x - 2f, 109f, x + 2f, 107f + travel, 1f, 0xff090d0f.toInt())
+                for (j in 0..4) art.line(c, x - 14f, 108f + j * travel / 4f, x - 6f, 108f + j * travel / 4f, 0xff506169.toInt())
                 art.image(c, "dsp-thumbs/${control.thumb}.png", x - 15f, y - 12.35f, 30f, 24.7f)
-                drag(x - step * .48f, 98f, step * .96f, 266f) { _, py ->
-                    values[i] = control.valueAt((py - 108f) / 245f)
+                drag(x - step * .48f, 98f, step * .96f, travel + 21f) { _, py ->
+                    values[i] = control.valueAt((py - 108f) / travel)
                     state.changed()
                     graph.dirty()
                     invalidate()
                 }
             }
+            if (state.editingMain) dynamicsButtons(c, panel.left, panel.width(), false)
         }
     }
 
+    private fun drawMainEdit(c: Canvas) {
+        editorHeader(c, "MAIN / BUS PROCESSING", "MAIN")
+        strip(c, 4f, state.main, state.main.level, meters.last(), false, set = {
+            state.main.level = it; state.changed(); invalidate()
+        }) { show(Page.EQ) }
+        val left = 128f
+        val width = canvasWidth - left - 20f
+        val bw = min(150f, width * .23f)
+        val x = canvasWidth - 20f - 2 * bw - 12f
+        val labels = arrayOf("PARAMETRIC EQ", "COMPRESSOR", "LIMITER")
+        val notes = arrayOf("3 bands · frequency / gain / Q", "Stereo linked · threshold / ratio / timing", "Sample peak · ceiling / release")
+        val pages = arrayOf(Page.EQ, Page.COMP, Page.LIMITER)
+        for (i in pages.indices) {
+            val y = 65f + i * 92f
+            art.text(c, labels[i], left, y + 12f, if (width < 350) 10f else 14f, Tone.COPPER.color, Paint.Align.LEFT, 600)
+            if (width >= 350) art.text(c, notes[i], left, y + 38f, 11f, LABEL, Paint.Align.LEFT)
+            key(c, "EDIT", x, y, bw, 43f, style = "wide") { show(pages[i]) }
+            val on = when(i) { 0 -> state.main.eqOn; 1 -> state.main.compOn; else -> state.limiterOn }
+            key(c, if (on) "ON" else "OFF", x + bw + 12f, y, bw, 43f, on, "wide") {
+                when(i) { 0 -> state.main.eqOn = !state.main.eqOn; 1 -> state.main.compOn = !state.main.compOn; else -> state.limiterOn = !state.limiterOn }
+                state.changed(); refresh()
+            }
+        }
+        art.text(c, if (width < 350) "PEQ → COMP → LIMITER" else "NATIVE MAIN · PEQ → COMP → FADER → LIMITER",
+            left, 360f, if (width < 350) 9f else 11f, CYAN, Paint.Align.LEFT)
+    }
+
+    private fun dynamicsButtons(c: Canvas, x: Float, width: Float, limiter: Boolean) {
+        val step = width / 3f
+        val on = if (limiter) state.limiterOn else state.main.compOn
+        key(c, "RESET", x, 355f, step - 3f, 32f, style = "wide") { applyDynamicsPreset(limiter, 0, false) }
+        key(c, "BYPASS", x + step, 355f, step - 3f, 32f, !on, "wide") {
+            if (limiter) state.limiterOn = !on else state.main.compOn = !on
+            state.changed(); graph.dirty(); refresh()
+        }
+        key(c, "PRESETS", x + 2 * step, 355f, step - 3f, 32f, style = "wide") {
+            val choices = if (limiter) arrayOf("Clean −1 dB", "Headroom −3 dB", "Live −2 dB")
+                else arrayOf("Gentle glue", "Live PA", "Music playback")
+            AlertDialog.Builder(host).setTitle(if (limiter) "MAIN limiter presets" else "MAIN compressor presets")
+                .setItems(choices) { _, index -> applyDynamicsPreset(limiter, index, true) }.show()
+        }
+    }
+
+    private fun applyDynamicsPreset(limiter: Boolean, choice: Int, enable: Boolean) {
+        if (limiter) {
+            state.limiterCeiling = when(choice) { 1 -> -3f; 2 -> -2f; else -> -1f }
+            state.limiterRelease = when(choice) { 1 -> 180f; 2 -> 80f; else -> 120f }
+            if (enable) state.limiterOn = true
+        } else {
+            val values = when(choice) {
+                1 -> floatArrayOf(-15f, 3f, 10f, 120f, 0f)
+                2 -> floatArrayOf(-20f, 2f, 20f, 180f, 0f)
+                else -> floatArrayOf(-18f, 1.5f, 25f, 150f, 0f)
+            }
+            values.copyInto(state.main.comp)
+            if (enable) state.main.compOn = true
+        }
+        state.changed(); graph.dirty(); refresh()
+    }
+
+    private fun drawLimiter(c: Canvas) {
+        editorHeader(c, "LIMITER", "MAIN")
+        val panelW = min(330f, canvasWidth * .42f)
+        val right = canvasWidth - panelW - 8f
+        val x0 = 39f; val y0 = 79f; val x1 = right - 33f; val y1 = 353f
+        art.rounded(c, 5f, 49f, right, 387f, 2f, 0xff36474f.toInt())
+        art.rounded(c, 6f, 50f, right - 1f, 386f, 2f, 0xff111a1e.toInt())
+        for (i in 0..6) {
+            val x = x0 + (x1 - x0) * i / 6f
+            val y = y0 + (y1 - y0) * i / 6f
+            art.line(c, x, y0, x, y1, 0xff293a41.toInt())
+            art.line(c, x0, y, x1, y, 0xff293a41.toInt())
+            art.text(c, (i * 15 - 90).toString(), x, 362f, 8f, LABEL)
+            art.text(c, (-i * 15).toString(), 32f, y, 8f, LABEL, Paint.Align.RIGHT)
+        }
+        art.text(c, "OUT dBFS", 10f, 61f, 8f, LABEL, Paint.Align.LEFT)
+        val gr = -20f * log10(mainDynamics[1].coerceIn(.000001f, 1f))
+        art.text(c, "GR ${"%.1f".format(java.util.Locale.US, gr)} dB", right - 10f, 61f, 10f, Tone.COPPER.color, Paint.Align.RIGHT)
+        art.text(c, "INPUT dBFS", (x0 + x1) * .5f, 376f, 8f, LABEL)
+        val f = ((state.limiterCeiling + 90f) / 90f).coerceIn(0f, 1f)
+        val cx = x0 + (x1 - x0) * f
+        val cy = y1 - (y1 - y0) * f
+        art.line(c, x0, y1, x1, y0, 0xff63777f.toInt(), .7f)
+        if (state.limiterOn) {
+            art.line(c, x0, y1, cx, cy, CYAN, 2f)
+            art.line(c, cx, cy, x1, cy, CYAN, 2f)
+        } else art.line(c, x0, y1, x1, y0, CYAN, 2f)
+        art.handle(c, cx, cy, Tone.COPPER.color, "C", true, false)
+        drag(x0, y0, x1 - x0, y1 - y0) { x, _ ->
+            state.limiterCeiling = (((x - x0) / (x1 - x0)) * 90f - 90f).coerceIn(-24f, 0f)
+            state.changed(); invalidate()
+        }
+        val left = right + 4f; val width = canvasWidth - left - 14f
+        for (i in limiterControls.indices) {
+            val control = limiterControls[i]
+            val value = if (i == 0) state.limiterCeiling else state.limiterRelease
+            val x = left + (i + .5f) * width / 2f
+            val y = 108f + 211f * control.position(value)
+            art.text(c, control.label, x, 69f, 10f, LABEL)
+            art.text(c, control.text(value), x, 88f, 12f, weight = 700)
+            art.rounded(c, x - 3f, 108f, x + 3f, 319f, 2f, 0xff39494f.toInt())
+            art.rounded(c, x - 2f, 109f, x + 2f, 318f, 1f, 0xff090d0f.toInt())
+            for (j in 0..4) art.line(c, x - 14f, 108f + j * 52.75f, x - 6f, 108f + j * 52.75f, 0xff506169.toInt())
+            art.image(c, "dsp-thumbs/${control.thumb}.png", x - 15f, y - 12.35f, 30f, 24.7f)
+            drag(x - width / 4f, 98f, width / 2f, 232f) { _, py ->
+                val next = control.valueAt((py - 108f) / 211f)
+                if (i == 0) state.limiterCeiling = next else state.limiterRelease = next
+                state.changed(); invalidate()
+            }
+        }
+        dynamicsButtons(c, left, width, true)
+    }
+
     private fun eqPresets(channel: Channel) {
-        val choices = arrayOf("Flat", "Vocal", "Owner reference")
+        val master = channel === state.main
+        val choices = if (master) arrayOf("Flat", "Warm", "Clarity", "Live PA") else arrayOf("Flat", "Vocal", "Owner reference")
         AlertDialog.Builder(host).setTitle("PEQ presets").setItems(choices) { _, choice ->
             defaultBands().forEachIndexed { index, default ->
                 val band = channel.bands[index]
                 band.q = default.q
                 band.hz = default.hz
-                band.db = when (choice) { 0 -> 0f; 1 -> vocalPreset[index]; else -> default.db }
+                band.db = if (master) when(choice) { 1 -> floatArrayOf(2f,-1f,0f)[index]; 2 -> floatArrayOf(-1f,1f,2f)[index]; 3 -> floatArrayOf(-3f,-1f,1f)[index]; else -> 0f } else when (choice) { 0 -> 0f; 1 -> vocalPreset[index]; else -> default.db }
             }
+            if (master) channel.eqOn = true
             state.changed()
             graph.dirty()
             invalidate()
@@ -669,7 +802,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false,
                 source = if (browserSelected && !host.returnSelected) "NATIVE PCM ONLY" else "STEREO BUS", set = { v ->
                 state.main.level = v; state.changed(); invalidate()
-            }) { show(Page.METERS) }
+            }) { showMain() }
         }
         val left = browserLeft()
         val right = browserRight()
@@ -775,7 +908,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             meters.forEach(StereoMeter::clear)
             meterMode = mode
         }
-        if (host.metersLive) NativeAudio.readPeaks(peak, state.page == Page.GAIN)
+        if (host.metersLive) { NativeAudio.readPeaks(peak, state.page == Page.GAIN); NativeAudio.readMainDynamics(mainDynamics) }
+        else { mainDynamics[0] = 0f; mainDynamics[1] = 1f }
         for (i in meters.indices) {
             val channel = if (i < 12) state.channels[i] else state.main
             fun signal(side: Int): Float = when {
@@ -792,7 +926,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val ticks = floatArrayOf(0f, .23f, .46f, .61f, .73f, .86f, 1f)
         val deckPages = setOf(Page.MIX, Page.GAIN, Page.AUX, Page.FX)
         val sendPages = setOf(Page.AUX, Page.FX)
-        val graphPages = setOf(Page.EQ, Page.COMP, Page.GATE)
+        val graphPages = setOf(Page.EQ, Page.COMP, Page.GATE, Page.LIMITER)
         val meterPages = deckPages + setOf(Page.METERS, Page.EDIT, Page.PLAYER)
         val auxNames = arrayOf("AUX 1", "AUX 2", "AUX 3", "AUX 4")
         val fxNames = arrayOf("FX 1 REVERB", "FX 2 DELAY", "FX 3 ROOM", "FX 4 CHORUS")

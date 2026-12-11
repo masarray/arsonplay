@@ -120,7 +120,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         return true
     }
 
-    fun draw(c: Canvas, width: Float, page: Page, time: Long, demo: Boolean, live: Boolean) {
+    fun draw(c: Canvas, width: Float, page: Page, time: Long, demo: Boolean, live: Boolean, mainGr: Float = 0f) {
         val eq = page == Page.EQ
         val isGate = page == Page.GATE
         if (width != lastWidth || page != lastPage) {
@@ -179,7 +179,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             val label = if (eq) bandLabels[i] else if (i == 0) "T" else if (isGate) "D" else "R"
             h.handle(c, handleX[i], handleY[i], color, label, active || i == dragIndex, i == dragIndex)
         }
-        drawLabels(c, eq, isGate, demo, live)
+        drawLabels(c, eq, isGate, demo, live, mainGr)
     }
 
     private fun updateEq() {
@@ -220,7 +220,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         val threshold = values[0]
         val range = values[1]
         fun transfer(input: Float): Float {
-            if (!gate) return if (input <= threshold) input else threshold + (input - threshold) / range
+            if (!gate) return if (!state.channel.compOn || input <= threshold) input else threshold + (input - threshold) / range
             val distance = threshold - input
             val shaping = if (distance > -6 && distance < 6) (distance + 6) * (distance + 6) / 24f else max(0f, distance)
             return input - min(range, 2f * shaping)
@@ -264,7 +264,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         }
     }
 
-    private fun drawLabels(c: Canvas, eq: Boolean, gate: Boolean, demo: Boolean, live: Boolean) {
+    private fun drawLabels(c: Canvas, eq: Boolean, gate: Boolean, demo: Boolean, live: Boolean, mainGr: Float) {
         val h = hardware
         if (eq) {
             for (i in freqTicks.indices) h.text(c, freqLabels[i], frequencyX(freqTicks[i]), 339f, 7.5f, LABEL)
@@ -285,7 +285,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             val name = if (gate) "EXPANDER · 3:1" else "TRANSFER · ${"%.1f".format(java.util.Locale.US, ratio)}:1 · PRE MAKEUP"
             h.text(c, name, 88f, 61f, if (plot.width() < 250) 6.8f else 9f, LABEL, Paint.Align.LEFT, 600)
             val status = if (demo) if (gate) "PRE / POST · DEMO" else "GR · DEMO 6s"
-                else if (gate && live) "PRE / POST · LIVE" else "TRANSFER"
+                else if (gate && live) "PRE / POST · LIVE" else if (state.editingMain) "GR ${"%.1f".format(java.util.Locale.US, mainGr)} dB" else "TRANSFER"
             h.text(c, status, touchBounds.right - 10f, 61f, if (plot.width() < 250) 6.8f else 9f,
                 if (gate) Tone.GREEN.color else Tone.GOLD.color, Paint.Align.RIGHT)
         }

@@ -9,7 +9,7 @@ import org.json.JSONObject
 internal enum class Page(val title: String) {
     MIX("MIX"), GAIN("INPUT GAIN"), AUX("AUX SENDS"), FX("FX SENDS"),
     METERS("METER OVERVIEW"), PLAYER("PLAYER"), EDIT("CHANNEL EDIT"),
-    EQ("PARAMETRIC EQ"), COMP("COMPRESSOR"), GATE("NOISE GATE / EXPANDER"),
+    EQ("PARAMETRIC EQ"), COMP("COMPRESSOR"), LIMITER("LIMITER"), GATE("NOISE GATE / EXPANDER"),
     IO("ROUTING / SMART I/O"), SESSION("SNAPSHOTS")
 }
 
@@ -123,9 +123,13 @@ internal class MixerState(context: Context) {
     var fxBus = 0
     var demo = false
     var sonKuOn = false
+    var editingMain = false
+    var limiterOn = false
+    var limiterCeiling = -1f
+    var limiterRelease = 120f
     var inputDevice = ""
     var outputDevice = ""
-    val channel: Channel get() = channels[selected]
+    val channel: Channel get() = if (editingMain) main else channels[selected]
     var onChange: (() -> Unit)? = null
 
     private val preferences = context.getSharedPreferences("arsonplay-session", Context.MODE_PRIVATE)
@@ -158,27 +162,32 @@ internal class MixerState(context: Context) {
         changed()
     }
 
-    private fun capture() = JSONObject().put("schema", 2).put("channels", JSONArray(all.map { it.encode() }))
+    private fun capture() = JSONObject().put("schema", 3).put("channels", JSONArray(all.map { it.encode() }))
         .put("page", page.name).put("bank", bank).put("selected", selected).put("band", band)
         .put("auxBus", auxBus).put("fxBus", fxBus).put("explicitDemo", demo)
         .put("inputDevice", inputDevice).put("outputDevice", outputDevice)
         .put("sonKuOn", sonKuOn)
+        .put("editingMain", editingMain).put("limiterOn", limiterOn)
+        .put("limiterCeiling", limiterCeiling).put("limiterRelease", limiterRelease)
         .put("auxBuses", JSONArray(auxBuses.toList())).put("fxBuses", JSONArray(fxBuses.toList()))
         .put("auxPre", JSONArray(auxPre.toList())).put("fxPre", JSONArray(fxPre.toList()))
 
     private fun load(raw: String?, restorePage: Boolean) {
         val data = raw?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
         val schema = data.optInt("schema")
-        if (schema !in 1..2) return
+        if (schema !in 1..3) return
         val saved = data.optJSONArray("channels") ?: return
         val byId = (0 until saved.length()).mapNotNull { saved.optJSONObject(it) }.associateBy { it.optString("id") }
         all.forEach { channel ->
             byId[channel.id]?.let(channel::decode)
             // Existing editor states were previews, not audible effects. Keep
             // the saved settings but require deliberate enable on first migration.
-            if (schema == 1) { channel.eqOn = false; channel.compOn = false }
+            if (schema == 1 || (schema < 3 && channel === main)) { channel.eqOn = false; channel.compOn = false }
         }
         sonKuOn = data.optBoolean("sonKuOn", false)
+        limiterOn = data.optBoolean("limiterOn", false)
+        limiterCeiling = data.number("limiterCeiling", -1f, -24f, 0f)
+        limiterRelease = data.number("limiterRelease", 120f, 10f, 1000f)
         bank = data.optInt("bank").coerceIn(channels.indices)
         selected = data.optInt("selected").coerceIn(channels.indices)
         band = data.optInt("band").coerceIn(0, 2)
@@ -188,6 +197,7 @@ internal class MixerState(context: Context) {
         demo = false
         if (restorePage) {
             page = Page.entries.find { it.name == data.optString("page") } ?: Page.MIX
+            editingMain = page == Page.LIMITER || (page in setOf(Page.EDIT, Page.EQ, Page.COMP) && data.optBoolean("editingMain", false))
             inputDevice = data.optString("inputDevice")
             outputDevice = data.optString("outputDevice")
         }

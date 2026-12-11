@@ -7,10 +7,13 @@
 #include "DownwardExpander.h"
 #include "MediaPlaybackIngress.h"
 #include "ChannelEffects.h"
+#include "MainBusEffects.h"
 
 namespace {
 constexpr int channelCount = 12;
 constexpr int controls = 26;
+constexpr int mainOffset = channelCount * controls;
+constexpr int parameterCount = mainOffset + arsonplay::dsp::MainBusEffects::controls;
 constexpr unsigned ringSize = 4096;
 constexpr int chunkSize = 64;
 static_assert(std::atomic<float>::is_always_lock_free);
@@ -38,7 +41,7 @@ class Monitor {
 public:
     void publish(const float* values) noexcept {
         version.fetch_add(1);
-        for (int i = 0; i < channelCount * controls + 1; ++i) parameters[i].store(values[i]);
+        for (int i = 0; i < parameterCount; ++i) parameters[i].store(values[i]);
         version.fetch_add(1);
     }
 
@@ -79,6 +82,7 @@ public:
             channel.eq.prepare(streamRate);
             channel.comp.prepare(streamRate);
         }
+        mainBus.prepare(streamRate);
         seenVersion = ~0u;
         masterGain = 0.f;
         read.store(0);
@@ -100,12 +104,14 @@ public:
         for (auto& value : peaks) value.store(0.f);
         for (auto& value : inputPeaks) value.store(0.f);
         for (auto& value : gateActivity) value.store(0.f);
+        mainCompGr.store(0.f); mainLimiterGain.store(1.f);
     }
 
     std::array<std::atomic<float>, (channelCount + 1) * 2> peaks{};
     std::array<std::atomic<float>, channelCount * 2> inputPeaks{};
     std::array<std::atomic<float>, channelCount * 2> gateActivity{};
     std::atomic<int> error{AAUDIO_OK};
+    std::atomic<float> mainCompGr{0.f}, mainLimiterGain{1.f};
     int outputDeviceId() const noexcept { return output ? AAudioStream_getDeviceId(output) : -1; }
 
 private:
@@ -118,9 +124,10 @@ private:
     bool useReturn = false;
     std::array<Frame, ringSize> ring{};
     std::atomic<unsigned> read{0}, write{0}, version{0};
-    std::array<std::atomic<float>, channelCount * controls + 1> parameters{};
+    std::array<std::atomic<float>, parameterCount> parameters{};
     std::array<Channel, channelCount> channels{};
     unsigned seenVersion = ~0u;
+    arsonplay::dsp::MainBusEffects mainBus;
     float master = 0;
     float masterGain = 0;
 
@@ -196,7 +203,7 @@ private:
     void readControls() noexcept {
         const auto before = version.load();
         if ((before & 1u) != 0 || before == seenVersion) return;
-        std::array<float, channelCount * controls + 1> snapshot;
+        std::array<float, parameterCount> snapshot;
         for (unsigned i = 0; i < snapshot.size(); ++i) snapshot[i] = parameters[i].load();
         if (version.load() != before) return;
         seenVersion = before;
@@ -215,7 +222,8 @@ private:
             }
             std::copy_n(next, controls, channel.applied.data());
         }
-        master = snapshot.back();
+        master = snapshot[mainOffset];
+        mainBus.set(snapshot.data()+mainOffset);
     }
 
     void render(float* outputData, int frames, const float* inputData = nullptr) noexcept {
@@ -277,10 +285,12 @@ private:
                     }
                 }
             }
+            mainBus.processPreFader(sumL.data(),sumR.data(),count);
             for (int i = 0; i < count; ++i) {
                 masterGain += (nextMaster - masterGain) * smooth;
-                const float left = sumL[i] * masterGain;
-                const float right = sumR[i] * masterGain;
+                float left = sumL[i] * masterGain;
+                float right = sumR[i] * masterGain;
+                mainBus.limit(left,right);
                 peak[channelCount * 2] = std::max(peak[channelCount * 2], std::abs(left));
                 peak[channelCount * 2 + 1] = std::max(peak[channelCount * 2 + 1], std::abs(right));
                 if (outputData) {
@@ -289,6 +299,8 @@ private:
                 }
             }
         }
+        mainCompGr.store(mainBus.compressorReductionDb(),std::memory_order_relaxed);
+        mainLimiterGain.store(mainBus.limiterGain(),std::memory_order_relaxed);
         if (!inputData) read.store(tail, std::memory_order_release);
         for (unsigned i = 0; i < peak.size(); ++i) publishPeak(peaks[i], peak[i]);
         for (unsigned i = 0; i < inputPeak.size(); ++i) publishPeak(inputPeaks[i], inputPeak[i]);
@@ -319,9 +331,13 @@ extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_outputDev
     return monitor.outputDeviceId();
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_apply(JNIEnv* env, jobject, jfloatArray array) {
-    std::array<float, channelCount * controls + 1> copy{};
+    std::array<float, parameterCount> copy{};
     env->GetFloatArrayRegion(array, 0, static_cast<jsize>(copy.size()), copy.data());
     if (!env->ExceptionCheck()) monitor.publish(copy.data());
+}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readMainDynamics(JNIEnv* env,jobject,jfloatArray array) {
+    const float values[]={monitor.mainCompGr.load(std::memory_order_relaxed),monitor.mainLimiterGain.load(std::memory_order_relaxed)};
+    env->SetFloatArrayRegion(array,0,2,values);
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readPeaks(JNIEnv* env, jobject, jfloatArray array, jboolean preFader) {
     std::array<float, (channelCount + 1) * 2> copy{};

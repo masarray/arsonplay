@@ -51,6 +51,8 @@ jobs:
           "$RUNNER_TEMP/arsonplay-media-ingress-test"
           # Structural regression: mixer translation unit cannot own or execute SonKu.
           ! grep -E 'SonKuInsert|SonKuSpatialCore|sonKu\.process|sonKu\.prepare' app/src/main/cpp/PreviewDsp.cpp
+          g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic native/tests/MainBusEffectsTest.cpp -o "$RUNNER_TEMP/arsonplay-main-bus-test"
+          "$RUNNER_TEMP/arsonplay-main-bus-test"
           ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - name: Stage signed exact-source artifact
         id: field

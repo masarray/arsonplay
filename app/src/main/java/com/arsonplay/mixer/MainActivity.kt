@@ -33,6 +33,7 @@ internal object NativeAudio {
     external fun close()
     external fun apply(parameters: FloatArray)
     external fun readPeaks(peaks: FloatArray, preFader: Boolean)
+    external fun readMainDynamics(values: FloatArray)
     external fun readGateActivity(channel: Int, peaks: FloatArray)
     external fun fault(): Int
     external fun outputDeviceId(): Int
@@ -51,7 +52,7 @@ class MainActivity : Activity() {
         private set
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
-    private val parameters = FloatArray(12 * 26 + 1)
+    private val parameters = FloatArray(12 * 26 + 20)
     private var foreground = false
     private var wantMonitor = false
     private var inputEnabled = true
@@ -660,7 +661,20 @@ class MainActivity : Activity() {
             parameters[i + 20] = if (channel.compOn) 1f else 0f
             channel.comp.copyInto(parameters, i + 21)
         }
-        parameters[parameters.lastIndex] = if (state.main.mute) 0f else amplitude(state.main.level)
+        val base = 12 * 26
+        val main = state.main
+        parameters[base] = if (main.mute) 0f else amplitude(main.level)
+        parameters[base + 1] = if (main.eqOn) 1f else 0f
+        main.bands.forEachIndexed { i, b ->
+            parameters[base + 2 + i * 3] = b.hz
+            parameters[base + 3 + i * 3] = b.db
+            parameters[base + 4 + i * 3] = b.q
+        }
+        parameters[base + 11] = if (main.compOn) 1f else 0f
+        main.comp.copyInto(parameters, base + 12)
+        parameters[base + 17] = if (state.limiterOn) 1f else 0f
+        parameters[base + 18] = state.limiterCeiling
+        parameters[base + 19] = state.limiterRelease
         NativeAudio.apply(parameters)
         NativeAudio.setSonKuEnabled(state.sonKuOn)
     }
