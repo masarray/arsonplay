@@ -6,6 +6,10 @@
 #include <algorithm>
 #include <thread>
 #include <chrono>
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/eventfd.h>
+#include <unistd.h>
 #include "DownwardExpander.h"
 #include "MediaPlaybackIngress.h"
 #include "ChannelEffects.h"
@@ -44,6 +48,21 @@ struct Channel {
 
 class Monitor {
 public:
+    ~Monitor() {
+        stop();
+        if (faultEvent >= 0) ::close(faultEvent);
+    }
+
+    int duplicateFaultEvents() const noexcept {
+        return faultEvent >= 0 ? fcntl(faultEvent, F_DUPFD_CLOEXEC, 0) : -1;
+    }
+
+    void drainFaultEvents() const noexcept {
+        if (faultEvent < 0) return;
+        uint64_t count;
+        while (::read(faultEvent, &count, sizeof(count)) < 0 && errno == EINTR) {}
+    }
+
     using Controls = arsonplay::core::AcceptedControls<parameterCount>;
     using Session = arsonplay::core::MixerSession;
     bool publish(const Controls::Snapshot& values) noexcept { if(!accepted.replace(values))return false;session.invalidateProjection();return true; }
@@ -63,6 +82,13 @@ public:
         if (!output && outputId < 0 && input && inputRequest == inputId &&
             returnInput == useReturn.load() && !(faults.load() & 1)) return AAUDIO_OK;
 
+        // A failed format or endpoint probe does not interrupt the current stream.
+        AAudioStream* nextOutput = nullptr;
+        if (outputId >= 0) {
+            const auto result = openOutput(&nextOutput, outputId);
+            if (result != AAUDIO_OK) return result;
+        }
+
         // Transfer render ownership off capture before touching DSP state.
         // No callback waits; only the serialized worker may wait for quiescence.
         suspendCaptureRender();
@@ -70,14 +96,9 @@ public:
         outputRequest = -1;
         faults.fetch_and(~2u);
         includeMicInBus.store(false);
-        if (outputId >= 0) {
-            auto result = open(&output, false, outputId, 0, outputCallback);
-            if (result != AAUDIO_OK) { close(output); resumeCapture(); return result; }
-            if (outputId > 0 && AAudioStream_getDeviceId(output) != outputId) {
-                close(output); resumeCapture(); return AAUDIO_ERROR_UNAVAILABLE;
-            }
+        if (nextOutput) {
+            output = nextOutput;
             const auto rate = AAudioStream_getSampleRate(output);
-            if (rate <= 0) { close(output); resumeCapture(); return AAUDIO_ERROR_INVALID_RATE; }
             prepareRender(rate);
             // Input capture can stay open if device, format and rate match.
             // If a new output clock requires another rate, only then reopen it.
@@ -87,7 +108,7 @@ public:
             inputEpoch.fetch_add(1, std::memory_order_release);
             const auto burst = AAudioStream_getFramesPerBurst(output);
             if (burst > 0) AAudioStream_setBufferSizeInFrames(output, burst * 2);
-            result = AAudioStream_requestStart(output);
+            const auto result = AAudioStream_requestStart(output);
             if (result != AAUDIO_OK) {
                 close(output); outputRequest = -1; resumeCapture(); return result;
             }
@@ -156,6 +177,7 @@ public:
     bool returning() const noexcept { return useReturn.load(); }
 
 private:
+    const int faultEvent = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     AAudioStream* input = nullptr;
     AAudioStream* output = nullptr;
     int inputChannels = 2;
@@ -254,13 +276,26 @@ private:
         stream = nullptr;
     }
 
-    int open(AAudioStream** stream, bool capture, int id, int rate, AAudioStream_dataCallback callback) {
+    int openOutput(AAudioStream** candidate, int id) {
+        aaudio_result_t result = AAUDIO_ERROR_UNAVAILABLE;
+        for (const auto mode : {AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, AAUDIO_PERFORMANCE_MODE_NONE}) {
+            result = open(candidate, false, id, 0, outputCallback, mode);
+            if (result == AAUDIO_OK && (id == 0 || AAudioStream_getDeviceId(*candidate) == id) &&
+                AAudioStream_getSampleRate(*candidate) > 0) return result;
+            if (result == AAUDIO_OK) result = AAUDIO_ERROR_UNAVAILABLE;
+            close(*candidate);
+        }
+        return result;
+    }
+
+    int open(AAudioStream** stream, bool capture, int id, int rate, AAudioStream_dataCallback callback,
+        aaudio_performance_mode_t mode = AAUDIO_PERFORMANCE_MODE_LOW_LATENCY) {
         AAudioStreamBuilder* builder = nullptr;
         auto result = AAudio_createStreamBuilder(&builder);
         if (result != AAUDIO_OK) return result;
         AAudioStreamBuilder_setDirection(builder, capture ? AAUDIO_DIRECTION_INPUT : AAUDIO_DIRECTION_OUTPUT);
         AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
-        AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+        AAudioStreamBuilder_setPerformanceMode(builder, mode);
         AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
         AAudioStreamBuilder_setChannelCount(builder, 2);
         if (!capture) {
@@ -288,7 +323,15 @@ private:
     }
 
     static void errorCallback(AAudioStream* stream, void* user, aaudio_result_t) {
-        static_cast<Monitor*>(user)->faults.fetch_or(AAudioStream_getDirection(stream) == AAUDIO_DIRECTION_INPUT ? 1u : 2u, std::memory_order_relaxed);
+        auto& self = *static_cast<Monitor*>(user);
+        self.faults.fetch_or(AAudioStream_getDirection(stream) == AAUDIO_DIRECTION_INPUT ? 1u : 2u,
+            std::memory_order_release);
+        if (self.faultEvent >= 0) {
+            const uint64_t wake = 1;
+            // AAudio's error callback only wakes routing control. No JNI or
+            // stream teardown on the callback thread. EAGAIN means it is already readable.
+            while (::write(self.faultEvent, &wake, sizeof(wake)) < 0 && errno == EINTR) {}
+        }
     }
 
     static aaudio_data_callback_result_t inputCallback(AAudioStream*, void* user, void* buffer, int32_t frames) {
@@ -469,7 +512,13 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_close(JNI
     monitor.stop();
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_fault(JNIEnv*, jobject) {
-    return static_cast<jint>(monitor.faults.load(std::memory_order_relaxed));
+    return static_cast<jint>(monitor.faults.load(std::memory_order_acquire));
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_openFaultEvents(JNIEnv*, jobject) {
+    return monitor.duplicateFaultEvents();
+}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_drainFaultEvents(JNIEnv*, jobject) {
+    monitor.drainFaultEvents();
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setSonKuEnabled(JNIEnv*, jobject, jboolean enabled) {
     arsonplay::media::setSpatialEnabled(enabled);

@@ -6,14 +6,18 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaRouter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.MessageQueue
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
 import android.view.WindowInsets
@@ -53,6 +57,8 @@ internal object NativeAudio {
     external fun renderRate(): Int
     external fun channelReduction(channel: Int): Float
     external fun fault(): Int
+    external fun openFaultEvents(): Int
+    external fun drainFaultEvents()
     external fun outputDeviceId(): Int
     external fun inputDeviceId(): Int
     external fun returnActive(): Boolean
@@ -64,6 +70,11 @@ class MainActivity : Activity() {
     private lateinit var state: MixerState
     private lateinit var console: MixerView
     private lateinit var devices: AudioManager
+    private lateinit var mediaRouter: MediaRouter
+    private var faultEvents: ParcelFileDescriptor? = null
+    internal val needsFaultPolling get() = faultEvents == null
+    private val mediaAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
     private lateinit var content: FrameLayout
     private var browser: BrowserPane? = null
     private var webPlaybackSelected = true
@@ -82,7 +93,15 @@ class MainActivity : Activity() {
     private var actualInputId = -1
     private var routeOpening = false
     private var routeFailures = 0
-    private val deviceRefresh = Runnable { if (foreground) { routeFailures = 0; reconcile(); console.refresh() } }
+    private var pendingOutputChange = false
+    private val deviceRefresh = Runnable {
+        val reconsiderOutput = pendingOutputChange
+        pendingOutputChange = false
+        if (foreground) {
+            routeFailures = 0
+            reconcile(reconsiderOutput = reconsiderOutput)
+        }
+    }
     private val recovery = Runnable { if (foreground && !routeOpening) reconcile(retry = true) }
     internal val monitorArmed get() = wantMonitor
     internal val inputArmed get() = inputEnabled && hasMicrophone()
@@ -187,9 +206,17 @@ class MainActivity : Activity() {
     private var browserMediaName = ""
     internal val browserOwnsMedia get() = browserMediaUri != null
 
+    private val routeChanges = object : MediaRouter.SimpleCallback() {
+        override fun onRouteSelected(router: MediaRouter, type: Int, info: MediaRouter.RouteInfo) = devicesChanged(outputChanged = true)
+        override fun onRouteUnselected(router: MediaRouter, type: Int, info: MediaRouter.RouteInfo) = devicesChanged(outputChanged = true)
+        override fun onRouteChanged(router: MediaRouter, info: MediaRouter.RouteInfo) = devicesChanged(outputChanged = true)
+    }
+
     private val deviceChanges = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = devicesChanged()
-        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = devicesChanged()
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) =
+            devicesChanged(addedDevices.any { it.isSink })
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) =
+            devicesChanged(removedDevices.any { it.isSink })
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -201,6 +228,7 @@ class MainActivity : Activity() {
         }
         state = MixerState(this)
         devices = getSystemService(AudioManager::class.java)
+        mediaRouter = getSystemService(MediaRouter::class.java)
         volumeControlStream = AudioManager.STREAM_MUSIC
         readDeviceVolume()
         console = MixerView(this, state)
@@ -255,6 +283,8 @@ class MainActivity : Activity() {
         super.onStart()
         foreground = true
         devices.registerAudioDeviceCallback(deviceChanges, handler)
+        mediaRouter.addCallback(MediaRouter.ROUTE_TYPE_LIVE_AUDIO, routeChanges)
+        observeFaults()
         reconcile()
         browser?.resume()
         syncBrowserAudio()
@@ -266,7 +296,10 @@ class MainActivity : Activity() {
         foreground = false
         handler.removeCallbacks(recovery)
         handler.removeCallbacks(deviceRefresh)
+        pendingOutputChange = false
         devices.unregisterAudioDeviceCallback(deviceChanges)
+        mediaRouter.removeCallback(routeChanges)
+        stopObservingFaults()
         console.stopFrames()
         resetWebPcm()
         browser?.captureAudio(false)
@@ -332,9 +365,40 @@ class MainActivity : Activity() {
         getPreferences(MODE_PRIVATE).edit().putBoolean("input-enabled", enabled).apply()
     }
 
-    private fun devicesChanged() {
+    private fun devicesChanged(outputChanged: Boolean) {
+        if (!foreground) return
+        pendingOutputChange = pendingOutputChange || outputChanged
         handler.removeCallbacks(deviceRefresh)
         handler.postDelayed(deviceRefresh, 180L)
+    }
+
+    private fun observeFaults() {
+        val fd = NativeAudio.openFaultEvents()
+        if (fd < 0) return
+        val handle = ParcelFileDescriptor.adoptFd(fd)
+        faultEvents = handle
+        val input = MessageQueue.OnFileDescriptorEventListener.EVENT_INPUT
+        val error = MessageQueue.OnFileDescriptorEventListener.EVENT_ERROR
+        Looper.myQueue().addOnFileDescriptorEventListener(handle.fileDescriptor, input) { _, events ->
+            if (events and error != 0) {
+                faultEvents = null
+                handle.close()
+                checkFault()
+                0
+            } else {
+                NativeAudio.drainFaultEvents()
+                checkFault()
+                input
+            }
+        }
+    }
+
+    private fun stopObservingFaults() {
+        faultEvents?.let {
+            Looper.myQueue().removeOnFileDescriptorEventListener(it.fileDescriptor)
+            it.close()
+        }
+        faultEvents = null
     }
 
     internal fun checkFault() {
@@ -342,7 +406,7 @@ class MainActivity : Activity() {
             reconcile(retry = true)
     }
 
-    private fun reconcile(retry: Boolean = false) {
+    private fun reconcile(retry: Boolean = false, reconsiderOutput: Boolean = false) {
         val allowed = foreground && inputEnabled && hasMicrophone()
         val candidates = if (allowed) audioDevices(true) else emptyList()
         returnAssigned = returnChannel != null
@@ -350,16 +414,19 @@ class MainActivity : Activity() {
             val inputs = candidates.filter { isUsb(it) && (it.channelCounts.isEmpty() || it.channelCounts.any { n -> n >= 2 }) }
             inputs.firstOrNull { deviceKey(it) == state.inputDevice } ?: inputs.firstOrNull()
         } else null
-        val input = usb ?: resolve(candidates, state.inputDevice, false)
-        val fallbackInput = resolve(candidates.filter { it.id != input?.id && (usb == null || !isUsb(it)) }, "", false)
         val useReturn = usb != null
         val wantsOutput = foreground && (wantsMediaOutput || useReturn || ((mediaUri != null || browserOwnsMedia) && (appliedRoute?.output ?: -1) >= 0))
         val outputInventory = audioDevices(false)
-        val outputs = rankedOutputs(outputInventory.map { endpoint(it) }, state.outputDevice)
+        val systemRoute = androidMediaRoute()
+        val outputs = rankedOutputs(outputInventory.map { endpoint(it) }, state.outputDevice, systemRoute)
+        val preferredSink = outputInventory.firstOrNull { it.id == outputs.firstOrNull()?.id }
+        val input = usb ?: resolveInput(candidates, state.inputDevice, preferredSink)
+        val fallbackInput = resolveInput(candidates.filter { it.id != input?.id && (usb == null || !isUsb(it)) }, "", preferredSink)
         val output = if (wantsOutput || (input != null && wantMonitor))
             outputs.firstOrNull() else null
-        val outputId = output?.id ?: if (wantsOutput) 0 else -1
-        val listenMic = input != null && wantMonitor && output?.kind?.monitorSafe == true
+        val useAndroidDefault = wantsOutput && state.outputDevice.isEmpty() && systemRoute.isEmpty() && !wantMonitor
+        val outputId = if (useAndroidDefault) 0 else output?.id ?: if (wantsOutput) 0 else -1
+        val listenMic = input != null && wantMonitor && outputId > 0 && output?.kind?.monitorSafe == true
         val next = if (input != null || outputId >= 0) AudioRoute(input?.id ?: -1, outputId, listenMic, useReturn) else null
         if (next == null) {
             audioStatus = when {
@@ -367,7 +434,8 @@ class MainActivity : Activity() {
                 else -> "INPUT OFF"
             }
         }
-        if (!retry && requestedRoute == next && (next == null || routeOpening || appliedRoute != null)) {
+        val verifyOutput = reconsiderOutput && !routeOpening && outputId >= 0 && (outputId == 0 || outputId != actualOutputId)
+        if (!retry && !verifyOutput && requestedRoute == next && (next == null || routeOpening || appliedRoute != null)) {
             mediaOutput = wantsMediaOutput && (appliedRoute?.output ?: -1) >= 0
             applyState()
             console.refresh()
@@ -380,7 +448,8 @@ class MainActivity : Activity() {
         routeOpening = next != null
         // Keep last verified stream state until the worker reports the new state.
         val previousRequest = appliedRoute
-        val retained = next?.let { retainedOutput(previousRequest?.output, oldDesired?.output, it.output,
+        val retained = next?.takeUnless { verifyOutput && it.output > 0 }?.let {
+            retainedOutput(previousRequest?.output, oldDesired?.output, it.output,
             outputs.map { ep -> ep.id }.toSet(), NativeAudio.fault()) }
         val preserveOutput = retained != null
         if (!preserveOutput) mediaOutput = false
@@ -390,7 +459,8 @@ class MainActivity : Activity() {
         if (next != null && !preserveOutput) audioStatus = "RECOVERING AUDIO"
         console.refresh()
         val effective = next?.let { if (retained != null) it.copy(output = retained, listenMic = it.listenMic && outputs.any { ep -> ep.id == retained && ep.kind.monitorSafe }) else it }
-        val attempts = effective?.let { routeAttempts(it, outputs, fallbackInput?.id) }.orEmpty()
+        val attempts = effective?.let { routeAttempts(it, outputs, fallbackInput?.id,
+            preferAndroidFallback = state.outputDevice.isEmpty()) }.orEmpty()
         worker.execute {
             if (ticket != revision) return@execute
             if (next == null) {
@@ -441,7 +511,8 @@ class MainActivity : Activity() {
                     }
                     // A healthy fallback is not torn down just to retry a missing device.
                     // Retry only when the demanded output (or all native streams) is absent.
-                    if (result != 0 || (wantsMediaOutput && actualOutput < 0) || (next.input >= 0 && actualInput < 0)) {
+                    if (result != 0 || NativeAudio.fault() != 0 ||
+                        (wantsMediaOutput && actualOutput < 0) || (next.input >= 0 && actualInput < 0)) {
                         handler.postDelayed(recovery, recoveryDelay(routeFailures))
                         routeFailures = (routeFailures + 1).coerceAtMost(4)
                     } else routeFailures = 0
@@ -453,10 +524,23 @@ class MainActivity : Activity() {
 
     private fun resolve(list: List<AudioDeviceInfo>, key: String, output: Boolean): AudioDeviceInfo? {
         if (output) {
-            val selected = rankedOutputs(list.map { endpoint(it) }, key).firstOrNull()
+            val selected = rankedOutputs(list.map { endpoint(it) }, key, androidMediaRoute()).firstOrNull()
             return list.firstOrNull { it.id == selected?.id }
         }
+        return resolveInput(list, key, null)
+    }
+
+    private fun androidMediaRoute(): List<Int> =
+        if (Build.VERSION.SDK_INT >= 33) runCatching {
+            devices.getAudioDevicesForAttributes(mediaAttributes).map { it.id }
+        }.getOrDefault(emptyList()) else emptyList()
+
+    private fun usbAddressGroup(address: String): String = address.substringBefore(";device=")
+
+    private fun resolveInput(list: List<AudioDeviceInfo>, key: String, sink: AudioDeviceInfo?): AudioDeviceInfo? {
+        val usbGroup = sink?.takeIf(::isUsb)?.address?.let(::usbAddressGroup).orEmpty()
         return list.firstOrNull { key.isNotEmpty() && deviceKey(it) == key }
+            ?: list.firstOrNull { usbGroup.isNotEmpty() && isUsb(it) && usbAddressGroup(it.address) == usbGroup }
             ?: list.firstOrNull { isUsb(it) }
             ?: list.firstOrNull { it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET }
             ?: list.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
@@ -467,6 +551,8 @@ class MainActivity : Activity() {
         isUsb(device) -> EndpointKind.USB
         device.type in intArrayOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET,
             AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL) -> EndpointKind.WIRED
+        device.type in intArrayOf(AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC,
+            AudioDeviceInfo.TYPE_HDMI_EARC, AudioDeviceInfo.TYPE_DOCK) -> EndpointKind.DIGITAL
         device.type in intArrayOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
             AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HEARING_AID) -> EndpointKind.BLUETOOTH
         device.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> EndpointKind.SPEAKER
@@ -490,9 +576,12 @@ class MainActivity : Activity() {
 
     internal fun deviceName(input: Boolean): String {
         val id = if (input) state.inputDevice else state.outputDevice
-        val device = resolve(audioDevices(input), id, !input)
+        val inventory = audioDevices(input)
+        val device = resolve(inventory, id, !input)
+        val activeId = if (input) actualInputId else actualOutputId
+        val active = inventory.firstOrNull { it.id == activeId }
         return when {
-            id.isEmpty() -> if (device == null) "AUTO" else "AUTO · ${device.productName}"
+            id.isEmpty() -> active?.let { "AUTO · ${it.productName}" } ?: "AUTO"
             device != null && deviceKey(device) == id -> device.productName.toString()
             device != null -> "AUTO FALLBACK · ${device.productName}"
             else -> "ANDROID DEFAULT"
@@ -846,7 +935,7 @@ class MainActivity : Activity() {
         // Restore direct playback after native route publication on loss.
         if (!browserAudio) syncBrowserAudio()
         val accepted = controlDispatch.publish(state, returnSignal, capturing, monitoring, mediaPlaying, browserPlaying)
-        if (webPcmActive && (!mediaOutput || !accepted)) {
+        if (webPcmActive && ((!mediaOutput && !routeOpening) || !accepted)) {
             handler.removeCallbacks(webPcmTimeout)
             handler.post(webPcmTimeout)
         }

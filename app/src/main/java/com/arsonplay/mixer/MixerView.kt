@@ -133,8 +133,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 } else if (rateChanged || meterMode != newMode) invalidate()
                 meterMode = newMode
             }
-            if (SystemClock.uptimeMillis() - faultCheck >= 500L) {
-                faultCheck = SystemClock.uptimeMillis()
+            if (host.needsFaultPolling && time - faultCheck >= 500L) {
+                faultCheck = time
                 host.checkFault()
             }
             postDelayed(this, if (active) 50 else 250)

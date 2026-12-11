@@ -3,22 +3,28 @@ package com.arsonplay.mixer
 // Platform-independent route policy. Android inventory is adapted in MainActivity.
 // System default (0) is the last output fallback, never a promise of a specific device.
 internal enum class EndpointKind(val priority: Int, val monitorSafe: Boolean) {
-    USB(0, true), WIRED(1, true), BLUETOOTH(2, true), SPEAKER(3, false), OTHER(4, false)
+    USB(0, true), WIRED(1, true), BLUETOOTH(2, true), DIGITAL(3, false), SPEAKER(4, false), OTHER(5, false)
 }
 internal data class Endpoint(val id: Int, val key: String, val kind: EndpointKind)
-internal fun rankedOutputs(endpoints: List<Endpoint>, preferred: String): List<Endpoint> =
-    endpoints.sortedWith(compareBy<Endpoint> { if (preferred.isNotEmpty() && it.key == preferred) 0 else 1 }
-        .thenBy { it.kind.priority }.thenBy { it.id })
+internal fun rankedOutputs(endpoints: List<Endpoint>, preferred: String,
+    androidMediaRoute: List<Int> = emptyList()): List<Endpoint> {
+    val active = androidMediaRoute.withIndex().associate { it.value to it.index }
+    return endpoints.sortedWith(compareBy<Endpoint> { if (preferred.isNotEmpty() && it.key == preferred) 0 else 1 }
+        .thenBy { active[it.id] ?: Int.MAX_VALUE }.thenBy { it.kind.priority }.thenBy { it.id })
+}
 
 internal data class AudioRoute(val input: Int, val output: Int, val listenMic: Boolean, val returnInput: Boolean = false)
 
 // Try to retain the chosen output even if capture fails. Never silently patch
 // an armed microphone to a speaker or unidentified default endpoint.
-internal fun routeAttempts(requested: AudioRoute, outputs: List<Endpoint>, alternateInput: Int?): List<AudioRoute> {
+internal fun routeAttempts(requested: AudioRoute, outputs: List<Endpoint>, alternateInput: Int?,
+    preferAndroidFallback: Boolean = false): List<AudioRoute> {
     val attempts = linkedSetOf(requested)
     if (requested.output >= 0) {
         if (requested.input >= 0) attempts.add(AudioRoute(-1, requested.output, false))
-        for (output in outputs + Endpoint(0, "", EndpointKind.OTHER)) {
+        val androidDefault = Endpoint(0, "", EndpointKind.OTHER)
+        val available = if (preferAndroidFallback) listOf(androidDefault) + outputs else outputs + androidDefault
+        for (output in available) {
             if (output.id == requested.output) continue
             attempts.add(requested.copy(output = output.id,
                 listenMic = requested.listenMic && output.kind.monitorSafe))
