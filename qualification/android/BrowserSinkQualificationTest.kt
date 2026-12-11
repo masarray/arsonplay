@@ -67,6 +67,13 @@ class BrowserSinkQualificationTest {
             NativeAudio.resetMedia()
             assertEquals("Open output without input", 0, NativeAudio.open(-1, 0, false, false))
             assertTrue(dispatch.publish(params))
+            assertArrayEquals(intArrayOf(100,0,1), dispatch.owners)
+            val accepted = FloatArray(params.size)
+            assertTrue(NativeAudio.readSession(accepted))
+            assertArrayEquals(params, accepted, 0f)
+            assertFalse(NativeAudio.submitSessionChanges(floatArrayOf(26f, 2f), 1))
+            assertTrue(NativeAudio.readSession(accepted))
+            assertArrayEquals(params, accepted, 0f)
             inst.runOnMainSync {
                 reader = ImageReader.newInstance(320, 180, ImageFormat.PRIVATE, 3).also { images ->
                     images.setOnImageAvailableListener({ it.acquireLatestImage()?.close() }, Handler(Looper.getMainLooper()))

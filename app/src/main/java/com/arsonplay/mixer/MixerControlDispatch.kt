@@ -10,9 +10,12 @@ internal class MixerControlDispatch(size: Int) {
         const val MAIN = 13 * STRIDE
         const val SIZE = MAIN + 25
     }
+    val owners = intArrayOf(100, 0, 100)
+    private val parameters = FloatArray(size)
     private val last = FloatArray(size)
     private val delta = FloatArray(size * 2)
     private var initialized = false
+    private var hasAccepted = false
     fun publish(next: FloatArray): Boolean {
         require(next.size == last.size)
         var count = 0
@@ -29,10 +32,97 @@ internal class MixerControlDispatch(size: Int) {
         if (accepted) {
             next.copyInto(last)
             initialized = true
+            hasAccepted = true
+            NativeAudio.readSessionOwners(owners)
         } else {
-            NativeAudio.readSession(last)
-            initialized = true
+            // Force a full retry after rejection. Never turn a failed first
+            // submission into a sparse update against an uninitialized native session.
+            hasAccepted = NativeAudio.readSession(last)
+            initialized = false
+            if (hasAccepted) NativeAudio.readSessionOwners(owners)
         }
         return accepted
+    }
+
+    /** UI model is an editable projection. Rejected audio intent is restored
+     * from native accepted values before persistence, not silently kept as UI truth. */
+    fun publish(state: MixerState, returning: Boolean, capturing: Boolean, monitoring: Boolean, mediaPlaying: Boolean): Boolean {
+        state.channels.forEachIndexed { index, channel ->
+            val i = index * STRIDE
+            parameters[i] = Channel.inputs.indexOf(channel.input).coerceAtLeast(0).toFloat()
+            parameters[i + 1] = channel.trim
+            parameters[i + 2] = channel.level
+            parameters[i + 3] = channel.pan
+            parameters[i + 26] = channel.nativeId.toFloat()
+            parameters[i + 27] = if (channel.mute) 1f else 0f
+            parameters[i + 28] = if (channel.solo) 1f else 0f
+            parameters[i + 4] = if (channel.gateOn) 1f else 0f
+            channel.gate.copyInto(parameters, i + 5)
+            parameters[i + 10] = if (channel.eqOn) 1f else 0f
+            channel.bands.forEachIndexed { bandIndex, band ->
+                val b = i + 11 + bandIndex * 3
+                parameters[b] = band.hz
+                parameters[b + 1] = band.db
+                parameters[b + 2] = band.q
+            }
+            parameters[i + 20] = if (channel.compOn) 1f else 0f
+            channel.comp.copyInto(parameters, i + 21)
+        }
+        val base = MAIN
+        val main = state.main
+        parameters[base] = main.level
+        parameters[base + 1] = if (main.eqOn) 1f else 0f
+        main.bands.forEachIndexed { i, b ->
+            parameters[base + 2 + i * 3] = b.hz
+            parameters[base + 3 + i * 3] = b.db
+            parameters[base + 4 + i * 3] = b.q
+        }
+        parameters[base + 11] = if (main.compOn) 1f else 0f
+        main.comp.copyInto(parameters, base + 12)
+        parameters[base + 17] = if (state.limiterOn) 1f else 0f
+        parameters[base + 18] = state.limiterCeiling
+        parameters[base + 19] = state.limiterRelease
+        parameters[base + 20] = if (returning) 1f else 0f
+        parameters[base + 21] = if (capturing) 1f else 0f
+        parameters[base + 22] = if (monitoring) 1f else 0f
+        parameters[base + 23] = if (mediaPlaying) 1f else 0f
+        parameters[base + 24] = if (main.mute) 1f else 0f
+        val accepted = publish(parameters)
+        if (!accepted && hasAccepted) restore(state)
+        return accepted
+    }
+
+    private fun restore(state: MixerState) {
+        state.channels.forEachIndexed { index, channel ->
+            val i = index * STRIDE
+            channel.input = Channel.inputs[last[i].toInt()]
+            channel.trim = last[i + 1]
+            channel.level = last[i + 2]
+            channel.pan = last[i + 3]
+            channel.gateOn = last[i + 4] > .5f
+            last.copyInto(channel.gate, 0, i + 5, i + 10)
+            channel.eqOn = last[i + 10] > .5f
+            channel.bands.forEachIndexed { b, band ->
+                val j = i + 11 + b * 3
+                band.hz = last[j]; band.db = last[j + 1]; band.q = last[j + 2]
+            }
+            channel.compOn = last[i + 20] > .5f
+            last.copyInto(channel.comp, 0, i + 21, i + 26)
+            channel.mute = last[i + 27] > .5f
+            channel.solo = last[i + 28] > .5f
+        }
+        val main = state.main
+        main.level = last[MAIN]
+        main.eqOn = last[MAIN + 1] > .5f
+        main.bands.forEachIndexed { b, band ->
+            val j = MAIN + 2 + b * 3
+            band.hz = last[j]; band.db = last[j + 1]; band.q = last[j + 2]
+        }
+        main.compOn = last[MAIN + 11] > .5f
+        last.copyInto(main.comp, 0, MAIN + 12, MAIN + 17)
+        state.limiterOn = last[MAIN + 17] > .5f
+        state.limiterCeiling = last[MAIN + 18]
+        state.limiterRelease = last[MAIN + 19]
+        main.mute = last[MAIN + 24] > .5f
     }
 }

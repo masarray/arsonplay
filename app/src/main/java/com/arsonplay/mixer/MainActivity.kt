@@ -21,7 +21,6 @@ import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import java.util.concurrent.Executors
-import kotlin.math.pow
 
 internal object NativeAudio {
     init { System.loadLibrary("arsonplay") }
@@ -37,7 +36,7 @@ internal object NativeAudio {
     external fun readAcceptedControls(parameters: FloatArray)
     external fun submitSession(values: FloatArray): Boolean
     external fun submitSessionChanges(changes: FloatArray, count: Int): Boolean
-    external fun readSession(values: FloatArray)
+    external fun readSession(values: FloatArray): Boolean
     external fun readSessionOwners(ids: IntArray)
     external fun readPeaks(peaks: FloatArray, preFader: Boolean)
     external fun readMainDynamics(values: FloatArray)
@@ -65,9 +64,8 @@ class MainActivity : Activity() {
         private set
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
-    private val parameters = FloatArray(MixerControlDispatch.SIZE)
-    private val sourceOwners = intArrayOf(100, 0, 100)
-    private val controlDispatch = MixerControlDispatch(parameters.size)
+    private val controlDispatch = MixerControlDispatch(MixerControlDispatch.SIZE)
+    private val sourceOwners get() = controlDispatch.owners
     private var foreground = false
     private var wantMonitor = false
     private var inputEnabled = true
@@ -746,47 +744,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyState() {
-        state.channels.forEachIndexed { index, channel ->
-            val i = index * MixerControlDispatch.STRIDE
-            parameters[i] = Channel.inputs.indexOf(channel.input).coerceAtLeast(0).toFloat()
-            parameters[i + 1] = channel.trim
-            parameters[i + 2] = channel.level
-            parameters[i + 3] = channel.pan
-            parameters[i + 26] = channel.nativeId.toFloat()
-            parameters[i + 27] = if (channel.mute) 1f else 0f
-            parameters[i + 28] = if (channel.solo) 1f else 0f
-            parameters[i + 4] = if (channel.gateOn) 1f else 0f
-            channel.gate.copyInto(parameters, i + 5)
-            parameters[i + 10] = if (channel.eqOn) 1f else 0f
-            channel.bands.forEachIndexed { bandIndex, band ->
-                val b = i + 11 + bandIndex * 3
-                parameters[b] = band.hz
-                parameters[b + 1] = band.db
-                parameters[b + 2] = band.q
-            }
-            parameters[i + 20] = if (channel.compOn) 1f else 0f
-            channel.comp.copyInto(parameters, i + 21)
-        }
-        val base = MixerControlDispatch.MAIN
-        val main = state.main
-        parameters[base] = main.level
-        parameters[base + 1] = if (main.eqOn) 1f else 0f
-        main.bands.forEachIndexed { i, b ->
-            parameters[base + 2 + i * 3] = b.hz
-            parameters[base + 3 + i * 3] = b.db
-            parameters[base + 4 + i * 3] = b.q
-        }
-        parameters[base + 11] = if (main.compOn) 1f else 0f
-        main.comp.copyInto(parameters, base + 12)
-        parameters[base + 17] = if (state.limiterOn) 1f else 0f
-        parameters[base + 18] = state.limiterCeiling
-        parameters[base + 19] = state.limiterRelease
-        parameters[base + 20] = if (returnSignal) 1f else 0f
-        parameters[base + 21] = if (capturing) 1f else 0f
-        parameters[base + 22] = if (monitoring) 1f else 0f
-        parameters[base + 23] = if (mediaPlaying) 1f else 0f
-        parameters[base + 24] = if (main.mute) 1f else 0f
-        if (controlDispatch.publish(parameters)) NativeAudio.readSessionOwners(sourceOwners)
+        controlDispatch.publish(state, returnSignal, capturing, monitoring, mediaPlaying)
         NativeAudio.setSonKuEnabled(state.sonKuOn)
     }
 

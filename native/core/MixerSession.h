@@ -53,6 +53,7 @@ public:
         }
         return commit(next);
     }
+    bool hasAccepted() const noexcept {return initialized_;}
     const Intent& accepted() const noexcept {return accepted_;}
     const Graph& graph() const noexcept {return graph_;}
     unsigned graphRevision() const noexcept {return graphRevision_;}

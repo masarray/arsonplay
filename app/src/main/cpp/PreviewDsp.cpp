@@ -501,9 +501,12 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_arsonplay_mixer_NativeAudio_submi
     }
     return monitor.submitChanges(changes.data(),static_cast<unsigned>(count));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readSession(JNIEnv* env,jobject,jfloatArray array) {
-    const auto& in=monitor.acceptedSession().accepted();
-    if(array&&env->GetArrayLength(array)==static_cast<jsize>(in.size()))env->SetFloatArrayRegion(array,0,in.size(),in.data());
+extern "C" JNIEXPORT jboolean JNICALL Java_com_arsonplay_mixer_NativeAudio_readSession(JNIEnv* env,jobject,jfloatArray array) {
+    const auto& session=monitor.acceptedSession();
+    const auto& in=session.accepted();
+    if(!session.hasAccepted()||!array||env->GetArrayLength(array)!=static_cast<jsize>(in.size()))return JNI_FALSE;
+    env->SetFloatArrayRegion(array,0,in.size(),in.data());
+    return !env->ExceptionCheck();
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readSessionOwners(JNIEnv* env,jobject,jintArray array) {
     const auto& graph=monitor.acceptedSession().graph();
