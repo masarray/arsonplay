@@ -14,6 +14,10 @@ struct StereoFrame {
 // The decoder owns write/reset. The audio callback owns read/phase.
 class PcmSource {
 public:
+    unsigned writable() const noexcept {
+        return capacity - (write_.load(std::memory_order_relaxed) - read_.load(std::memory_order_acquire));
+    }
+
     unsigned push(const float* samples, unsigned frames, unsigned rate) noexcept {
         const auto write = write_.load(std::memory_order_relaxed);
         const auto room = capacity - (write - read_.load(std::memory_order_acquire));

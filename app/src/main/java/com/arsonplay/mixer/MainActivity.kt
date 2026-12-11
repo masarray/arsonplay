@@ -37,7 +37,7 @@ internal object NativeAudio {
     external fun fault(): Int
     external fun outputDeviceId(): Int
     external fun setSonKuEnabled(enabled: Boolean)
-    external fun sonKuReady(): Boolean
+    external fun sonKuStatus(): Int
 }
 
 class MainActivity : Activity() {
@@ -99,9 +99,10 @@ class MainActivity : Activity() {
     }
     internal val sonKuStatus get() = when {
         !state.sonKuOn -> "BYPASS"
-        (appliedRoute?.output ?: -1) < 0 -> "READY FOR NATIVE AUDIO"
-        NativeAudio.sonKuReady() -> "P9.9 · NATIVE MAIN"
-        else -> "BYPASS · UNSUPPORTED RATE"
+        !mediaPlaying -> "READY · PLAYER ONLY"
+        NativeAudio.sonKuStatus() == 2 -> "BYPASS · SOURCE RATE"
+        NativeAudio.sonKuStatus() == 1 -> "P9.9 · MEDIA PCM"
+        else -> "PREPARING MEDIA"
     }
     internal var mediaOutput = false
         private set
@@ -116,7 +117,9 @@ class MainActivity : Activity() {
     internal var mediaName: String = ""
         private set
     internal val mediaPlaying: Boolean get() = player.playing
-    private val wantsMediaOutput get() = mediaPlaying && !mediaLoading
+    // Keep a render consumer available during source replacement/download so
+    // a previously full playback queue can acknowledge its decoder-side reset.
+    private val wantsMediaOutput get() = mediaPlaying
     private var mediaUri: Uri? = null
 
     private val deviceChanges = object : AudioDeviceCallback() {

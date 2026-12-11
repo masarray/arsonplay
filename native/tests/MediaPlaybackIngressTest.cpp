@@ -1,0 +1,50 @@
+#include "../dsp/MediaPlaybackIngress.h"
+#include <array>
+#include <cassert>
+#include <cmath>
+#include <iostream>
+using namespace arsonplay;
+int main() {
+    constexpr unsigned n=256;
+    std::array<float,n*2> input{};
+    std::array<StereoFrame,n> out{};
+    for(unsigned i=0;i<n;++i){ input[2*i]=.12f*std::sin(i*.13f);input[2*i+1]=.09f*std::cos(i*.07f); }
+    media::setPlaying(true);
+    media::setSpatialEnabled(false);
+    media::resetDecoded();
+    assert(media::pushDecoded(input.data(),n,48000)==n);
+    media::render(out.data(),n,48000);
+    for(unsigned i=0;i<n;++i) assert(out[i].left==input[2*i] && out[i].right==input[2*i+1]);
+    media::setSpatialEnabled(true);
+    media::resetDecoded();
+    double delta=0.;
+    for(int b=0;b<8;++b){
+        assert(media::pushDecoded(input.data(),n,48000)==n);
+        media::render(out.data(),n,48000);
+        for(unsigned i=0;i<n;++i){
+            assert(std::isfinite(out[i].left) && std::isfinite(out[i].right));
+            delta+=std::abs(out[i].left-input[2*i])+std::abs(out[i].right-input[2*i+1]);
+        }
+    }
+    assert(delta>1. && media::spatialStatus()==media::SpatialStatus::Ready);
+    media::setSpatialEnabled(false);
+    for(int b=0;b<2;++b){
+        assert(media::pushDecoded(input.data(),n,48000)==n);
+        media::render(out.data(),n,48000);
+    }
+    for(unsigned i=0;i<n;++i) assert(out[i].left==input[2*i] && out[i].right==input[2*i+1]);
+    media::setSpatialEnabled(true);
+    media::resetDecoded();
+    assert(media::pushDecoded(input.data(),n,96000)==n);
+    assert(media::spatialStatus()==media::SpatialStatus::UnsupportedRate);
+    media::render(out.data(),n,96000);
+    for(unsigned i=0;i<n;++i) assert(out[i].left==input[2*i] && out[i].right==input[2*i+1]);
+    media::resetDecoded();
+    media::setSpatialEnabled(false);
+    unsigned total=0;
+    while(auto written=media::pushDecoded(input.data(),n,48000))total+=written;
+    assert(total==16384 && media::pending()==total);
+    media::render(out.data(),n,48000);
+    assert(media::pushDecoded(input.data(),n,48000)==n);
+    std::cout<<"Media-only SonKu ingress: PCM, bypass, rate fallback and bounded queue PASS\n";
+}

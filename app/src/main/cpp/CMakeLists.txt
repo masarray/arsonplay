@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(arsonplay LANGUAGES CXX)
 
-add_library(arsonplay SHARED PreviewDsp.cpp)
+add_library(arsonplay SHARED PreviewDsp.cpp ../../../../native/dsp/MediaPlaybackIngress.cpp)
 target_compile_features(arsonplay PRIVATE cxx_std_20)
 target_compile_options(arsonplay PRIVATE -Wall -Wextra -Wpedantic)
 target_include_directories(arsonplay PRIVATE ../../../../native/dsp)

@@ -29,9 +29,9 @@
 #include <cmath>
 
 namespace arsonplay::dsp {
-// Single MAIN insert. Prepare only on the route worker after render quiesces.
-// Runtime enable/disable uses the caller's atomic intent and a bounded ramp;
-// no additional audio FIFO, allocation, lock or per-sample JNI.
+// Media-only processor. The existing decoder worker owns prepare and process.
+// Never instantiate in a live capture, monitor, or MAIN callback.
+// Enable/disable uses a bounded ramp; no additional audio FIFO.
 class SonKuInsert final {
 public:
     bool prepare(double rate) noexcept {
