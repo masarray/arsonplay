@@ -426,7 +426,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         state.main -> "STEREO BUS"
         else -> when (channel.input) {
             "UNASSIGNED" -> "ST · UNASSIGNED"
-            "LOCAL MEDIA" -> "MEDIA · PCM"
+            "LOCAL MEDIA" -> if (channel === host.mediaChannel) "MEDIA · PCM" else "MEDIA · STANDBY"
             else -> channel.input
         }
     }

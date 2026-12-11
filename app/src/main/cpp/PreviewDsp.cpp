@@ -201,6 +201,7 @@ private:
     }
 
     void configureInput(int id, bool returning) {
+        if (!input && id < 0 && !(faults.load() & 1)) return;
         if (input && inputRequest == id && !(faults.load() & 1) &&
             AAudioStream_getSampleRate(input) == static_cast<int>(streamRate) &&
             (!returning || inputChannels >= 2)) {

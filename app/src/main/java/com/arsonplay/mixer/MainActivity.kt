@@ -458,17 +458,31 @@ class MainActivity : Activity() {
     }
 
     internal fun chooseInput(channel: Channel) {
-        if (channel === state.mediaReserve) return
+        if (channel === state.mediaReserve) {
+            AlertDialog.Builder(this).setTitle("MEDIA reserve")
+                .setItems(arrayOf("Open audio file", "Open audio link")) { _, i ->
+                    if (i == 0) chooseMedia() else chooseAudioLink()
+                }.setNegativeButton("Cancel", null).show()
+            return
+        }
         AlertDialog.Builder(this).setTitle(channel.name)
             .setSingleChoiceItems(Channel.inputs.toTypedArray(), Channel.inputs.indexOf(channel.input)) { dialog, index ->
-                val source = Channel.inputs[index]
-                if (source == Channel.playerReturn) {
-                    returnChannel?.takeIf { it !== channel }?.input = Channel.inputs[0]
-                }
-                channel.input = source
-                state.changed()
-                console.invalidate()
                 dialog.dismiss()
+                val source = Channel.inputs[index]
+                val previous = when(source) {
+                    "LOCAL MEDIA", Channel.playerReturn -> state.channels.dropLast(1).filter { it !== channel && it.input == source }
+                    else -> emptyList()
+                }
+                fun assign() {
+                    previous.forEach { it.input = "UNASSIGNED" }
+                    channel.input = source
+                    state.changed()
+                    console.refresh()
+                }
+                if (previous.isEmpty()) assign()
+                else AlertDialog.Builder(this).setTitle("Move $source to ${channel.name}?")
+                    .setMessage("Current source: ${previous.joinToString { it.name }}. Channel levels and processing stay unchanged.")
+                    .setNegativeButton("Cancel", null).setPositiveButton("Move") { _, _ -> assign() }.show()
             }.show()
     }
 
