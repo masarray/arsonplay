@@ -24,6 +24,7 @@ void resetDecoded() noexcept {
 }
 void setPlaying(bool value) noexcept { queue.playing(value); }
 unsigned pending() noexcept { return queue.pending(); }
+unsigned consumedFrames() noexcept { return queue.consumedFrames(); }
 void setSpatialEnabled(bool value) noexcept { enabled.store(value, std::memory_order_release); }
 SpatialStatus spatialStatus() noexcept { return status.load(std::memory_order_acquire); }
 
