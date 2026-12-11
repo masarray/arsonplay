@@ -29,8 +29,9 @@ class MixerSession final {
 public:
     static constexpr unsigned channels=14, dspStride=26, stride=29, masterSize=20;
     static constexpr unsigned main=channels*stride, flags=main+masterSize, sends=flags+6, buses=sends+channels*8;
-    static constexpr unsigned sendMutes=buses+17, busMutes=sendMutes+channels*8, fxParams=busMutes+8, count=fxParams+8;
-    static constexpr unsigned renderMain=channels*dspStride, renderSends=renderMain+masterSize, renderBuses=renderSends+channels*16, renderFx=renderBuses+9, renderCount=renderFx+8;
+    static constexpr unsigned sendMutes=buses+17, busMutes=sendMutes+channels*8, fxParams=busMutes+8;
+    static constexpr unsigned toneStride=8, tone=fxParams+8, pfl=tone+(channels+1)*toneStride, truePeak=pfl+1, count=truePeak+1;
+    static constexpr unsigned renderMain=channels*dspStride, renderSends=renderMain+masterSize, renderBuses=renderSends+channels*16, renderFx=renderBuses+9, renderTone=renderFx+8, renderPfl=renderTone+(channels+1)*toneStride, renderTruePeak=renderPfl+1, renderCount=renderTruePeak+1;
     // Row: patch, trim dB, level dB, pan, existing DSP fields 4..25,
     // stable channel ID, mute, solo. MAIN uses level dB plus existing DSP.
     // Flags: return capture, capturing, monitoring, player playing, MAIN mute.
@@ -142,7 +143,10 @@ private:
         out[renderMain]=in[flags+4]>.5f?0.f:gain(in[main]);
         for(unsigned b=0;b<8;++b)out[renderBuses+b]=in[busMutes+b]>.5f ? 0.f : gain(in[buses+b]);
         std::copy_n(in.data()+fxParams,8,out.data()+renderFx);
-        out[renderBuses+8]=std::clamp(std::floor(in[buses+16]),0.f,4.f);
+        std::copy_n(in.data()+tone,(channels+1)*toneStride,out.data()+renderTone);
+        out[renderBuses+8]=std::clamp(std::floor(in[buses+16]),0.f,9.f);
+        out[renderPfl]=std::clamp(std::floor(in[pfl]),-1.f,float(channels-1));
+        out[renderTruePeak]=in[truePeak]>.5f?1.f:0.f;
         // Fixed-size preparation on intent thread, not audio callback. Publish
         // one atomic transaction; unchanged effective controls need no write.
         if(!projected_){

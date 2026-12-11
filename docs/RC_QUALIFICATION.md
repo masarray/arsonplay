@@ -1,0 +1,20 @@
+# ArSonPlay 0.24 RC qualification
+
+Use the FIELD artifact from the Android workflow. Its application ID is `com.arsonplay.mixer.rc`, so it installs alongside the previous ArSonPlay app and starts with its own session. The artifact includes source commit, APK SHA-256, and signing certificate details. Use the session import/export controls to back up and move sessions from builds with schema 5 or later. FIELD 0.23 did not expose session export in the app.
+
+## Signing
+
+The Android workflow can sign exact `main` artifacts from a manual dispatch with `stable_rc_signing`. Configure repository secrets `ARSONPLAY_RC_KEYSTORE_B64`, `ARSONPLAY_RC_STORE_PASSWORD`, and `ARSONPLAY_RC_KEY_PASSWORD`. Set repository variables `ARSONPLAY_RC_KEY_ALIAS` and `ARSONPLAY_RC_CERT_SHA256` to the alias and verified SHA-256 fingerprint of the dedicated RC certificate. Keep the keystore and password outside Git. The job validates the certificate before artifact upload. Default FIELD debug artifacts use ephemeral signing. Install two versions signed by the pinned certificate and confirm the current mix and a saved snapshot survive the upgrade.
+
+## Physical acceptance
+
+| Test | Pass evidence |
+|---|---|
+| Player ownership | Play with mic permission denied and output patch on MAIN. YouTube and MAIN meters move. MAIN mute silences the phone, including any parallel dry playback. Unmute restores audio. Verify seek and transitions between ad/content and between tracks. |
+| Channel tone and FX | In a file and mic mix, listen to HPF/LPF, PEQ, de-esser, COMP, and FX return. Reset and bypass restore the expected dry response. Check each source fader and at least one AUX PRE/POST transition. |
+| SonKu | On compatible decoded FILE or permitted direct audio, compare on/off with headphones. Keep mic gain and routing unchanged. |
+| 4-channel USB | Use a device advertising at least four outputs. Verify signal physically at MAIN 1/2 and AUX or PFL 3/4. PFL must remain audible with the channel fader down without changing MAIN. Confirm stereo fallback keeps MAIN after losing the USB route. |
+| MAIN level | Validate the limiter with signal and a true-peak meter. Sample mode adds no limiter delay. True Peak mode uses a 4× detector and 32 samples of delay. Record measured results for the connected route. |
+| Recovery and repeatability | Wired loopback, input and output changes, USB reconnect, TWS playback recovery, and a 30-minute session with the device matrix in the PRD. Capture app diagnostics from I/O without media URLs. |
+
+Track physical evidence in [issue #17](https://github.com/masarray/arsonplay/issues/17). Treat Android emulator tests as signal-path evidence. Physical sound, USB pair ordering, latency, and public YouTube distribution remain separate acceptance items.

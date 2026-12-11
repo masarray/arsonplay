@@ -13,7 +13,7 @@ internal fun rankedOutputs(endpoints: List<Endpoint>, preferred: String,
         .thenBy { active[it.id] ?: Int.MAX_VALUE }.thenBy { it.kind.priority }.thenBy { it.id })
 }
 
-internal data class AudioRoute(val input: Int, val output: Int, val listenMic: Boolean, val returnInput: Boolean = false)
+internal data class AudioRoute(val input: Int, val output: Int, val listenMic: Boolean, val returnInput: Boolean = false, val splitOutput: Boolean = false)
 
 // Try to retain the chosen output even if capture fails. Never silently patch
 // an armed microphone to a speaker or unidentified default endpoint.
@@ -21,14 +21,14 @@ internal fun routeAttempts(requested: AudioRoute, outputs: List<Endpoint>, alter
     preferAndroidFallback: Boolean = false): List<AudioRoute> {
     val attempts = linkedSetOf(requested)
     if (requested.output >= 0) {
-        if (requested.input >= 0) attempts.add(AudioRoute(-1, requested.output, false))
+        if (requested.input >= 0) attempts.add(AudioRoute(-1, requested.output, false, splitOutput = requested.splitOutput))
         val androidDefault = Endpoint(0, "", EndpointKind.OTHER)
         val available = if (preferAndroidFallback) listOf(androidDefault) + outputs else outputs + androidDefault
         for (output in available) {
             if (output.id == requested.output) continue
             attempts.add(requested.copy(output = output.id,
                 listenMic = requested.listenMic && output.kind.monitorSafe))
-            if (requested.input >= 0) attempts.add(AudioRoute(-1, output.id, false))
+            if (requested.input >= 0) attempts.add(AudioRoute(-1, output.id, false, splitOutput = requested.splitOutput))
         }
     }
     if (requested.input >= 0) attempts.add(requested.copy(output = -1, listenMic = false))

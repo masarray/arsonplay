@@ -643,7 +643,12 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             channel.pan = if (kotlin.math.abs(panValue) < .04f) 0f else panValue
             state.changed(); invalidate()
         }
-        if (!paired) key(c, "MAIN", railX, 330f, rail, 34f) { showMain() }
+        if (state.outputPatch == splitPfl && host.outputChannels == 4) {
+            key(c, "PFL", railX, 334f, rail, 29f, state.pflChannel == state.selected) {
+                state.pflChannel = if (state.pflChannel == state.selected) -1 else state.selected
+                state.changed(); invalidate()
+            }
+        } else if (!paired) key(c, "MAIN", railX, 330f, rail, 34f) { showMain() }
         drawChannelSelector(c, left)
     }
 
@@ -748,6 +753,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     channel.bands[i].db = 0f
                     channel.bands[i].q = new.q
                 }
+                channel.highPass = 0f
+                channel.lowPass = 0f
                 state.changed(); graph.dirty(); invalidate()
             }
             key(c, "BYPASS", x, 107f, w, 43f, !channel.eqOn, "wide") {
@@ -764,9 +771,12 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     channel.rta = !channel.rta; setAnalysisTarget(-1); state.changed(false); refresh()
                 }
                 key(c, "DE-ESSER", x, 224f, w, 43f, channel.deEsser, "wide") {
-                    channel.deEsser = !channel.deEsser; state.changed(false); invalidate()
+                    editDeEsser(channel)
                 }
                 key(c, "PRESETS", x, 282f, w, 43f, style = "wide") { eqPresets(channel) }
+            }
+            key(c, "HPF / LPF", x, 340f, w, 43f, channel.highPass > 0f || channel.lowPass > 0f, "wide") {
+                editCutFilters(channel)
             }
             click(5f, 352f, min(204f, area.right - 12f), 41f) {
                 showEqControls = !showEqControls
@@ -774,7 +784,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             }
             if (showEqControls) {
                 val left = if (canvasWidth < 510f) 112f else 205f
-                val step = (canvasWidth - left - 11f) / 3f
+                val step = (pane.left - left - 6f) / 3f
                 val sliderWidth = step - 5f
                 horizontal(c, "FREQ", left, 349f, sliderWidth, log10(band.hz), log10(20f), log10(20000f), "${band.hz.toInt()} Hz") {
                     channel.bands[state.band].hz = 10f.pow(it)
@@ -885,7 +895,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun drawLimiter(c: Canvas) {
-        editorHeader(c, "LIMITER", "MAIN")
+        editorHeader(c, "LIMITER", if (state.limiterTruePeak) "MAIN · TRUE PEAK" else "MAIN · SAMPLE PEAK")
         val panelW = min(330f, canvasWidth * .42f)
         val right = canvasWidth - panelW - 8f
         val x0 = 39f; val y0 = 79f; val x1 = right - 33f; val y1 = 353f
@@ -934,7 +944,74 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 state.changed(); invalidate()
             }
         }
+        key(c, "TRUE PEAK", left, 323f, width, 30f, state.limiterTruePeak, "wide") {
+            state.limiterTruePeak = !state.limiterTruePeak
+            state.changed(); invalidate()
+        }
         dynamicsButtons(c, left, width, true)
+    }
+
+    private fun editCutFilters(channel: Channel) {
+        val panel = android.widget.LinearLayout(host).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(24, 4, 24, 12)
+        }
+        val high = dialogSlider(panel, "High-pass", 0, 400, channel.highPass.toInt()) {
+            if (it < 20) "Off" else "$it Hz"
+        }
+        val low = dialogSlider(panel, "Low-pass", 0, 200, (channel.lowPass / 100f).roundToInt()) {
+            if (it < 20) "Off" else "${it * 100} Hz"
+        }
+        AlertDialog.Builder(host).setTitle("${channel.name} · HPF / LPF").setView(panel)
+            .setNegativeButton("Cancel", null).setPositiveButton("Apply") { _, _ ->
+                channel.highPass = high.progress.takeIf { it >= 20 }?.toFloat() ?: 0f
+                channel.lowPass = low.progress.takeIf { it >= 20 }?.times(100f) ?: 0f
+                if (channel.highPass > 0f || channel.lowPass > 0f) channel.eqOn = true
+                state.changed(); graph.dirty(); invalidate()
+            }.show()
+    }
+
+    private fun editDeEsser(channel: Channel) {
+        val panel = android.widget.LinearLayout(host).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(24, 4, 24, 12)
+        }
+        val enabled = android.widget.CheckBox(host).apply {
+            text = "Enabled"
+            isChecked = channel.deEsser
+            panel.addView(this)
+        }
+        val threshold = dialogSlider(panel, "Threshold", -54, -6, channel.deEsserThreshold.toInt()) { "$it dBFS" }
+        val depth = dialogSlider(panel, "Maximum reduction", 0, 15, channel.deEsserDepth.toInt()) { "$it dB" }
+        AlertDialog.Builder(host).setTitle("${channel.name} · De-esser").setView(panel)
+            .setNegativeButton("Cancel", null).setPositiveButton("Apply") { _, _ ->
+                channel.deEsser = enabled.isChecked
+                channel.deEsserThreshold = (threshold.progress - 54).toFloat()
+                channel.deEsserDepth = depth.progress.toFloat()
+                state.changed(); invalidate()
+            }.show()
+    }
+
+    private fun dialogSlider(
+        panel: android.widget.LinearLayout, label: String, minimum: Int, maximum: Int,
+        initial: Int, display: (Int) -> String
+    ): android.widget.SeekBar {
+        val caption = android.widget.TextView(host)
+        panel.addView(caption)
+        return android.widget.SeekBar(host).apply {
+            max = maximum - minimum
+            progress = (initial - minimum).coerceIn(0, max)
+            contentDescription = label
+            caption.text = "$label · ${display(progress + minimum)}"
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(bar: android.widget.SeekBar) = Unit
+                override fun onStopTrackingTouch(bar: android.widget.SeekBar) = Unit
+                override fun onProgressChanged(bar: android.widget.SeekBar, progress: Int, fromUser: Boolean) {
+                    caption.text = "$label · ${display(progress + minimum)}"
+                }
+            })
+            panel.addView(this)
+        }
     }
 
     private fun eqPresets(channel: Channel) {
@@ -945,7 +1022,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 val band = channel.bands[index]
                 band.q = default.q
                 band.hz = default.hz
-                band.db = if (master) when(choice) { 1 -> floatArrayOf(2f,-1f,0f)[index]; 2 -> floatArrayOf(-1f,1f,2f)[index]; 3 -> floatArrayOf(-3f,-1f,1f)[index]; else -> 0f } else when (choice) { 0 -> 0f; 1 -> vocalPreset[index]; else -> default.db }
+                band.db = if (index == 3) 0f else if (master) when(choice) { 1 -> floatArrayOf(2f,-1f,0f)[index]; 2 -> floatArrayOf(-1f,1f,2f)[index]; 3 -> floatArrayOf(-3f,-1f,1f)[index]; else -> 0f } else when (choice) { 0 -> 0f; 1 -> vocalPreset[index]; else -> default.db }
             }
             if (master) channel.eqOn = true
             state.changed()
@@ -1103,14 +1180,26 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         art.text(c, host.audioStatus.take(46), x2, 194f, if (col < 210f) 8f else 11f, LABEL, Paint.Align.LEFT)
         key(c, if (host.monitorArmed) "STOP MONITOR" else "MONITOR", x1, 221f, min(col, 146f), 40f,
             host.monitoring, "wide") { host.toggleMonitor() }
-        key(c, if(state.outputPatch==0) "OUT: MAIN" else "OUT: AUX ${state.outputPatch}", x2, 221f, min(col,146f),40f,style="wide") {
-            AlertDialog.Builder(host).setTitle("Stereo output patch").setSingleChoiceItems(arrayOf("MAIN","AUX 1","AUX 2","AUX 3","AUX 4"),state.outputPatch){ dialog,index -> state.outputPatch=index;state.changed();dialog.dismiss();refresh() }.show()
+        val patch = state.outputPatch
+        val patchLabel = when (patch) {
+            0 -> "OUT: MAIN"
+            in 1..4 -> "OUT: AUX $patch"
+            splitPfl -> "MAIN + PFL"
+            else -> "MAIN + AUX ${patch - firstSplitAux + 1}"
         }
+        key(c, patchLabel, x2, 221f, min(col, 146f), 40f, style = "wide") {
+            val patches = arrayOf("MAIN", "AUX 1", "AUX 2", "AUX 3", "AUX 4",
+                "MAIN + AUX 1", "MAIN + AUX 2", "MAIN + AUX 3", "MAIN + AUX 4", "MAIN + PFL")
+            AlertDialog.Builder(host).setTitle("Output patch · split needs 4-ch USB")
+                .setSingleChoiceItems(patches, patch) { dialog, index -> host.setOutputPatch(index); dialog.dismiss() }.show()
+        }
+        if (patch >= firstSplitAux) art.text(c, if (host.outputChannels == 4) "PAIR 1 MAIN · PAIR 2 CUE / AUX"
+            else "4-CH USB REQUIRED · MAIN FALLBACK", x2, 273f, if (col < 210f) 7f else 9f, LABEL, Paint.Align.LEFT)
         key(c, "AUTO SETUP", x1, 270f, min(col, 146f), 34f, style = "wide") { host.autoSetup() }
         art.text(c, state.channel.name, x2, 289f, 11f, CYAN, Paint.Align.LEFT, 600)
         key(c, "CHANNEL SOURCE", x1, 314f, min(col, 146f), 40f, style = "wide") { host.chooseInput(state.channel) }
         art.text(c, sourceLabel(state.channel), x2, 328f, 10f, LABEL, Paint.Align.LEFT)
-        art.text(c, "MEDIA: ${host.mediaChannel.name} · INPUT / OUTPUT INDEPENDENT", x1 + 3f, 375f, if (canvasWidth < 500f) 7f else 9f, DIM, Paint.Align.LEFT)
+        key(c, "COPY DIAGNOSTICS", x2, 351f, min(col, 146f), 38f, style = "wide") { host.copyDiagnostics() }
     }
 
     private fun drawSession(c: Canvas) {
@@ -1134,7 +1223,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 }
             }
         }
-        art.text(c, "Current mixer session saves automatically", margin + 1f, 362f, 10f, LABEL, Paint.Align.LEFT)
+        val w = min(width * .43f, 146f)
+        key(c, "IMPORT SESSION", margin, 338f, w, 44f, style = "wide") { host.sessionFiles(false) }
+        key(c, "EXPORT SESSION", margin + width - w, 338f, w, 44f, style = "wide") { host.sessionFiles(true) }
     }
 
     private fun currentMeterMode(): Int = when {

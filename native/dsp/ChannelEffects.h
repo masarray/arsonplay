@@ -10,7 +10,7 @@ inline float finite(float x, float fallback, float lo, float hi) noexcept {
 }
 }
 
-// Three linked-control, independent-state stereo peaking biquads.
+// Linked controls with independent left and right biquad states.
 // Coefficients change only on a new control snapshot; interpolation is bounded,
 // and no allocation, lock, lookahead or extra buffering occurs in process().
 class StereoEq {
@@ -53,31 +53,101 @@ class StereoEq {
             }
         }
     };
-    std::array<Band, 3> bands{};
+    std::array<Band, 4> bands{};
+    Band highPass, lowPass;
     double rate = 48000;
 public:
     void prepare(double sampleRate) noexcept {
         rate = std::clamp(sampleRate, 8000.0, 384000.0);
-        bands = {};
+        bands = {}; highPass = {}; lowPass = {};
     }
-    void set(bool enabled, const float* p) noexcept {
-        constexpr double pi = 3.14159265358979323846;
-        for (int i = 0; i < 3; ++i) {
-            const auto* b = p + i * 3;
-            const double gain = detail::finite(b[1], 0, -18, 18);
-            if (!enabled || std::abs(gain) < 1e-5) {
-                bands[i].set({1, 0, 0, 0, 0}); continue;
+    // The first three bands keep the original control layout. Extra holds
+    // band four (Hz, dB, Q), HPF cutoff and LPF cutoff. Zero cutoff bypasses.
+    void set(bool enabled, const float* p, const float* extra = nullptr) noexcept {
+        for (unsigned i = 0; i < bands.size(); ++i) {
+            const auto* b = i == 3 ? extra : p + i * 3;
+            if (!enabled || !b || std::abs(detail::finite(b[1], 0, -18, 18)) < 1e-5) {
+                bands[i].set({1, 0, 0, 0, 0});
+                continue;
             }
-            const double hz = std::min<double>(detail::finite(b[0], 1000, 20, 20000), rate * .475);
+            const double gain = detail::finite(b[1], 0, -18, 18);
+            const double w = radians(b[0]);
             const double q = detail::finite(b[2], 1, .2f, 12);
-            const double a = std::pow(10.0, gain / 40), w = 2 * pi * hz / rate;
+            const double a = std::pow(10.0, gain / 40);
             const double alpha = std::sin(w) / (2 * q), b1 = -2 * std::cos(w), a0 = 1 + alpha / a;
             bands[i].set({(1 + alpha * a) / a0, b1 / a0, (1 - alpha * a) / a0,
                 b1 / a0, (1 - alpha / a) / a0});
         }
+        setCut(highPass, true, enabled && extra ? extra[3] : 0.f);
+        setCut(lowPass, false, enabled && extra ? extra[4] : 0.f);
     }
     void process(float* l, float* r, int n) noexcept {
+        highPass.process(l, r, n);
+        lowPass.process(l, r, n);
         for (auto& b : bands) b.process(l, r, n);
+    }
+private:
+    double radians(float hz) const noexcept {
+        constexpr double twoPi = 6.28318530717958647692;
+        return twoPi * std::min<double>(detail::finite(hz, 1000, 20, 20000), rate * .475) / rate;
+    }
+    void setCut(Band& band, bool high, float hz) noexcept {
+        if (hz <= 0.f) {
+            band.set({1, 0, 0, 0, 0});
+            return;
+        }
+        const double w = radians(hz), cosine = std::cos(w);
+        const double alpha = std::sin(w) * .7071067811865475;
+        const double a0 = 1 + alpha;
+        const double b = (high ? 1 + cosine : 1 - cosine) * .5 / a0;
+        band.set({b, (high ? -2 : 2) * b, b, -2 * cosine / a0, (1 - alpha) / a0});
+    }
+};
+
+// Stereo-linked split-band de-esser. A residual sibilance band is attenuated
+// while the complementary signal remains dry. No delay or PCM buffering.
+class StereoDeEsser {
+    std::array<float, 2> z1{}, z2{};
+    float b = 0.f, a1 = 0.f, a2 = 0.f, attack = 0.f, release = 0.f;
+    float threshold = .1f, maxAttenuation = 0.f, attenuation = 0.f;
+public:
+    void prepare(double rate) noexcept {
+        rate = std::clamp(rate, 8000.0, 384000.0);
+        const double w = 6.283185307179586 * std::min(6500.0, rate * .34) / rate;
+        const double alpha = std::sin(w) / 1.9;
+        b = static_cast<float>(alpha / (1 + alpha));
+        a1 = static_cast<float>(-2 * std::cos(w) / (1 + alpha));
+        a2 = static_cast<float>((1 - alpha) / (1 + alpha));
+        attack = static_cast<float>(-std::expm1(-1000.0 / (rate * 2.5)));
+        release = static_cast<float>(-std::expm1(-1000.0 / (rate * 68.0)));
+        z1 = {}; z2 = {}; maxAttenuation = attenuation = 0.f;
+    }
+    void set(bool enabled, float thresholdDb, float reductionDb) noexcept {
+        threshold = std::pow(10.f, detail::finite(thresholdDb, -26.f, -54.f, -6.f) * .05f);
+        maxAttenuation = enabled ? 1.f - std::pow(10.f, -detail::finite(reductionDb, 8.f, 0.f, 15.f) * .05f) : 0.f;
+    }
+    void process(float* l, float* r, int n) noexcept {
+        if (maxAttenuation == 0.f && attenuation < 1e-5f) {
+            if (attenuation != 0.f) { z1 = {}; z2 = {}; attenuation = 0.f; }
+            return;
+        }
+        for (int i = 0; i < n; ++i) {
+            const float left = band(l[i], 0), right = band(r[i], 1);
+            const float peak = std::max(std::abs(left), std::abs(right));
+            const float reduction = peak > threshold ? std::min(maxAttenuation, .85f * (1.f - threshold / peak)) : 0.f;
+            attenuation += (reduction - attenuation) * (reduction > attenuation ? attack : release);
+            l[i] -= left * attenuation;
+            r[i] -= right * attenuation;
+        }
+    }
+private:
+    float band(float input, unsigned lane) noexcept {
+        const float y = b * input + z1[lane];
+        const float next1 = z2[lane] - a1 * y;
+        const float next2 = -b * input - a2 * y;
+        z1[lane] = std::abs(next1) > 1e-24f ? next1 : 0.f;
+        z2[lane] = std::abs(next2) > 1e-24f ? next2 : 0.f;
+        return y;
     }
 };
 

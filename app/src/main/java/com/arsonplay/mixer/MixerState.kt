@@ -29,7 +29,7 @@ internal enum class Tone(val asset: String, val rgb: Int) {
 internal data class Band(var hz: Float, var db: Float, var q: Float, val tone: Tone)
 internal fun defaultBands() = arrayOf(
     Band(155f, 9.6f, 1f, Tone.GREEN), Band(1800f, -5.5f, 1.6f, Tone.RUBY),
-    Band(5000f, -0.5f, 2.4f, Tone.PURPLE)
+    Band(5000f, -0.5f, 2.4f, Tone.PURPLE), Band(10000f, 0f, 1f, Tone.GOLD)
 )
 
 internal class Channel(val id: String, val originalName: String, val tone: Tone, val initialLevel: Float, val defaultInput: String) {
@@ -51,6 +51,10 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
     var gateOn = false
     var rta = true
     var deEsser = false
+    var deEsserThreshold = -26f
+    var deEsserDepth = 8f
+    var highPass = 0f
+    var lowPass = 0f
     val aux = FloatArray(4) { -60f }
     val fx = FloatArray(4) { -60f }
     val sendMute = BooleanArray(8)
@@ -62,6 +66,8 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
         .put("level", level).put("trim", trim).put("mute", mute).put("solo", solo)
         .put("pan", pan).put("eqOn", eqOn).put("compOn", compOn).put("gateOn", gateOn)
         .put("rta", rta).put("deEsser", deEsser)
+        .put("deEsserThreshold", deEsserThreshold).put("deEsserDepth", deEsserDepth)
+        .put("highPass", highPass).put("lowPass", lowPass)
         .put("aux", JSONArray(aux.toList())).put("fx", JSONArray(fx.toList()))
         .put("sendMute", JSONArray(sendMute.toList()))
         .put("comp", JSONArray(comp.toList())).put("gate", JSONArray(gate.toList()))
@@ -79,7 +85,12 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
         compOn = data.optBoolean("compOn")
         gateOn = data.optBoolean("gateOn")
         rta = data.optBoolean("rta", true)
-        deEsser = data.optBoolean("deEsser")
+        // Values created before schema 5 lacked actual processing.
+        deEsser = data.has("deEsserThreshold") && data.optBoolean("deEsser")
+        deEsserThreshold = data.number("deEsserThreshold", -26f, -54f, -6f)
+        deEsserDepth = data.number("deEsserDepth", 8f, 0f, 15f)
+        highPass = data.number("highPass", 0f, 0f, 400f).let { if (it < 20f) 0f else it }
+        lowPass = data.number("lowPass", 0f, 0f, 20000f).let { if (it < 2000f) 0f else it }
         data.read("aux", aux, -60f, 10f, -60f)
         data.read("fx", fx, -60f, 10f, -60f)
         sendMute.indices.forEach { sendMute[it] = data.optJSONArray("sendMute")?.optBoolean(it) ?: false }
@@ -124,6 +135,7 @@ internal class MixerState(context: Context) {
     val mediaReserve get() = channels[12]
     val browserReserve get() = channels[13]
     var outputPatch = 0
+    var pflChannel = -1
     val main = Channel("main", "MAIN", Tone.COPPER, 0f, Channel.inputs[0])
     private val all = channels + main
     val auxBuses = FloatArray(4)
@@ -143,6 +155,7 @@ internal class MixerState(context: Context) {
     var sonKuOn = false
     var editingMain = false
     var limiterOn = false
+    var limiterTruePeak = false
     var limiterCeiling = -1f
     var limiterRelease = 120f
     var inputDevice = ""
@@ -180,13 +193,53 @@ internal class MixerState(context: Context) {
         changed()
     }
 
-    private fun capture() = JSONObject().put("schema", 4).put("channels", JSONArray(all.map { it.encode() }))
+    fun exportSession(): String {
+        val scenes = JSONArray()
+        for (slot in 1..4) {
+            val saved = preferences.getString("snapshot-$slot", null)
+            scenes.put(saved?.let(::JSONObject) ?: JSONObject.NULL)
+        }
+        return JSONObject().put("format", "ArSonPlay session").put("current", capture())
+            .put("snapshots", scenes).toString(2)
+    }
+
+    fun importSession(raw: String): Boolean {
+        val bundle = runCatching { JSONObject(raw) }.getOrNull() ?: return false
+        val current = bundle.optJSONObject("current") ?: return false
+        val scenes = bundle.optJSONArray("snapshots") ?: return false
+        if (bundle.optString("format") != "ArSonPlay session" || scenes.length() != 4 ||
+            !isSession(current) || (0..3).any { !scenes.isNull(it) && scenes.optJSONObject(it)?.let(::isSession) != true }) {
+            return false
+        }
+        // Validate the whole bundle before touching either the active mix or snapshots.
+        load(current.toString(), restorePage = false)
+        inputDevice = current.optString("inputDevice")
+        outputDevice = current.optString("outputDevice")
+        pflChannel = -1
+        val editor = preferences.edit().putString("current", capture().toString())
+        for (slot in 1..4) {
+            val scene = scenes.optJSONObject(slot - 1)
+            if (scene == null) editor.remove("snapshot-$slot") else editor.putString("snapshot-$slot", scene.toString())
+        }
+        editor.apply()
+        changed()
+        return true
+    }
+
+    private fun isSession(data: JSONObject): Boolean {
+        val rows = data.optJSONArray("channels") ?: return false
+        val ids = (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.optString("id") }
+        return data.optInt("schema") in 1..5 && ids.size == rows.length() &&
+            ids.toSet().size == ids.size && ids.contains("main") && channels.take(12).all { it.id in ids }
+    }
+
+    private fun capture() = JSONObject().put("schema", 5).put("channels", JSONArray(all.map { it.encode() }))
         .put("page", page.name).put("bank", bank).put("selected", selected).put("band", band)
         .put("auxBus", auxBus).put("fxBus", fxBus).put("explicitDemo", demo)
         .put("inputDevice", inputDevice).put("outputDevice", outputDevice).put("outputPatch", outputPatch)
         .put("sonKuOn", sonKuOn)
         .put("editingMain", editingMain).put("limiterOn", limiterOn)
-        .put("limiterCeiling", limiterCeiling).put("limiterRelease", limiterRelease)
+        .put("limiterTruePeak", limiterTruePeak).put("limiterCeiling", limiterCeiling).put("limiterRelease", limiterRelease)
         .put("auxBuses", JSONArray(auxBuses.toList())).put("fxBuses", JSONArray(fxBuses.toList()))
         .put("busMute", JSONArray(busMute.toList()))
         .put("fxTime", JSONArray(fxTime.toList())).put("fxShape", JSONArray(fxShape.toList()))
@@ -195,7 +248,7 @@ internal class MixerState(context: Context) {
     private fun load(raw: String?, restorePage: Boolean) {
         val data = raw?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
         val schema = data.optInt("schema")
-        if (schema !in 1..4) return
+        if (schema !in 1..5) return
         val saved = data.optJSONArray("channels") ?: return
         val byId = (0 until saved.length()).mapNotNull { saved.optJSONObject(it) }.associateBy { it.optString("id") }
         all.forEach { channel ->
@@ -206,14 +259,15 @@ internal class MixerState(context: Context) {
         }
         mediaReserve.input = "LOCAL MEDIA"
         browserReserve.input = "BROWSER PCM"
-        outputPatch = data.optInt("outputPatch", 0).coerceIn(0,4)
+        outputPatch = data.optInt("outputPatch", 0).coerceIn(0, splitPfl)
         sonKuOn = data.optBoolean("sonKuOn", false)
         limiterOn = data.optBoolean("limiterOn", false)
+        limiterTruePeak = data.optBoolean("limiterTruePeak")
         limiterCeiling = data.number("limiterCeiling", -1f, -24f, 0f)
         limiterRelease = data.number("limiterRelease", 120f, 10f, 1000f)
         bank = data.optInt("bank").coerceIn(channels.indices)
         selected = data.optInt("selected").coerceIn(channels.indices)
-        band = data.optInt("band").coerceIn(0, 2)
+        band = data.optInt("band").coerceIn(0, channel.bands.lastIndex)
         auxBus = data.optInt("auxBus").coerceIn(0, 3)
         fxBus = data.optInt("fxBus").coerceIn(0, 3)
         // Legacy preview/demo state is intentionally not restored into live operation.
@@ -251,3 +305,6 @@ internal val fxTimeMin = floatArrayOf(40f, 40f, 12f, 8f)
 internal val fxTimeMax = floatArrayOf(145f, 650f, 80f, 30f)
 internal val fxShapeDefault = floatArrayOf(.55f, .38f, .29f, 2f)
 internal val fxShapeMax = floatArrayOf(.72f, .72f, .65f, 6f)
+
+internal const val firstSplitAux = 5
+internal const val splitPfl = 9

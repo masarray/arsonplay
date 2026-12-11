@@ -29,7 +29,7 @@ import java.util.concurrent.Executors
 
 internal object NativeAudio {
     init { System.loadLibrary("arsonplay") }
-    external fun open(input: Int, output: Int, listenMic: Boolean, returnInput: Boolean): Int
+    external fun open(input: Int, output: Int, listenMic: Boolean, returnInput: Boolean, splitOutput: Boolean = false): Int
     external fun setMediaPlaying(enabled: Boolean)
     external fun resetMedia()
     external fun pendingMedia(): Int
@@ -60,6 +60,7 @@ internal object NativeAudio {
     external fun openFaultEvents(): Int
     external fun drainFaultEvents()
     external fun outputDeviceId(): Int
+    external fun outputChannelCount(): Int
     external fun inputDeviceId(): Int
     external fun returnActive(): Boolean
     external fun setSonKuEnabled(enabled: Boolean)
@@ -81,6 +82,7 @@ class MainActivity : Activity() {
     internal var deviceVolume = DeviceVolume(0, 0, 0, false)
         private set
     private val worker = Executors.newSingleThreadExecutor()
+    private val fileWorker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private val controlDispatch = MixerControlDispatch(MixerControlDispatch.SIZE)
     private val sourceOwners get() = controlDispatch.owners
@@ -90,6 +92,8 @@ class MainActivity : Activity() {
     private var requestedRoute: AudioRoute? = null
     private var appliedRoute: AudioRoute? = null
     private var actualOutputId = -1
+    internal var outputChannels = 0
+        private set
     private var actualInputId = -1
     private var routeOpening = false
     private var routeFailures = 0
@@ -243,7 +247,8 @@ class MainActivity : Activity() {
         }
         state.onChange = {
             applyState()
-            if (returnSelected && (returnChannel != null) != returnAssigned) reconcile()
+            val splitChanged = requestedRoute?.let { it.splitOutput != (state.outputPatch >= firstSplitAux) } ?: false
+            if (foreground && (splitChanged || returnSelected && (returnChannel != null) != returnAssigned)) reconcile()
         }
         applyState()
         getPreferences(MODE_PRIVATE).getString("media-uri", null)?.let {
@@ -314,8 +319,31 @@ class MainActivity : Activity() {
         browser?.release()
         browserPlayer.close()
         browser = null
+        fileWorker.shutdown()
         worker.shutdown()
         super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    internal fun sessionFiles(export: Boolean) {
+        val intent = Intent(if (export) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
+        if (export) intent.putExtra(Intent.EXTRA_TITLE, "ArSonPlay-session.json")
+        startActivityForResult(intent, if (export) 5 else 6)
+    }
+
+    internal fun copyDiagnostics() {
+        val provider = androidx.webkit.WebViewCompat.getCurrentWebViewPackage(this)
+        val report = listOf(
+            "ArSonPlay ${packageManager.getPackageInfo(packageName, 0).versionName}",
+            "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}",
+            "WebView ${provider?.packageName.orEmpty()} ${provider?.versionName.orEmpty()} · mixer capability $webMixerAvailable",
+            "Input: ${activeDeviceName(true)} · Output: ${activeDeviceName(false)} · $outputChannels ch · ${NativeAudio.renderRate()} Hz",
+            "Player: $webStatus · Output patch: ${state.outputPatch}"
+        ).joinToString("\n")
+        getSystemService(android.content.ClipboardManager::class.java)
+            .setPrimaryClip(android.content.ClipData.newPlainText("ArSonPlay diagnostics", report))
+        android.widget.Toast.makeText(this, "Diagnostics copied", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     @Deprecated("Activity callback")
@@ -424,7 +452,7 @@ class MainActivity : Activity() {
         val useAndroidDefault = wantsOutput && state.outputDevice.isEmpty() && systemRoute.isEmpty() && !wantMonitor
         val outputId = if (useAndroidDefault) 0 else output?.id ?: if (wantsOutput) 0 else -1
         val listenMic = input != null && wantMonitor && outputId > 0 && output?.kind?.monitorSafe == true
-        val next = if (input != null || outputId >= 0) AudioRoute(input?.id ?: -1, outputId, listenMic, useReturn) else null
+        val next = if (input != null || outputId >= 0) AudioRoute(input?.id ?: -1, outputId, listenMic, useReturn, state.outputPatch >= firstSplitAux) else null
         if (next == null) {
             audioStatus = when {
                 foreground -> "READY · ANDROID MEDIA"
@@ -450,7 +478,7 @@ class MainActivity : Activity() {
             outputs.map { ep -> ep.id }.toSet(), NativeAudio.fault()) }
         val preserveOutput = retained != null
         if (!preserveOutput) mediaOutput = false
-        if (next == null) { appliedRoute = null; actualInputId = -1; actualOutputId = -1; capturing = false; monitoring = false; returnSignal = false }
+        if (next == null) { appliedRoute = null; actualInputId = -1; actualOutputId = -1; outputChannels = 0; capturing = false; monitoring = false; returnSignal = false }
         applyState()
         val ticket = ++revision
         if (next != null && !preserveOutput) audioStatus = "RECOVERING AUDIO"
@@ -469,19 +497,24 @@ class MainActivity : Activity() {
             for (attempt in attempts) {
                 if (ticket != revision) return@execute
                 applied = attempt
-                result = NativeAudio.open(attempt.input, attempt.output, attempt.listenMic, attempt.returnInput)
+                val split = attempt.splitOutput && outputInventory.any { device ->
+                    device.id == attempt.output && isUsb(device) &&
+                        device.channelCounts.any { it >= 4 }
+                }
+                result = NativeAudio.open(attempt.input, attempt.output, attempt.listenMic, attempt.returnInput, split)
                 if (result == 0) {
                     // Native open can succeed with output alone. Try alternate
                     // input on the SAME healthy output, never another output.
                     if (attempt.input >= 0 && NativeAudio.inputDeviceId() < 0 && fallbackInput != null) {
                         val alternate = attempt.copy(input = fallbackInput.id, returnInput = false)
-                        NativeAudio.open(alternate.input, alternate.output, alternate.listenMic, false)
+                        NativeAudio.open(alternate.input, alternate.output, alternate.listenMic, false, split)
                         applied = alternate
                     }
                     break
                 }
             }
             val actualOutput = if (result == 0 && applied.output >= 0) NativeAudio.outputDeviceId() else -1
+            val channelCount = if (actualOutput >= 0) NativeAudio.outputChannelCount() else 0
             val actualInput = if (result == 0) NativeAudio.inputDeviceId() else -1
             val actualReturn = result == 0 && NativeAudio.returnActive()
             val outputName = outputInventory.firstOrNull { it.id == actualOutput }?.productName
@@ -492,6 +525,7 @@ class MainActivity : Activity() {
                     routeOpening = false
                     actualInputId = actualInput
                     actualOutputId = actualOutput
+                    outputChannels = channelCount
                     appliedRoute = applied.copy(input = actualInput, returnInput = actualReturn).takeIf { result == 0 }
                     returnSignal = appliedRoute?.returnInput == true
                     capturing = result == 0 && actualInput >= 0
@@ -585,6 +619,13 @@ class MainActivity : Activity() {
         }
     }
 
+    internal fun setOutputPatch(patch: Int) {
+        state.outputPatch = patch
+        if (patch != splitPfl) state.pflChannel = -1
+        state.changed(false)
+        reconcile()
+    }
+
     internal fun autoSetup() {
         state.inputDevice = ""
         state.outputDevice = ""
@@ -662,7 +703,39 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data ?: return
-        if (requestCode != 2 || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
+        if (requestCode == 5 || requestCode == 6) {
+            val payload = if (requestCode == 5) state.exportSession() else null
+            fileWorker.execute {
+                val result = runCatching {
+                    if (payload != null) {
+                        checkNotNull(contentResolver.openOutputStream(uri)).bufferedWriter().use { it.write(payload) }
+                        null
+                    } else checkNotNull(contentResolver.openInputStream(uri)).use { stream ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(4096)
+                        while (true) {
+                            val n = stream.read(buffer)
+                            if (n < 0) break
+                            require(output.size() + n <= 512 * 1024)
+                            output.write(buffer, 0, n)
+                        }
+                        output.toString(Charsets.UTF_8.name())
+                    }
+                }
+                handler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        val imported = result.getOrNull()?.let(state::importSession) == true
+                        if (imported) { reconcile(); console.refresh() }
+                        val message = if (payload != null && result.isSuccess) "Session exported"
+                            else if (imported) "Session imported" else "Session file could not be used"
+                        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            return
+        }
+        if (requestCode != 2) return
         runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         openMedia(uri, uri.lastPathSegment?.substringAfterLast('/') ?: "Local audio", remember = true)
     }

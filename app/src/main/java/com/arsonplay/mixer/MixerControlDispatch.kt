@@ -14,7 +14,11 @@ internal class MixerControlDispatch(size: Int) {
         private const val SEND_MUTES = BUSES + 17
         private const val BUS_MUTES = SEND_MUTES + CHANNELS * 8
         private const val FX_PARAMS = BUS_MUTES + 8
-        const val SIZE = FX_PARAMS + 8
+        private const val TONE = FX_PARAMS + 8
+        private const val TONE_STRIDE = 8
+        private const val PFL = TONE + (CHANNELS + 1) * TONE_STRIDE
+        private const val TRUE_PEAK = PFL + 1
+        const val SIZE = TRUE_PEAK + 1
     }
     val owners = intArrayOf(100, 0, 100, 102)
     private val parameters = FloatArray(size)
@@ -65,12 +69,14 @@ internal class MixerControlDispatch(size: Int) {
             parameters[i + 4] = if (channel.gateOn) 1f else 0f
             channel.gate.copyInto(parameters, i + 5)
             parameters[i + 10] = if (channel.eqOn) 1f else 0f
-            channel.bands.forEachIndexed { bandIndex, band ->
+            for (bandIndex in 0..2) {
+                val band = channel.bands[bandIndex]
                 val b = i + 11 + bandIndex * 3
                 parameters[b] = band.hz
                 parameters[b + 1] = band.db
                 parameters[b + 2] = band.q
             }
+            writeTone(channel, index)
             parameters[i + 20] = if (channel.compOn) 1f else 0f
             channel.comp.copyInto(parameters, i + 21)
             channel.aux.copyInto(parameters, SENDS + index * 8)
@@ -83,11 +89,13 @@ internal class MixerControlDispatch(size: Int) {
         val main = state.main
         parameters[base] = main.level
         parameters[base + 1] = if (main.eqOn) 1f else 0f
-        main.bands.forEachIndexed { i, b ->
+        for (i in 0..2) {
+            val b = main.bands[i]
             parameters[base + 2 + i * 3] = b.hz
             parameters[base + 3 + i * 3] = b.db
             parameters[base + 4 + i * 3] = b.q
         }
+        writeTone(main, CHANNELS)
         parameters[base + 11] = if (main.compOn) 1f else 0f
         main.comp.copyInto(parameters, base + 12)
         parameters[base + 17] = if (state.limiterOn) 1f else 0f
@@ -106,6 +114,8 @@ internal class MixerControlDispatch(size: Int) {
         for (b in state.busMute.indices) parameters[BUS_MUTES + b] = if (state.busMute[b]) 1f else 0f
         state.fxTime.copyInto(parameters, FX_PARAMS)
         state.fxShape.copyInto(parameters, FX_PARAMS + 4)
+        parameters[PFL] = state.pflChannel.toFloat()
+        parameters[TRUE_PEAK] = if (state.limiterTruePeak) 1f else 0f
         val accepted = publish(parameters)
         if (!accepted && hasAccepted) restore(state)
         return accepted
@@ -121,10 +131,12 @@ internal class MixerControlDispatch(size: Int) {
             channel.gateOn = last[i + 4] > .5f
             last.copyInto(channel.gate, 0, i + 5, i + 10)
             channel.eqOn = last[i + 10] > .5f
-            channel.bands.forEachIndexed { b, band ->
+            for (b in 0..2) {
+                val band = channel.bands[b]
                 val j = i + 11 + b * 3
                 band.hz = last[j]; band.db = last[j + 1]; band.q = last[j + 2]
             }
+            readTone(channel, index)
             channel.compOn = last[i + 20] > .5f
             last.copyInto(channel.comp, 0, i + 21, i + 26)
             channel.mute = last[i + 27] > .5f
@@ -136,10 +148,12 @@ internal class MixerControlDispatch(size: Int) {
         val main = state.main
         main.level = last[MAIN]
         main.eqOn = last[MAIN + 1] > .5f
-        main.bands.forEachIndexed { b, band ->
+        for (b in 0..2) {
+            val band = main.bands[b]
             val j = MAIN + 2 + b * 3
             band.hz = last[j]; band.db = last[j + 1]; band.q = last[j + 2]
         }
+        readTone(main, CHANNELS)
         main.compOn = last[MAIN + 11] > .5f
         last.copyInto(main.comp, 0, MAIN + 12, MAIN + 17)
         state.limiterOn = last[MAIN + 17] > .5f
@@ -150,8 +164,36 @@ internal class MixerControlDispatch(size: Int) {
         last.copyInto(state.fxBuses,0,BUSES+4,BUSES+8)
         for(i in 0..3){state.auxPre[i]=last[BUSES+8+i]>.5f;state.fxPre[i]=last[BUSES+12+i]>.5f}
         state.outputPatch = last[BUSES + 16].toInt()
+        state.pflChannel = last[PFL].toInt()
+        state.limiterTruePeak = last[TRUE_PEAK] > .5f
         for (b in state.busMute.indices) state.busMute[b] = last[BUS_MUTES + b] > .5f
         last.copyInto(state.fxTime, 0, FX_PARAMS, FX_PARAMS + 4)
         last.copyInto(state.fxShape, 0, FX_PARAMS + 4, FX_PARAMS + 8)
+    }
+
+    private fun writeTone(channel: Channel, slot: Int) {
+        val start = TONE + slot * TONE_STRIDE
+        val band = channel.bands[3]
+        parameters[start] = band.hz
+        parameters[start + 1] = band.db
+        parameters[start + 2] = band.q
+        parameters[start + 3] = channel.highPass
+        parameters[start + 4] = channel.lowPass
+        parameters[start + 5] = if (channel.deEsser) 1f else 0f
+        parameters[start + 6] = channel.deEsserThreshold
+        parameters[start + 7] = channel.deEsserDepth
+    }
+
+    private fun readTone(channel: Channel, slot: Int) {
+        val start = TONE + slot * TONE_STRIDE
+        val band = channel.bands[3]
+        band.hz = last[start]
+        band.db = last[start + 1]
+        band.q = last[start + 2]
+        channel.highPass = last[start + 3]
+        channel.lowPass = last[start + 4]
+        channel.deEsser = last[start + 5] > .5f
+        channel.deEsserThreshold = last[start + 6]
+        channel.deEsserDepth = last[start + 7]
     }
 }
