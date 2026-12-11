@@ -847,9 +847,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     } else host.chooseInput(channel)
                 }
             } else if (browserSelected) {
-                strip(c, layout.sourceX, state.main, 0f, emptyMeter, false, label = "YOUTUBE",
-                    tone = Tone.RUBY, source = "SELECT SOURCE", keys = false, readout = "NO INPUT",
-                    faderEnabled = false, set = {}) { host.chooseWebAudio() }
+                drawWebVolume(c, layout.sourceX)
             }
             strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false,
                 source = if (browserSelected && host.directWebControls) "NATIVE PCM ONLY" else "STEREO BUS",

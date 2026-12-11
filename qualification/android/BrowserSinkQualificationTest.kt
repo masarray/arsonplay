@@ -121,9 +121,57 @@ class BrowserSinkQualificationTest {
                 readPeaks()
                 position() >= 8300 && channelPeak() > .02f && mainPeak() > .02f
             }
+            // Inject a distinct source on the independent browser lane while
+            // Media3 continues producing Player PCM. No WebView/YouTube claim.
+            val web = 13 * MixerControlDispatch.STRIDE
+            val webPcm = java.nio.ByteBuffer.allocateDirect(256 * 8).order(java.nio.ByteOrder.nativeOrder())
+            repeat(256) { webPcm.putFloat(.12f).putFloat(-.12f) }
+            val busPeaks = FloatArray(16)
+            params[master+25] = 1f
+            params[MixerControlDispatch.SENDS+13*8] = 0f // AUX1
+            params[MixerControlDispatch.SENDS+13*8+5] = -6f // FX2 delay
+            params[MixerControlDispatch.BUSES+8] = 1f // AUX1 PRE
+            assertTrue(dispatch.publish(params))
+            NativeAudio.resetBrowser()
+            NativeAudio.setBrowserPlaying(true)
+            fun feed() {
+                repeat(12) { NativeAudio.pushBrowser(webPcm,0,256,48000) }
+                readPeaks()
+                NativeAudio.readSendPeaks(busPeaks)
+            }
+            until("Independent browser PCM or AUX/FX return absent") {
+                feed()
+                channelPeak()>.02f && max(peaks[26],peaks[27])>.06f &&
+                    max(busPeaks[0],busPeaks[1])>.06f && max(busPeaks[10],busPeaks[11])>.015f
+            }
+            params[web+2] = -60f
+            assertTrue(dispatch.publish(params))
+            SystemClock.sleep(100);feed()
+            until("PRE AUX must remain audible with channel fader down") {
+                feed()
+                max(peaks[26],peaks[27])<.0001f && max(busPeaks[0],busPeaks[1])>.06f && channelPeak()>.02f
+            }
+            params[MixerControlDispatch.BUSES+8] = 0f
+            assertTrue(dispatch.publish(params))
+            SystemClock.sleep(100);feed()
+            until("POST AUX must follow channel fader") {
+                feed()
+                max(busPeaks[0],busPeaks[1])<.0001f && channelPeak()>.02f
+            }
+            NativeAudio.setBrowserPlaying(false)
+            params[master+25] = 0f
+            params[web+2] = 0f
+            assertTrue(dispatch.publish(params))
+            SystemClock.sleep(100);readPeaks()
+            until("Stopping browser must not stop Player") {
+                readPeaks()
+                channelPeak()>.02f && max(peaks[26],peaks[27])<.0001f
+            }
+            android.util.Log.i("ArSonPlayQualification","PASS independent browser PCM, Player continuity, AUX PRE/POST, FX return")
             android.util.Log.i("ArSonPlayQualification", "PASS owned A/V PCM sink, video scheduling, MAIN mute/unmute, pause and seek; no mic opened; avDeltaMs=$avDelta")
         } finally {
             inst.runOnMainSync { player?.release(); reader?.close() }
+            NativeAudio.setBrowserPlaying(false)
             NativeAudio.setMediaPlaying(false)
             NativeAudio.close()
             file.delete()

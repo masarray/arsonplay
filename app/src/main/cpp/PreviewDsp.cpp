@@ -412,6 +412,7 @@ private:
                     if (route >= 4 || monitorMic) {
                         for(unsigned b=0;b<8;++b){
                             const auto j=c*16+b*2;
+                            if(sendTarget[j]==0.f&&sendTarget[j+1]==0.f&&std::abs(sendGain[j])<1e-7f&&std::abs(sendGain[j+1])<1e-7f){sendGain[j]=sendGain[j+1]=0.f;continue;}
                             sendGain[j]+=(sendTarget[j]-sendGain[j])*smooth;
                             sendGain[j+1]+=(sendTarget[j+1]-sendGain[j+1])*smooth;
                             sends[i][b].left+=l[i]*sendGain[j];

@@ -38,8 +38,8 @@ int main(){
     assert(session.graph().edges[4].route==Patch::none);
     in[58]=0;in[87]=0;assert(session.replace(in));assert(session.graph().player==reserveId&&session.graph().firstSound==3);
     assert(session.graph().browser==browserId);
-    const MixerSession::Change send[]={{MixerSession::sends+8*2,0},{MixerSession::buses+8,1},{58+2,-60}};
-    assert(session.patch(send,3));assert(controls.readChanged(render,seen));assert(render[MixerSession::renderSends+2*16]==1.f);
+    const MixerSession::Change send[]={{58,4},{MixerSession::sends+8*2,0},{MixerSession::buses+8,1},{58+2,-60}};
+    assert(session.patch(send,4));assert(controls.readChanged(render,seen));assert(render[MixerSession::renderSends+2*16]==1.f);
     const MixerSession::Change post[]={{MixerSession::buses+8,0}};assert(session.patch(post,1));assert(controls.readChanged(render,seen));assert(render[MixerSession::renderSends+2*16]==0.f);
     std::cout<<"Canonical mixer: stable IDs, exclusive patch, solo, MAIN mute, hotplug and scalar revision PASS\n";
 }

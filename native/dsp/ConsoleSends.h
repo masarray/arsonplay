@@ -30,8 +30,10 @@ public:
         for(unsigned b=0;b<4;++b)out[b]={in[b].left*gain[b],in[b].right*gain[b]};
         for(unsigned b=0;b<4;++b){
             auto& d=delays[b];const auto x=in[b+4];
-            const unsigned len=b==3?std::clamp(length[b]+unsigned((static_cast<uint64_t>(phase<period/2?phase:period-phase)*depth)/(period/2)),1u,capacity-1):length[b];
+            const float delay=b==3?std::clamp(float(length[b])+float(phase<period/2?phase:period-phase)*float(depth)/float(period/2),1.f,float(capacity-2)):float(length[b]);
+            const unsigned len=static_cast<unsigned>(delay);
             auto wet=d.tap(len);
+            if(b==3){const auto next=d.tap(len+1);const auto frac=delay-float(len);wet.left+=(next.left-wet.left)*frac;wet.right+=(next.right-wet.right)*frac;}
             if(b==0||b==2){
                 const auto early=d.tap(std::max(1u,len/2));
                 wet={wet.left*.65f+early.right*.35f,wet.right*.65f+early.left*.35f};

@@ -112,7 +112,7 @@ class MainActivity : Activity() {
     internal val returnChannel get() = state.channels.firstOrNull { it.nativeId == sourceOwners[1] }
     private var returnSignal = false
     private var returnAssigned = false
-    internal val returnReady get() = WebPlaybackPolicy.returnReady(appliedRoute?.returnInput == true, capturing, actualOutputId)
+    internal val returnReady get() = returnChannel != null && WebPlaybackPolicy.returnReady(appliedRoute?.returnInput == true, capturing, actualOutputId)
     internal val webStatus get() = if (browserOwnsMedia) {
         if (browserPlayer.error != null) "BROWSER AUDIO · ERROR" else if (browserPlayer.loading) "BROWSER AUDIO · LOADING"
         else if (browserPlaying && !mediaOutput) "BROWSER AUDIO · WAITING OUTPUT"
