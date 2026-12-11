@@ -148,7 +148,7 @@ internal class BrowserPane(
         currentAddress = url
         address.setText(url)
         if (!canMute && !audible) {
-            showError("Update Android System WebView for silent browsing, or choose Direct in the Player menu")
+            showError("Web playback is paused · choose Direct in the Player menu to resume")
             return
         }
         failed = false
@@ -330,7 +330,7 @@ internal class BrowserPane(
             navigate(currentAddress)
         } else {
             release()
-            showError("Update Android System WebView for silent browsing, or choose Direct in the Player menu")
+            showError("Web playback is paused · choose Direct in the Player menu to resume")
         }
     }
 

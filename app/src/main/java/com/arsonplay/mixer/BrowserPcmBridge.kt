@@ -19,6 +19,13 @@ internal class BrowserPcmBridge(
         const val frames = 1024
         const val headerBytes = 4
         const val packetBytes = headerBytes + frames * 8
+        fun isSupported(): Boolean = runCatching {
+            WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO) &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)
+        }.getOrDefault(false)
+
         val youtubeOrigins = setOf("https://m.youtube.com", "https://www.youtube.com", "https://youtube.com")
     }
 
@@ -30,9 +37,7 @@ internal class BrowserPcmBridge(
     private var requested = false
 
     fun install(web: WebView) {
-        val features = listOf(WebViewFeature.DOCUMENT_START_SCRIPT, WebViewFeature.WEB_MESSAGE_LISTENER,
-            WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER, WebViewFeature.MUTE_AUDIO)
-        if (!features.all(WebViewFeature::isFeatureSupported)) {
+        if (!isSupported()) {
             status("WEBVIEW PCM UNSUPPORTED")
             return
         }

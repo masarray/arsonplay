@@ -4,6 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebPlaybackPolicyTest {
+    @Test fun startupMixerFallsBackToDirectWhenTheWebViewCannotSupplyExclusivePcm() {
+        val fallback = WebPlaybackPolicy.effectiveSource(WebAudio.Mixer, mixerSupported = false)
+        assertEquals(WebAudio.Direct, fallback)
+        assertTrue(WebPlaybackPolicy.directAudible(fallback == WebAudio.Silent, false))
+        assertTrue(WebPlaybackPolicy.directControls(ownedMedia = false, activeReturn = false))
+        assertEquals(listOf(WebAudio.Direct, WebAudio.Silent, WebAudio.UsbReturn),
+            WebPlaybackPolicy.availableSources(mixerSupported = false))
+    }
+
+    @Test fun compatibleMixerAndExplicitAudioChoicesArePreserved() {
+        assertEquals(WebAudio.entries, WebPlaybackPolicy.availableSources(mixerSupported = true))
+        WebAudio.entries.forEach { source ->
+            assertEquals(source, WebPlaybackPolicy.effectiveSource(source, mixerSupported = true))
+        }
+        listOf(WebAudio.Silent, WebAudio.Direct, WebAudio.UsbReturn).forEach { source ->
+            assertEquals(source, WebPlaybackPolicy.effectiveSource(source, mixerSupported = false))
+        }
+    }
+
     @Test fun missingPermissionOrUsbOrOutputDoesNotLockBrowser() {
         for (input in listOf(false,true)) for (capture in listOf(false,true)) for (output in listOf(-1,7)) {
             val active = WebPlaybackPolicy.returnReady(input,capture,output)

@@ -132,8 +132,9 @@ class MainActivity : Activity() {
     private val webPcmEligible get() = foreground && webPlaybackSelected && !browserOwnsMedia &&
         webAudio == WebAudio.Mixer
 
-    private enum class WebAudio { Mixer, Direct, Silent, UsbReturn }
-    private var webAudio = WebAudio.Mixer
+    private val webMixerAvailable by lazy { BrowserPcmBridge.isSupported() }
+    private var requestedWebAudio = WebAudio.Mixer
+    private val webAudio get() = WebPlaybackPolicy.effectiveSource(requestedWebAudio, webMixerAvailable)
     internal val mixerWebSelected get() = webAudio == WebAudio.Mixer
     internal val browserAudio get() = WebPlaybackPolicy.directAudible(
         mixerWebSelected || webAudio == WebAudio.Silent, returnReady || webPcmActive)
@@ -161,11 +162,7 @@ class MainActivity : Activity() {
         if (webPcmConfirming) "VERIFYING YOUTUBE PCM" else "YOUTUBE PCM → MIXER"
     } else when (webAudio) {
         WebAudio.Silent -> "WEB MUTED"
-        WebAudio.Mixer -> when {
-            !webMuteAvailable -> "WEBVIEW UPDATE REQUIRED"
-            webPcmStatus.isNotEmpty() -> webPcmStatus
-            else -> "MIXER · WAITING FOR PCM"
-        }
+        WebAudio.Mixer -> webPcmStatus.ifBlank { "MIXER · WAITING FOR PCM" }
         WebAudio.Direct -> when {
             returnReady -> "SWITCHING AUDIO SOURCE"
             deviceVolume.adjustable && deviceVolume.index == 0 -> "RAISE YOUTUBE FADER"
@@ -869,11 +866,12 @@ class MainActivity : Activity() {
 
     internal fun chooseWebAudio() {
         if (browserOwnsMedia) return
-        AlertDialog.Builder(this).setTitle("Player audio source")
-            .setSingleChoiceItems(arrayOf("Mixer · route browser PCM", "Direct · Android output", "Silent web",
-                "USB return · stereo from another player"), webAudio.ordinal) { dialog, index ->
+        val sources = WebPlaybackPolicy.availableSources(webMixerAvailable)
+        AlertDialog.Builder(this)
+            .setTitle(if (webMixerAvailable) "Player audio source" else "Mixer PCM unavailable on this WebView")
+            .setSingleChoiceItems(sources.map(WebAudio::label).toTypedArray(), sources.indexOf(webAudio)) { dialog, index ->
                 dialog.dismiss()
-                val source = WebAudio.entries[index]
+                val source = sources[index]
                 if (source == WebAudio.UsbReturn && returnChannel == null) {
                     val free = state.channels.take(12).firstOrNull { it.input == "UNASSIGNED" }
                     if (free == null) {
@@ -893,7 +891,7 @@ class MainActivity : Activity() {
     }
 
     private fun selectWebAudio(source: WebAudio) {
-        webAudio = source
+        requestedWebAudio = source
         webPcmStatus = ""
         webPcmRetryAfter = 0
         resetWebPcm()
