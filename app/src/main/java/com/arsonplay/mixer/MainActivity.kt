@@ -110,7 +110,7 @@ class MainActivity : Activity() {
         else "BROWSER PCM → MAIN"
     } else when (webAudio) {
         WebAudio.Silent -> "WEB MUTED"
-        WebAudio.Auto -> if (deviceVolume.percent == 0) "MEDIA VOLUME 0%" else "DIRECT · NO MIXER PCM"
+        WebAudio.Auto -> if (deviceVolume.adjustable && deviceVolume.index == 0) "RAISE YOUTUBE FADER" else "DIRECT · NO MIXER PCM"
         WebAudio.UsbReturn -> when {
             !hasMicrophone() -> "USB RETURN · ALLOW INPUT"
             returnChannel == null -> "USB RETURN · ASSIGN CHANNEL"
@@ -650,7 +650,7 @@ class MainActivity : Activity() {
     internal fun setDeviceVolume(fraction: Float) {
         val volume = deviceVolume
         val target = volume.at(fraction)
-        if (volume.fixed || target == volume.index) return
+        if (!volume.adjustable || target == volume.index) return
         runCatching { devices.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0) }
         if (readDeviceVolume()) console.invalidate()
     }

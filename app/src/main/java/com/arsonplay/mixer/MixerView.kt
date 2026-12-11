@@ -903,11 +903,12 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private fun drawWebVolume(c: Canvas,x: Float) {
         val volume = host.deviceVolume
         strip(c, x, state.main, 0f, emptyMeter, false,
-            label = "YOUTUBE", source = if (host.browserAudio) "DIRECT · NO PCM" else "WEB MUTED",
+            label = "YOUTUBE", source = if (!host.browserAudio) "WEB MUTED" else if (volume.fixed) "DEVICE VOLUME" else "ANDROID VOL · NO PCM",
             tone = Tone.RUBY, keys = false,
-            readout = "DIRECT",
-            position = 1f - volume.fraction,
-            faderEnabled = false, muteLit = !host.browserAudio,
+            readout = if (volume.fixed) "DEVICE" else "${volume.percent}%",
+            position = volume.faderPosition,
+            onPosition = { host.setDeviceVolume(1f - it) },
+            faderEnabled = volume.adjustable, muteLit = !host.browserAudio,
             muteAction = if (host.webMuteAvailable) ({ host.toggleWebMute() }) else null,
             set = {}) { host.showDeviceVolume() }
     }
