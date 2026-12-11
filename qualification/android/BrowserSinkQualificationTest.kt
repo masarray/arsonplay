@@ -28,11 +28,13 @@ class BrowserSinkQualificationTest {
         val inst = InstrumentationRegistry.getInstrumentation()
         val file = File(inst.targetContext.cacheDir, "qualification-owned.mp4")
         inst.context.assets.open("owned-av.mp4").use { input -> file.outputStream().use { input.copyTo(it) } }
-        val params = FloatArray(13 * 26 + 20)
-        val ruby = 12 * 26
-        val master = 13 * 26
-        params[ruby] = 4f; params[ruby + 1] = 1f
-        params[ruby + 2] = 1f; params[ruby + 3] = 1f; params[master] = 1f
+        val params = FloatArray(MixerControlDispatch.SIZE)
+        val dispatch = MixerControlDispatch(params.size)
+        val ruby = 12 * MixerControlDispatch.STRIDE
+        val master = MixerControlDispatch.MAIN
+        for (c in 0..12) params[c * MixerControlDispatch.STRIDE + 26] = if (c==12) 100f else (c+1).toFloat()
+        params[ruby] = 4f
+        params[master + 23] = 1f
         val peaks = FloatArray(28)
         val provider = MixerOutputProvider()
         val frames = AtomicInteger()
@@ -64,7 +66,14 @@ class BrowserSinkQualificationTest {
             NativeAudio.setMediaPlaying(false)
             NativeAudio.resetMedia()
             assertEquals("Open output without input", 0, NativeAudio.open(-1, 0, false, false))
-            NativeAudio.apply(params)
+            assertTrue(dispatch.publish(params))
+            assertArrayEquals(intArrayOf(100,0,1), dispatch.owners)
+            val accepted = FloatArray(params.size)
+            assertTrue(NativeAudio.readSession(accepted))
+            assertArrayEquals(params, accepted, 0f)
+            assertFalse(NativeAudio.submitSessionChanges(floatArrayOf(26f, 2f), 1))
+            assertTrue(NativeAudio.readSession(accepted))
+            assertArrayEquals(params, accepted, 0f)
             inst.runOnMainSync {
                 reader = ImageReader.newInstance(320, 180, ImageFormat.PRIVATE, 3).also { images ->
                     images.setOnImageAvailableListener({ it.acquireLatestImage()?.close() }, Handler(Looper.getMainLooper()))
@@ -88,16 +97,16 @@ class BrowserSinkQualificationTest {
             val avDelta = abs(lastVideoUs.get() / 1000 - position())
             assertTrue("Video scheduling vs media clock (not optical): $avDelta ms", avDelta < 400)
 
-            params[master] = 0f
-            NativeAudio.apply(params)
+            params[master + 24] = 1f
+            assertTrue(dispatch.publish(params))
             SystemClock.sleep(500)
             readPeaks() // clear previous peak accumulation
             until("MAIN mute did not suppress mixer output") {
                 readPeaks()
                 channelPeak() > .02f && mainPeak() < .0001f
             }
-            params[master] = 1f
-            NativeAudio.apply(params)
+            params[master + 24] = 0f
+            assertTrue(dispatch.publish(params))
             until("MAIN unmute failed") { readPeaks(); mainPeak() > .02f }
 
             inst.runOnMainSync { requireNotNull(player).pause() }
