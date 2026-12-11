@@ -32,3 +32,17 @@ internal fun routeAttempts(requested: AudioRoute, outputs: List<Endpoint>, alter
 }
 
 internal fun recoveryDelay(failures: Int): Long = 500L shl failures.coerceIn(0, 4)
+
+/** Keep a verified fallback on unrelated input changes. Explicit output
+ * changes, removed devices and output faults require a fresh route. */
+internal fun retainedOutput(previous: Int?, previousDesired: Int?, desired: Int,
+    available: Set<Int>, faultMask: Int): Int? =
+    previous?.takeIf { it >= 0 && faultMask and 2 == 0 &&
+        (it == desired || (previousDesired == desired && (it == 0 || it in available))) }
+
+/** Reserve index is always valid. Never replace a configured source.
+ * Only auto-assign free channels already able to pass audible signal. */
+internal fun mediaSlot(sources: List<String>, usable: List<Boolean>, reserve: Int): Int =
+    (0 until reserve).firstOrNull { sources[it] == "LOCAL MEDIA" }
+        ?: (0 until reserve).firstOrNull { sources[it] == "UNASSIGNED" && usable[it] }
+        ?: reserve

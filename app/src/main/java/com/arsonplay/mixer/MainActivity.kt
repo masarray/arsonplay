@@ -60,6 +60,8 @@ class MainActivity : Activity() {
     private var inputEnabled = true
     private var requestedRoute: AudioRoute? = null
     private var appliedRoute: AudioRoute? = null
+    private var actualOutputId = -1
+    private var actualInputId = -1
     private var routeOpening = false
     private var routeFailures = 0
     private val deviceRefresh = Runnable { if (foreground) { routeFailures = 0; reconcile(); console.refresh() } }
@@ -288,7 +290,7 @@ class MainActivity : Activity() {
             inputs.firstOrNull { deviceKey(it) == state.inputDevice } ?: inputs.firstOrNull()
         } else null
         val input = usb ?: resolve(candidates, state.inputDevice, false)
-        val fallbackInput = if (usb != null) resolve(candidates.filter { !isUsb(it) }, state.inputDevice, false) else null
+        val fallbackInput = resolve(candidates.filter { it.id != input?.id && (usb == null || !isUsb(it)) }, "", false)
         val useReturn = usb != null
         val wantsOutput = foreground && (wantsMediaOutput || useReturn || (mediaUri != null && (appliedRoute?.output ?: -1) >= 0))
         val outputInventory = audioDevices(false)
@@ -317,16 +319,16 @@ class MainActivity : Activity() {
         routeOpening = next != null
         // Keep last verified stream state until the worker reports the new state.
         val previousRequest = appliedRoute
-        val preserveOutput = next != null && (previousRequest?.output ?: -1) >= 0 &&
-            (previousRequest?.output == next.output || (oldDesired?.output == next.output && previousRequest?.output?.let { id -> id == 0 || outputs.any { it.id == id } } == true)) &&
-            (NativeAudio.fault() and 2) == 0
+        val retained = next?.let { retainedOutput(previousRequest?.output, oldDesired?.output, it.output,
+            outputs.map { ep -> ep.id }.toSet(), NativeAudio.fault()) }
+        val preserveOutput = retained != null
         if (!preserveOutput) mediaOutput = false
-        if (next == null) { appliedRoute = null; capturing = false; monitoring = false; returnSignal = false }
+        if (next == null) { appliedRoute = null; actualInputId = -1; actualOutputId = -1; capturing = false; monitoring = false; returnSignal = false }
         applyState()
         val ticket = ++revision
         if (next != null && !preserveOutput) audioStatus = "RECOVERING AUDIO"
         console.refresh()
-        val effective = next?.let { if (preserveOutput) it.copy(output = previousRequest!!.output, listenMic = it.listenMic && outputs.any { ep -> ep.id == previousRequest.output && ep.kind.monitorSafe }) else it }
+        val effective = next?.let { if (retained != null) it.copy(output = retained, listenMic = it.listenMic && outputs.any { ep -> ep.id == retained && ep.kind.monitorSafe }) else it }
         val attempts = effective?.let { routeAttempts(it, outputs, fallbackInput?.id) }.orEmpty()
         worker.execute {
             if (ticket != revision) return@execute
@@ -360,11 +362,13 @@ class MainActivity : Activity() {
             handler.post {
                 if (ticket == revision) {
                     routeOpening = false
+                    actualInputId = actualInput
+                    actualOutputId = actualOutput
                     appliedRoute = applied.copy(input = actualInput, returnInput = actualReturn).takeIf { result == 0 }
                     returnSignal = appliedRoute?.returnInput == true
                     capturing = result == 0 && actualInput >= 0
                     monitoring = capturing && applied.listenMic
-                    mediaOutput = result == 0 && applied.output >= 0 && wantsMediaOutput
+                    mediaOutput = result == 0 && actualOutput >= 0 && wantsMediaOutput
                     applyState()
                     audioStatus = when {
                         result != 0 -> "RECOVERING · ANDROID MEDIA AVAILABLE"
@@ -376,7 +380,7 @@ class MainActivity : Activity() {
                     }
                     // A healthy fallback is not torn down just to retry a missing device.
                     // Retry only when the demanded output (or all native streams) is absent.
-                    if (result != 0 || (wantsMediaOutput && applied.output < 0) || (next.input >= 0 && actualInput < 0)) {
+                    if (result != 0 || (wantsMediaOutput && actualOutput < 0) || (next.input >= 0 && actualInput < 0)) {
                         handler.postDelayed(recovery, recoveryDelay(routeFailures))
                         routeFailures = (routeFailures + 1).coerceAtMost(4)
                     } else routeFailures = 0
@@ -416,6 +420,12 @@ class MainActivity : Activity() {
     private fun audioDevices(input: Boolean): List<AudioDeviceInfo> =
         devices.getDevices(if (input) AudioManager.GET_DEVICES_INPUTS else AudioManager.GET_DEVICES_OUTPUTS)
             .filter { input || endpoint(it).kind != EndpointKind.OTHER }
+
+    internal fun activeDeviceName(input: Boolean): String {
+        val actual = if (input) actualInputId else actualOutputId
+        if (actual < 0) return if (routeOpening) "CONNECTING" else "NOT ACTIVE"
+        return audioDevices(input).firstOrNull { it.id == actual }?.productName?.toString() ?: "ANDROID DEVICE"
+    }
 
     internal fun deviceName(input: Boolean): String {
         val id = if (input) state.inputDevice else state.outputDevice
@@ -535,12 +545,12 @@ class MainActivity : Activity() {
     private fun selectMediaChannel(): Boolean {
         // Use existing explicit assignment, otherwise a free ordinary channel.
         // Reserved MEDIA remains available when all 12 are occupied.
-        val ordinary = state.channels.dropLast(1)
-        if (ordinary.none { it.input == "LOCAL MEDIA" }) {
-            ordinary.firstOrNull { it.input == "UNASSIGNED" }?.let {
-                it.input = "LOCAL MEDIA"
-                state.changed()
-            }
+        val slot = mediaSlot(state.channels.map { it.input },
+            state.channels.map { !it.mute && it.level > -60f }, state.channels.lastIndex)
+        val channel = state.channels[slot]
+        if (channel !== state.mediaReserve && channel.input == "UNASSIGNED") {
+            channel.input = "LOCAL MEDIA"
+            state.changed()
         }
         applyState()
         return true

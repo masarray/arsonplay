@@ -855,8 +855,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         for ((x, input) in listOf(x1 to true, x2 to false)) {
             art.rounded(c, x, 52f, x + col, 160f, 3f, 0xff131c20.toInt())
             art.text(c, if (input) "INPUT DEVICE" else "OUTPUT DEVICE", x + 12f, 71f, 12f, CYAN, Paint.Align.LEFT, 600)
-            art.text(c, host.deviceName(input).take(if (col < 200) 24 else 42), x + 12f, 101f, 12f, INK, Paint.Align.LEFT)
-            key(c, "SELECT", x + 8f, 115f, min(col - 16f, 174f), 37f, style = "wide") { host.chooseDevice(input) }
+            art.text(c, host.deviceName(input).take(if (col < 200) 24 else 42), x + 12f, 91f, 12f, INK, Paint.Align.LEFT)
+            art.text(c, ("ACTIVE · " + host.activeDeviceName(input)).take(if (col < 200) 26 else 48), x + 12f, 109f, 9f, LABEL, Paint.Align.LEFT)
+            key(c, "SELECT", x + 8f, 120f, min(col - 16f, 174f), 35f, style = "wide") { host.chooseDevice(input) }
         }
         key(c, if (host.inputArmed) "STOP INPUT" else "ENABLE LIVE INPUT", x1, 174f, min(col, 146f), 40f,
             host.capturing, "wide") { host.toggleInput() }
@@ -931,6 +932,6 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val auxNames = arrayOf("AUX 1", "AUX 2", "AUX 3", "AUX 4")
         val fxNames = arrayOf("FX 1 REVERB", "FX 2 DELAY", "FX 3 ROOM", "FX 4 CHORUS")
         val vocalPreset = floatArrayOf(-2f, 2f, 1f)
-        val meterLabels = (1..16).map(Int::toString) + listOf("FX1", "FX2", "FX3", "FX4", "A1", "A2", "L", "R")
+        val meterLabels = (1..12).map(Int::toString) + listOf("MEDIA", "14", "15", "16") + listOf("FX1", "FX2", "FX3", "FX4", "A1", "A2", "L", "R")
     }
 }
