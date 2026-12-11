@@ -20,6 +20,8 @@ jobs:
   field:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      ARSONPLAY_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
     steps:
       - uses: actions/checkout@v4
         with:
