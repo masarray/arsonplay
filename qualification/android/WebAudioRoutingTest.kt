@@ -28,7 +28,7 @@ class WebAudioRoutingTest {
         val params=FloatArray(13*26+20)
         val ruby=12*26
         val main=13*26
-        params[ruby]=4f; params[ruby+1]=1f
+        params[ruby]=6f; params[ruby+1]=1f
         params[ruby+2]=1f; params[ruby+3]=1f; params[main]=1f
         val peaks=FloatArray(28)
         val received=AtomicInteger()
@@ -55,7 +55,7 @@ class WebAudioRoutingTest {
             NativeAudio.resetMedia()
             assertEquals(0,NativeAudio.open(-1,0,false,false))
             NativeAudio.apply(params)
-            NativeAudio.setMediaPlaying(true)
+            NativeAudio.startBrowserPcm()
             inst.runOnMainSync {
                 val loader=WebViewAssetLoader.Builder().addPathHandler("/assets/",
                     WebViewAssetLoader.AssetsPathHandler(inst.context)).build()
@@ -77,10 +77,12 @@ class WebAudioRoutingTest {
                         if(bytes.size!=4+2048*8){error.set("Invalid PCM block");return@addWebMessageListener}
                         val rate=ByteBuffer.wrap(bytes,0,4).order(ByteOrder.LITTLE_ENDIAN).int
                         if(rate !in 8000..192000){error.set("Invalid PCM rate");return@addWebMessageListener}
-                        if(NativeAudio.pendingMedia()<=4096){
+                        if(NativeAudio.pendingBrowserPcm()<=4096){
                             scratch.clear()
                             scratch.put(bytes,4,2048*8)
-                            if(NativeAudio.pushMedia(scratch,0,2048,rate)>0)received.incrementAndGet()
+                            val accepted=NativeAudio.pushBrowserPcm(scratch,2048,rate)
+                            if(accepted==2048)received.incrementAndGet()
+                            else if(accepted!=0)error.set("Unexpected partial browser packet")
                         }
                         reply.postMessage("ack")
                     }
@@ -118,6 +120,7 @@ class WebAudioRoutingTest {
             android.util.Log.i("ArSonPlayQualification","PASS HTML video -> Web Audio -> native EQ/mixer; blocks="+received.get())
         } finally {
             inst.runOnMainSync {view?.stopLoading();view?.destroy()}
+            NativeAudio.stopBrowserPcm()
             NativeAudio.setMediaPlaying(false)
             NativeAudio.close()
         }
