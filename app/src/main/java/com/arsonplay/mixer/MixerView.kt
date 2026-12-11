@@ -1,0 +1,669 @@
+package com.arsonplay.mixer
+
+import android.app.AlertDialog
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+internal class MixerView(private val host: MainActivity, private val state: MixerState) : View(host) {
+    private val art = Hardware(host)
+    private val graph = DspGraph(art, state)
+    private val emptyMeter = StereoMeter()
+    private val meters = Array(13) { StereoMeter() }
+    private val peak = FloatArray(26)
+    private var canvasWidth = 873f
+    private var scale = 1f
+    private var originX = 0f
+    private var originY = 0f
+    private val safe = IntArray(4)
+    private var collecting = true
+    private var pointer = -1
+    private var held: Hit? = null
+    private var downX = 0f
+    private var downY = 0f
+    private var parentPage = Page.EDIT
+    private var now = 0L
+    private var frames = false
+    private var faultCheck = 0L
+    private var meterMode = -1
+    private val hits = mutableListOf<Hit>()
+    private val frame = object : Runnable {
+        override fun run() {
+            if (!frames) return
+            val active = host.monitoring || state.demo
+            val meterPage = state.page in meterPages
+            val newMode = if (host.monitoring) 2 else if (state.demo) 1 else 0
+            if (meterPage && (active || meterMode != newMode)) {
+                updateMeters()
+                invalidate()
+            } else if (state.page in graphPages && (state.demo || host.monitoring)) {
+                now = SystemClock.uptimeMillis()
+                if (state.page == Page.GATE) graph.sampleGate(host.monitoring)
+                invalidate()
+            }
+            if (host.monitoring && SystemClock.uptimeMillis() - faultCheck >= 500L) {
+                faultCheck = SystemClock.uptimeMillis()
+                host.checkFault()
+            }
+            postDelayed(this, if (active) 50 else 250)
+        }
+    }
+
+    private data class Hit(val bounds: RectF, val click: (() -> Unit)? = null,
+        val drag: ((Float, Float) -> Unit)? = null)
+
+    fun startFrames() {
+        if (frames) return
+        frames = true
+        post(frame)
+    }
+
+    fun stopFrames() {
+        frames = false
+        removeCallbacks(frame)
+    }
+
+    fun setSafeArea(left: Int, top: Int, right: Int, bottom: Int) {
+        safe[0] = left
+        safe[1] = top
+        safe[2] = right
+        safe[3] = bottom
+        geometry(width, height)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = geometry(w, h)
+
+    private fun geometry(width: Int, height: Int) {
+        val w = (width - safe[0] - safe[2]).coerceAtLeast(1).toFloat()
+        val h = (height - safe[1] - safe[3]).coerceAtLeast(1).toFloat()
+        scale = min(h / 393f, w / 358f)
+        canvasWidth = min(1600f, w / scale)
+        originX = safe[0] + (w - canvasWidth * scale) * .5f
+        originY = safe[1] + (h - 393f * scale) * .5f
+        refresh()
+    }
+
+    override fun onDraw(c: Canvas) {
+        c.drawColor(0xff080b0c.toInt())
+        c.save()
+        c.translate(originX, originY)
+        c.scale(scale, scale)
+        c.clipRect(0f, 0f, canvasWidth, 393f)
+        if (collecting) hits.clear()
+        art.background(c, canvasWidth)
+        when (state.page) {
+            Page.MIX, Page.GAIN, Page.AUX, Page.FX -> drawMixer(c)
+            Page.EDIT -> drawEdit(c)
+            Page.EQ, Page.COMP, Page.GATE -> drawDsp(c)
+            Page.METERS -> drawMeters(c)
+            Page.PLAYER -> drawPlayer(c)
+            Page.IO -> drawIo(c)
+            Page.SESSION -> drawSession(c)
+        }
+        collecting = false
+        c.restore()
+    }
+
+    private fun refresh() {
+        collecting = true
+        invalidate()
+    }
+
+    private fun show(page: Page) {
+        if (page in graphPages) parentPage = state.page
+        state.page = page
+        state.changed(false)
+        graph.dirty()
+        updateMeters()
+        refresh()
+    }
+
+    fun back() = show(if (state.page in graphPages) parentPage else Page.MIX)
+
+    private fun click(l: Float, t: Float, w: Float, h: Float, onClick: () -> Unit) {
+        if (collecting) hits += Hit(RectF(l, t, l + w, t + h), click = onClick)
+    }
+
+    private fun drag(l: Float, t: Float, w: Float, h: Float, onDrag: (Float, Float) -> Unit) {
+        if (collecting) hits += Hit(RectF(l, t, l + w, t + h), drag = onDrag)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val changeIndex = event.actionIndex
+        val changeId = event.getPointerId(changeIndex)
+        val currentIndex = if (pointer < 0) changeIndex else event.findPointerIndex(pointer)
+        if (currentIndex < 0) return true
+        val x = (event.getX(currentIndex) - originX) / scale
+        val y = (event.getY(currentIndex) - originY) / scale
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pointer = changeId
+                downX = x
+                downY = y
+                held = hits.lastOrNull { it.bounds.contains(x, y) }
+                graph.beginIfHandle(x, y, state.page)
+                held?.drag?.invoke(x, y)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> held?.drag?.invoke(x, y)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> if (changeId == pointer) {
+                val hit = held
+                if (hit?.click != null && hit.bounds.contains(x, y)) {
+                    hit.click.invoke()
+                    performClick()
+                } else if (hit == null && state.page in deckPages &&
+                    kotlin.math.abs(x - downX) > 60f && kotlin.math.abs(y - downY) < 60f) {
+                    changeBank(if (x > downX) -1 else 1, bankCapacity(state.page in sendPages))
+                }
+                releaseTouch()
+            }
+            MotionEvent.ACTION_CANCEL -> releaseTouch()
+        }
+        return true
+    }
+
+    private fun releaseTouch() {
+        graph.endTouch()
+        pointer = -1
+        held = null
+        invalidate()
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
+    private fun key(c: Canvas, name: String, x: Float, y: Float, w: Float, h: Float,
+        active: Boolean = false, style: String = "standard", action: () -> Unit) {
+        art.key(c, name, x, y, w, h, active, style)
+        click(x, y, w, h, action)
+    }
+
+    private fun mixerHeader(c: Canvas, count: Int) {
+        val wide = canvasWidth >= 690f
+        val brand = if (wide) 124f else 81f
+        art.image(c, "hardware-v3/arsonplay-wordmark.png", 8f, 1f, brand - 20f, 26f)
+        art.text(c, signalStatus(), 9f, 33f, if (wide) 8f else 6.3f, DIM, Paint.Align.LEFT)
+        click(4f, 0f, brand - 8f, 40f) { show(Page.IO) }
+        val step = (canvasWidth - brand - if (wide) 42f else 22f) / 11f
+        val w = min(60f, step - if (wide) 4f else 2f)
+        var x = brand + 2f
+        fun button(label: String, page: Page) {
+            key(c, label, x, 2f, w, 37f, state.page == page) { show(page) }
+            if (state.page == page) {
+                val color = when (page) { Page.GAIN -> Tone.GOLD.color; Page.AUX -> Tone.TEAL.color
+                    Page.FX -> Tone.BLUE.color; else -> Tone.GREEN.color }
+                art.rect(c, x + w * .2f, 38f, x + w * .8f, 40f, color)
+            }
+            x += step
+        }
+        button("MIX", Page.MIX)
+        button("GAIN", Page.GAIN)
+        button("AUX", Page.AUX)
+        button("FX", Page.FX)
+        button(if (wide) "METERS" else "MTR", Page.METERS)
+        button(if (wide) "PLAYER" else "PLAY", Page.PLAYER)
+        key(c, "❮", x, 2f, w, 37f) { changeBank(-1, count) }
+        x += step
+        key(c, "❯", x, 2f, w, 37f) { changeBank(1, count) }
+        x += step
+        val bankTag = if (wide) 40f else 20f
+        art.text(c, "${state.bank + 1}–${min(state.bank + count, 12)}", x + bankTag * .45f, 23f, if (wide) 10f else 7f, LABEL)
+        x += bankTag
+        button("I/O", Page.IO)
+        button("EDIT", Page.EDIT)
+        button("MENU", Page.SESSION)
+    }
+
+    private fun editorHeader(c: Canvas, title: String, detail: String) {
+        key(c, "MIX", 5f, 2f, 60f, 37f) { show(Page.MIX) }
+        art.text(c, title, 86f, 22f, if (canvasWidth < 450) 12f else 15f, INK, Paint.Align.LEFT, 600)
+        if (canvasWidth >= 510f) art.text(c, detail.take(32), canvasWidth - 99, 22f, 12f, CYAN, Paint.Align.RIGHT, 600)
+        key(c, "BACK", canvasWidth - 65f, 2f, 60f, 37f) { back() }
+    }
+
+    private fun signalStatus(): String = when {
+        host.monitoring -> "LIVE PCM"
+        state.demo -> "DEMO SIGNALS"
+        else -> "NO LIVE INPUT"
+    }
+
+    private fun bankCapacity(withBus: Boolean): Int {
+        val reserved = if (withBus) sendWidth() else 0f
+        return floor((canvasWidth - reserved - 116f - 6f) / 122f).toInt().coerceIn(1, 12)
+    }
+
+    private fun sendWidth() = if (canvasWidth < 465f) 91f else 145f
+
+    private fun changeBank(direction: Int, count: Int) {
+        if (count <= 0) return
+        state.bank = (state.bank + direction * count).coerceIn(0, 12 - count)
+        state.selected = state.bank
+        state.changed(false)
+        refresh()
+    }
+
+    private fun drawMixer(c: Canvas) {
+        val page = state.page
+        val send = page in sendPages
+        val aux = page == Page.AUX
+        val count = bankCapacity(send)
+        val bank = state.bank.coerceAtMost(state.channels.size - count)
+        if (bank != state.bank) {
+            state.bank = bank
+            state.changed(false)
+        }
+        mixerHeader(c, count)
+        val deckWidth = canvasWidth - if (send) sendWidth() else 0f
+        val inner = if (send) 2f else 5f
+        val masterX = deckWidth - 116f - if (send) 1f else 0f
+        val step = (masterX - inner) / count
+        val bus = if (aux) state.auxBus else state.fxBus
+        for (column in 0 until count) {
+            val index = bank + column
+            val channel = state.channels[index]
+            val x = inner + column * step
+            val value = when (page) {
+                Page.GAIN -> channel.trim
+                Page.AUX -> channel.aux[bus]
+                Page.FX -> channel.fx[bus]
+                else -> channel.level
+            }
+            val write: (Float) -> Unit = { v ->
+                when (page) {
+                    Page.GAIN -> channel.trim = v
+                    Page.AUX -> channel.aux[bus] = v
+                    Page.FX -> channel.fx[bus] = v
+                    else -> channel.level = v
+                }
+                state.changed(page == Page.GAIN || page == Page.MIX)
+                invalidate()
+            }
+            strip(c, x, channel, value, meters[index], page == Page.GAIN, set = write) {
+                state.selected = index
+                show(Page.EDIT)
+            }
+        }
+        val x = masterX
+        if (send) {
+            val levels = if (aux) state.auxBuses else state.fxBuses
+            strip(c, x, state.main, levels[bus], emptyMeter, false,
+                if (aux) "AUX ${bus + 1}" else "FX ${bus + 1}", "STEREO BUS",
+                if (aux) Tone.TEAL else Tone.PURPLE, keys = false, set = { v ->
+                    levels[bus] = v
+                    state.changed(false)
+                    invalidate()
+                }) { show(Page.EDIT) }
+            val width = min(106f, sendWidth() - 12f)
+            val kx = deckWidth + (sendWidth() - width) * .5f
+            for (i in 0..3) {
+                key(c, if (aux) auxNames[i] else fxNames[i], kx, 51f + i * 55f, width, 42f, bus == i, "wide") {
+                    if (aux) state.auxBus = i else state.fxBus = i
+                    state.changed(false)
+                    refresh()
+                }
+            }
+            key(c, "PRE / POST", kx, 271f, width, 42f, style = "wide") { sendPosition(aux, bus) }
+            key(c, if (aux) "SEND EDIT" else "FX EDIT", kx, 326f, width, 42f, style = "wide") { show(Page.EDIT) }
+        } else {
+            strip(c, x, state.main, state.main.level, meters.last(), false, set = { v ->
+                state.main.level = v
+                state.changed()
+                invalidate()
+            }) { show(Page.METERS) }
+        }
+    }
+
+    private fun sendPosition(aux: Boolean, bus: Int) {
+        val pre = if (aux) state.auxPre else state.fxPre
+        AlertDialog.Builder(host).setTitle(if (aux) auxNames[bus] else fxNames[bus])
+            .setSingleChoiceItems(arrayOf("Pre-fader", "Post-fader"), if (pre[bus]) 0 else 1) { dialog, index ->
+                pre[bus] = index == 0
+                state.changed(false)
+                dialog.dismiss()
+            }.show()
+    }
+
+    private fun strip(c: Canvas, x: Float, channel: Channel, value: Float, meter: StereoMeter, trim: Boolean,
+        label: String = channel.name, source: String = sourceLabel(channel), tone: Tone = channel.tone,
+        keys: Boolean = true, set: (Float) -> Unit, edit: () -> Unit) {
+        c.save()
+        c.translate(x, 44f)
+        art.strip(c)
+        art.rounded(c, 2f, 2f, 113f, 5f, 1f, tone.color)
+        art.text(c, formatDb(value, trim), 57f, 15f, 12f, weight = 700)
+        art.image(c, "hardware-stereo/mute-${if (keys && channel.mute) "on" else "off"}.png", 13f, 20f, 42f, 27.75f)
+        art.image(c, "hardware-stereo/solo-${if (keys && channel.solo) "on" else "off"}.png", 59f, 20f, 42f, 27.75f)
+        if (keys) {
+            click(x + 8f, 64f, 48f, 29f) { channel.mute = !channel.mute; state.changed(); invalidate() }
+            if (channel !== state.main) {
+                click(x + 58f, 64f, 48f, 29f) { channel.solo = !channel.solo; state.changed(); invalidate() }
+            }
+        }
+        meter.housing(c, art, 3f, 49f)
+        art.image(c, "hardware-stereo/fader-pocket-original.png", 69f, 48f, 32f, 263f)
+        art.rail(c)
+        for (i in ticks.indices) {
+            val y = 75f + 209f * ticks[i]
+            art.line(c, 103f, y, if (i == 2) 112f else 109f, y, if (i == 2) 0xff9ba6aa.toInt() else 0xff505d62.toInt())
+        }
+        val capY = 75f + 209f * FaderLaw.position(value, trim)
+        art.rounded(c, 72f, capY - 20f, 99f, capY + 32f, 4f, 0x88000000.toInt())
+        art.image(c, "fader-colors/${tone.asset}.png", 71.5f, capY - 27f, 27f, 54f)
+        drag(x + 64f, 92f, 51f, 263f) { _, y -> set(FaderLaw.value((y - 119f) / 209f, trim)) }
+        art.rect(c, 0f, 317f, 116f, 349f, 0xff1e2325.toInt())
+        art.rect(c, 0f, 317f, 116f, 349f, art.tint(tone.color, 102))
+        art.rect(c, 0f, 317f, 116f, 319f, tone.color)
+        art.text(c, label.take(18), 57f, 329f, 11f, weight = 700)
+        art.text(c, source.take(23), 57f, 341.5f, 8f, DIM)
+        click(x, 361f, 116f, 32f, edit)
+        c.restore()
+    }
+
+    private fun sourceLabel(channel: Channel) = when (channel) {
+        state.main -> "STEREO BUS"
+        state.media -> "DIRECT PLAYER VOLUME"
+        else -> when (channel.input) {
+            "UNASSIGNED" -> "ST · UNASSIGNED"
+            "LOCAL MEDIA" -> "LOCAL · DIRECT"
+            else -> channel.input
+        }
+    }
+
+    private fun formatDb(value: Float, trim: Boolean): String =
+        if (value <= -60 && !trim) "−∞ dB" else String.format(java.util.Locale.US, "%.1f dB", value)
+
+    private fun drawEdit(c: Canvas) {
+        val channel = state.channel
+        editorHeader(c, Page.EDIT.title, channel.name)
+        strip(c, 4f, channel, channel.level, meters[state.selected], false, set = { v ->
+            channel.level = v; state.changed(); invalidate()
+        }) { host.rename(channel) }
+        strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false, set = { v ->
+            state.main.level = v; state.changed(); invalidate()
+        }) { show(Page.METERS) }
+        val left = 128f
+        val width = canvasWidth - left - 124f
+        val margin = if (width >= 250f) 10f else 3f
+        val column = (width - 2 * margin) / 2
+        key(c, "❮", left, 51f, 45f, 32f) { select(-1) }
+        key(c, "❯", left + width - 45f, 51f, 45f, 32f) { select(1) }
+        art.text(c, channel.name.take(16), left + width / 2, 67f, 12f, CYAN)
+        key(c, "SOURCE", left, 91f, column, 36f, style = "wide") { host.chooseInput(channel) }
+        key(c, "NAME", left + width - column, 91f, column, 36f, style = "wide") { host.rename(channel); refresh() }
+        art.text(c, sourceLabel(channel), left + width / 2, 139f, 10f, LABEL)
+        horizontal(c, "PAN", left + 9f, 157f, width - 18f, channel.pan, -1f, 1f, "%") { v ->
+            channel.pan = if (kotlin.math.abs(v) < .04f) 0f else v
+            state.changed()
+        }
+        val pages = arrayOf(Page.EQ, Page.COMP, Page.GATE, Page.AUX, Page.FX)
+        val labels = arrayOf("PEQ", "COMP", "GATE", "AUX SENDS", "FX SENDS")
+        for (i in pages.indices) {
+            val y = 207f + i * 34f
+            key(c, labels[i], left, y, if (i < 3) column else width, 32f, style = "wide") { show(pages[i]) }
+            if (i < 3) {
+                val on = when (i) { 0 -> channel.eqOn; 1 -> channel.compOn; else -> channel.gateOn }
+                key(c, if (on) "ON" else "OFF", left + width - column, y, column, 32f, on, "wide") {
+                    when (i) {
+                        0 -> channel.eqOn = !channel.eqOn
+                        1 -> channel.compOn = !channel.compOn
+                        else -> channel.gateOn = !channel.gateOn
+                    }
+                    state.changed()
+                    invalidate()
+                }
+            }
+        }
+    }
+
+    private fun select(direction: Int) {
+        state.selected = (state.selected + direction + state.channels.size) % state.channels.size
+        state.changed(false)
+        graph.dirty()
+        refresh()
+    }
+
+    private fun horizontal(c: Canvas, label: String, x: Float, y: Float, width: Float, value: Float,
+        min: Float, max: Float, unit: String, set: (Float) -> Unit) {
+        val displayValue = if (unit == "%") (value * 100).toInt() else value.toInt()
+        art.text(c, "$label   $displayValue$unit", x + width * .5f, y + 7f, 10f, LABEL)
+        val start = x + 9f
+        val end = x + width - 9f
+        val center = start + (end - start) * ((value - min) / (max - min)).coerceIn(0f, 1f)
+        art.rounded(c, start, y + 23f, end, y + 29f, 3f, 0xff070b0d.toInt())
+        art.image(c, "dsp-thumbs/teal_cyan.png", center - 10, y + 17, 20f, 17f)
+        drag(x, y + 13f, width, 31f) { px, _ ->
+            set(min + ((px - start) / (end - start)).coerceIn(0f, 1f) * (max - min))
+            graph.dirty()
+            invalidate()
+        }
+    }
+
+    private fun drawDsp(c: Canvas) {
+        val page = state.page
+        editorHeader(c, page.title, state.channel.name)
+        graph.draw(c, canvasWidth, page, now, state.demo && !host.monitoring, host.monitoring)
+        val area = graph.touchBounds
+        drag(area.left, area.top, area.width(), area.height()) { x, y ->
+            if (graph.move(x, y, page)) {
+                state.changed(page == Page.GATE)
+                invalidate()
+            }
+        }
+        if (page == Page.EQ) {
+            val pane = graph.panel
+            val channel = state.channel
+            val band = channel.bands[state.band]
+            val x = pane.left
+            val w = pane.width()
+            key(c, "RESET", x, 49f, w, 43f, style = "wide") {
+                val values = defaultBands()
+                values.forEachIndexed { i, new ->
+                    channel.bands[i].hz = new.hz
+                    channel.bands[i].db = new.db
+                    channel.bands[i].q = new.q
+                }
+                state.changed(false); graph.dirty(); invalidate()
+            }
+            key(c, "BYPASS", x, 107f, w, 43f, !channel.eqOn, "wide") {
+                channel.eqOn = !channel.eqOn; state.changed(false); graph.dirty(); invalidate()
+            }
+            key(c, "RTA", x, 166f, w, 43f, channel.rta, "wide") {
+                channel.rta = !channel.rta; state.changed(false); invalidate()
+            }
+            key(c, "DE-ESSER", x, 224f, w, 43f, channel.deEsser, "wide") {
+                channel.deEsser = !channel.deEsser; state.changed(false); invalidate()
+            }
+            key(c, "PRESETS", x, 282f, w, 43f, style = "wide") { eqPresets(channel) }
+            horizontal(c, "Q", max(175f, area.right - 180f), 349f, min(165f, area.right - 174f), band.q, .2f, 12f, "") {
+                channel.bands[state.band].q = it; state.changed(false)
+            }
+        } else {
+            val controls = if (page == Page.COMP) compressorControls else gateControls
+            val values = if (page == Page.COMP) state.channel.comp else state.channel.gate
+            val panel = graph.panel
+            val step = panel.width() / controls.size
+            controls.forEachIndexed { i, control ->
+                val x = panel.left + (i + .5f) * step
+                val y = 108f + 245f * control.position(values[i])
+                art.text(c, control.label, x, 69f, if (step < 44f) 7f else 10f, LABEL)
+                art.text(c, control.text(values[i]), x, 88f, if (step < 44f) 9f else 12f, weight = 700)
+                art.rounded(c, x - 3f, 108f, x + 3f, 353f, 2f, 0xff39494f.toInt())
+                art.rounded(c, x - 2f, 109f, x + 2f, 352f, 1f, 0xff090d0f.toInt())
+                for (j in 0..4) art.line(c, x - 14f, 108f + j * 61.25f, x - 6f, 108f + j * 61.25f, 0xff506169.toInt())
+                art.image(c, "dsp-thumbs/${control.thumb}.png", x - 15f, y - 12.35f, 30f, 24.7f)
+                drag(x - step * .48f, 98f, step * .96f, 266f) { _, py ->
+                    values[i] = control.valueAt((py - 108f) / 245f)
+                    state.changed(page == Page.GATE)
+                    graph.dirty()
+                    invalidate()
+                }
+            }
+        }
+    }
+
+    private fun eqPresets(channel: Channel) {
+        val choices = arrayOf("Flat", "Vocal", "Owner reference")
+        AlertDialog.Builder(host).setTitle("PEQ presets").setItems(choices) { _, choice ->
+            defaultBands().forEachIndexed { index, default ->
+                val band = channel.bands[index]
+                band.q = default.q
+                band.hz = default.hz
+                band.db = when (choice) { 0 -> 0f; 1 -> vocalPreset[index]; else -> default.db }
+            }
+            state.changed(false)
+            graph.dirty()
+            invalidate()
+        }.show()
+    }
+
+    private fun drawMeters(c: Canvas) {
+        editorHeader(c, Page.METERS.title, signalStatus())
+        art.rect(c, 6f, 49f, canvasWidth - 6f, 387f, 0xff151e22.toInt())
+        val step = (canvasWidth - 38f) / meterLabels.size
+        val laneScale = min(1f, step / 31f)
+        for (i in meterLabels.indices) {
+            val label = meterLabels[i]
+            val x = 12f + (i + .5f) * step
+            art.text(c, label, x, 62f, if (step >= 28f) 10f else 7f, weight = 700)
+            art.text(c, if (i >= 22) label else "L R", x, 75f, 7f, LABEL)
+            val meter = if (i < 12) meters[i] else if (i >= 22) meters.last() else emptyMeter
+            c.save()
+            c.translate(x, 93f)
+            c.scale(laneScale, 1f)
+            art.rounded(c, -11f, -15f, 11f, 269f, 3f, 0xff294550.toInt())
+            art.rounded(c, -10.2f, -14.2f, 10.2f, 268.2f, 2.7f, 0xff0b1217.toInt())
+            if (i < 22) {
+                meter.lane(c, art, -8f, 0f, 262f, 0)
+                meter.lane(c, art, 2.6f, 0f, 262f, 1)
+            } else {
+                meter.lane(c, art, -2.55f, 0f, 262f, i - 22)
+            }
+            c.restore()
+            art.text(c, label, x, 374f, 8f, LABEL)
+            if (i < 12) click(x - step / 2, 49f, step, 338f) { state.selected = i; show(Page.EDIT) }
+        }
+    }
+
+    private fun drawPlayer(c: Canvas) {
+        editorHeader(c, Page.PLAYER.title, "DIRECT VOLUME")
+        val showAll = canvasWidth >= 540f
+        val left = if (showAll) 244f else 123f
+        val right = canvasWidth - if (showAll) 122f else 5f
+        if (showAll) {
+            val mediaChannel = state.channels.firstOrNull { it.input == "LOCAL MEDIA" } ?: state.channel
+            strip(c, 4f, mediaChannel, mediaChannel.level, emptyMeter, false, set = { v ->
+                mediaChannel.level = v; state.changed(); invalidate()
+            }) { host.chooseInput(mediaChannel) }
+            strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false, set = { v ->
+                state.main.level = v; state.changed(); invalidate()
+            }) { show(Page.METERS) }
+        }
+        strip(c, if (showAll) 124f else 4f, state.media, state.media.level, emptyMeter, false,
+            label = "YOUTUBE", source = "LOCAL VOLUME · NO PCM", set = { v -> state.media.level = v; state.changed(); invalidate() }) { host.chooseMedia() }
+        val width = right - left
+        art.rounded(c, left, 50f, right, 337f, 4f, 0xff0a1013.toInt())
+        art.text(c, "YouTube", left + width * .5f, 118f, 22f, INK, weight = 700)
+        art.text(c, "External player · PCM unavailable", left + width * .5f, 145f, 10f, LABEL)
+        key(c, "OPEN YOUTUBE", left + width * .22f, 163f, width * .56f, 42f, style = "wide") { host.openYouTube() }
+        art.line(c, left + 12f, 222f, right - 12f, 222f, 0xff233139.toInt())
+        art.text(c, host.mediaName.ifBlank { "Local audio" }.take(34), left + width * .5f, 263f, 12f, CYAN)
+        art.text(c, "Direct volume · PCM meter unavailable", left + width * .5f, 282f, 9f, LABEL)
+        key(c, "OPEN FILE", left + 4f, 342f, width * .49f, 41f, style = "wide") { host.chooseMedia() }
+        key(c, if (host.mediaPlaying) "PAUSE" else "PLAY", right - width * .49f - 4f, 342f, width * .49f, 41f,
+            host.mediaPlaying, "wide") { host.toggleMedia() }
+    }
+
+    private fun drawIo(c: Canvas) {
+        editorHeader(c, Page.IO.title, if (host.monitoring) "LIVE PCM" else "FIELD")
+        val col = (canvasWidth - 24f) / 2
+        val x1 = 8f
+        val x2 = 16f + col
+        for ((x, input) in listOf(x1 to true, x2 to false)) {
+            art.rounded(c, x, 52f, x + col, 160f, 3f, 0xff131c20.toInt())
+            art.text(c, if (input) "INPUT DEVICE" else "OUTPUT DEVICE", x + 12f, 71f, 12f, CYAN, Paint.Align.LEFT, 600)
+            art.text(c, host.deviceName(input).take(if (col < 200) 24 else 42), x + 12f, 101f, 12f, INK, Paint.Align.LEFT)
+            key(c, "SELECT", x + 8f, 115f, min(col - 16f, 174f), 37f, style = "wide") { host.chooseDevice(input) }
+        }
+        key(c, if (host.monitoring) "STOP MONITOR" else "MONITOR", x1, 174f, min(col, 146f), 40f,
+            host.monitoring, "wide") { host.toggleMonitor() }
+        art.text(c, host.audioStatus.take(46), x2, 194f, if (col < 210f) 8f else 11f, LABEL, Paint.Align.LEFT)
+        key(c, "DEMO SIGNALS", x1, 222f, min(col, 146f), 40f, state.demo, "wide") {
+            state.demo = !state.demo
+            state.changed(false)
+            updateMeters()
+            invalidate()
+        }
+        art.text(c, if (state.demo) "SIMULATED WHEN MONITOR IS OFF" else "SIMULATION OFF", x2, 242f,
+            if (col < 210f) 8f else 10f, LABEL, Paint.Align.LEFT)
+        art.text(c, state.channel.name, x1 + 3f, 295f, 11f, CYAN, Paint.Align.LEFT, 600)
+        key(c, "CHANNEL SOURCE", x1, 309f, min(col, 146f), 40f, style = "wide") { host.chooseInput(state.channel) }
+        art.text(c, sourceLabel(state.channel), x2, 328f, 10f, LABEL, Paint.Align.LEFT)
+        art.text(c, "LIVE: INPUT · FADER · PAN · MUTE/SOLO · EXPANDER", x1 + 3f, 375f, 9f, DIM, Paint.Align.LEFT)
+    }
+
+    private fun drawSession(c: Canvas) {
+        editorHeader(c, Page.SESSION.title, "")
+        val margin = max(8f, canvasWidth * .08f)
+        val width = canvasWidth - 2 * margin
+        for (i in 0..3) {
+            val y = 58f + i * 68f
+            val slot = i + 1
+            val exists = state.snapshotExists(slot)
+            art.rounded(c, margin, y, margin + width, y + 56f, 3f, 0xff141d21.toInt())
+            art.text(c, "SNAPSHOT $slot", margin + 14f, y + 20f, 12f, INK, Paint.Align.LEFT, 600)
+            art.text(c, if (exists) "SAVED" else "EMPTY", margin + 14f, y + 39f, 9f, DIM, Paint.Align.LEFT)
+            val w = min(width * .27f, 140f)
+            key(c, "SAVE", margin + width - 2 * w - 16f, y + 7f, w, 42f, style = "wide") {
+                state.saveSnapshot(slot); invalidate()
+            }
+            key(c, "RECALL", margin + width - w - 8f, y + 7f, w, 42f, exists, "wide") {
+                if (state.snapshotExists(slot)) {
+                    state.recallSnapshot(slot); graph.dirty(); updateMeters(); refresh()
+                }
+            }
+        }
+        art.text(c, "Current mixer session saves automatically", margin + 1f, 362f, 10f, LABEL, Paint.Align.LEFT)
+    }
+
+    private fun updateMeters() {
+        now = SystemClock.uptimeMillis()
+        val mode = if (host.monitoring) 2 else if (state.demo) 1 else 0
+        if (mode != meterMode) {
+            meters.forEach(StereoMeter::clear)
+            meterMode = mode
+        }
+        if (host.monitoring) NativeAudio.readPeaks(peak)
+        for (i in meters.indices) {
+            val channel = if (i < 12) state.channels[i] else state.main
+            fun signal(side: Int): Float = when {
+                host.monitoring -> 20f * log10(peak[i * 2 + side].coerceAtLeast(.000001f))
+                !state.demo || channel.mute -> -120f
+                else -> (-29 + 13 * sin(now / 640.0 + i * 1.7 + side * .76) +
+                    8 * sin(now / 183.0 + i * .9 + side * 1.26)).toFloat().coerceIn(-59f, -2f)
+            }
+            meters[i].observe(signal(0), signal(1), now)
+        }
+    }
+
+    private companion object {
+        val ticks = floatArrayOf(0f, .23f, .46f, .61f, .73f, .86f, 1f)
+        val deckPages = setOf(Page.MIX, Page.GAIN, Page.AUX, Page.FX)
+        val sendPages = setOf(Page.AUX, Page.FX)
+        val graphPages = setOf(Page.EQ, Page.COMP, Page.GATE)
+        val meterPages = deckPages + setOf(Page.METERS, Page.EDIT, Page.PLAYER)
+        val auxNames = arrayOf("AUX 1", "AUX 2", "AUX 3", "AUX 4")
+        val fxNames = arrayOf("FX 1 REVERB", "FX 2 DELAY", "FX 3 ROOM", "FX 4 CHORUS")
+        val vocalPreset = floatArrayOf(-2f, 2f, 1f)
+        val meterLabels = (1..16).map(Int::toString) + listOf("FX1", "FX2", "FX3", "FX4", "A1", "A2", "L", "R")
+    }
+}
