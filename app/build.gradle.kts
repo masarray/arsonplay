@@ -23,6 +23,7 @@ android {
     if (browserSinkQualification) {
         sourceSets["androidTest"].java.srcDir(rootProject.file("qualification/android"))
         sourceSets["androidTest"].assets.srcDir(rootProject.file("qualification/generated"))
+        sourceSets["androidTest"].assets.srcDir(rootProject.file("qualification/web"))
     }
     externalNativeBuild {
         cmake {

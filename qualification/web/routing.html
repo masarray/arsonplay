@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><title>ArSonPlay playback routing qualification</title>
+<video id="video" playsinline></video>
+<script>
+(async () => {
+  const v = document.getElementById('video');
+  const ctx = new AudioContext();
+  await ctx.audioWorklet.addModule('pcm-worklet.js');
+  const worklet = new AudioWorkletNode(ctx, 'mixer-bridge', {numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[2]});
+  const source = ctx.createMediaElementSource(v);
+  source.connect(worklet);
+  // The processor emits silence; destination keeps the render graph clocked.
+  worklet.connect(ctx.destination);
+  let pending = null;
+  worklet.port.onmessage = ({data}) => {
+    if (pending) return;
+    pending = data;
+    ArSonPCM.postMessage(data);
+  };
+  ArSonPCM.onmessage = () => {
+    if (!pending) return;
+    const buffer = pending;
+    pending = null;
+    worklet.port.postMessage(buffer,[buffer]);
+  };
+  // Load the small owned fixture, no external media request.
+  const res = await fetch('owned-av.mp4');
+  if (!res.ok) throw Error('fixture '+res.status);
+  v.src = URL.createObjectURL(new Blob([await res.arrayBuffer()],{type:'video/mp4'}));
+  await ctx.resume();
+  await v.play();
+  ArSonPCM.postMessage('playing');
+})().catch(e=>ArSonPCM.postMessage('error:'+e.message));
+</script>
