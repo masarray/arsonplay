@@ -10,6 +10,7 @@ internal enum class Page(val title: String) {
     MIX("MIX"), GAIN("INPUT GAIN"), AUX("AUX SENDS"), FX("FX SENDS"),
     METERS("METER OVERVIEW"), PLAYER("PLAYER"), EDIT("CHANNEL EDIT"),
     EQ("PARAMETRIC EQ"), COMP("COMPRESSOR"), LIMITER("LIMITER"), GATE("NOISE GATE / EXPANDER"),
+    CHANNEL_AUX("AUX SENDS"), CHANNEL_FX("FX SENDS"), FX_EDIT("FX EDIT"),
     IO("ROUTING / SMART I/O"), SESSION("SNAPSHOTS")
 }
 
@@ -52,6 +53,7 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
     var deEsser = false
     val aux = FloatArray(4) { -60f }
     val fx = FloatArray(4) { -60f }
+    val sendMute = BooleanArray(8)
     val comp = compressorControls.map { it.initial }.toFloatArray()
     val gate = gateControls.map { it.initial }.toFloatArray()
     val bands = defaultBands().also { bands -> bands.forEach { it.db = 0f } }
@@ -61,6 +63,7 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
         .put("pan", pan).put("eqOn", eqOn).put("compOn", compOn).put("gateOn", gateOn)
         .put("rta", rta).put("deEsser", deEsser)
         .put("aux", JSONArray(aux.toList())).put("fx", JSONArray(fx.toList()))
+        .put("sendMute", JSONArray(sendMute.toList()))
         .put("comp", JSONArray(comp.toList())).put("gate", JSONArray(gate.toList()))
         .put("bands", JSONArray(bands.map { JSONArray(listOf(it.hz, it.db, it.q)) }))
 
@@ -79,6 +82,7 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
         deEsser = data.optBoolean("deEsser")
         data.read("aux", aux, -60f, 10f, -60f)
         data.read("fx", fx, -60f, 10f, -60f)
+        sendMute.indices.forEach { sendMute[it] = data.optJSONArray("sendMute")?.optBoolean(it) ?: false }
         data.optJSONArray("comp")?.let { array ->
             compressorControls.forEachIndexed { i, control -> comp[i] = control.constrain(array.optDouble(i).toFloat()) }
         }
@@ -126,6 +130,9 @@ internal class MixerState(context: Context) {
     val fxBuses = FloatArray(4)
     val auxPre = BooleanArray(4)
     val fxPre = BooleanArray(4)
+    val busMute = BooleanArray(8)
+    val fxTime = fxTimeDefault.copyOf()
+    val fxShape = fxShapeDefault.copyOf()
     var page = Page.MIX
     var bank = 0
     var selected = 0
@@ -181,6 +188,8 @@ internal class MixerState(context: Context) {
         .put("editingMain", editingMain).put("limiterOn", limiterOn)
         .put("limiterCeiling", limiterCeiling).put("limiterRelease", limiterRelease)
         .put("auxBuses", JSONArray(auxBuses.toList())).put("fxBuses", JSONArray(fxBuses.toList()))
+        .put("busMute", JSONArray(busMute.toList()))
+        .put("fxTime", JSONArray(fxTime.toList())).put("fxShape", JSONArray(fxShape.toList()))
         .put("auxPre", JSONArray(auxPre.toList())).put("fxPre", JSONArray(fxPre.toList()))
 
     private fun load(raw: String?, restorePage: Boolean) {
@@ -217,7 +226,10 @@ internal class MixerState(context: Context) {
         }
         data.read("auxBuses", auxBuses, -60f, 10f, 0f)
         data.read("fxBuses", fxBuses, -60f, 10f, 0f)
+        busMute.indices.forEach { busMute[it] = data.optJSONArray("busMute")?.optBoolean(it) ?: false }
         for (i in 0..3) {
+            fxTime[i] = data.optJSONArray("fxTime")?.number(i, fxTimeDefault[i], fxTimeMin[i], fxTimeMax[i]) ?: fxTimeDefault[i]
+            fxShape[i] = data.optJSONArray("fxShape")?.number(i, fxShapeDefault[i], 0f, fxShapeMax[i]) ?: fxShapeDefault[i]
             auxPre[i] = data.optJSONArray("auxPre")?.optBoolean(i) ?: false
             fxPre[i] = data.optJSONArray("fxPre")?.optBoolean(i) ?: false
         }
@@ -233,3 +245,9 @@ private fun JSONObject.read(key: String, target: FloatArray, min: Float, max: Fl
     val array = optJSONArray(key) ?: return
     target.indices.forEach { target[it] = array.number(it, default, min, max) }
 }
+
+internal val fxTimeDefault = floatArrayOf(71f, 250f, 31f, 18f)
+internal val fxTimeMin = floatArrayOf(40f, 40f, 12f, 8f)
+internal val fxTimeMax = floatArrayOf(145f, 650f, 80f, 30f)
+internal val fxShapeDefault = floatArrayOf(.55f, .38f, .29f, 2f)
+internal val fxShapeMax = floatArrayOf(.72f, .72f, .65f, 6f)

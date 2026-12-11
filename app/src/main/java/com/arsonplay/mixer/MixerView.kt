@@ -189,6 +189,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         when (state.page) {
             Page.MIX, Page.GAIN, Page.AUX, Page.FX -> drawMixer(c)
             Page.EDIT -> drawEdit(c)
+            Page.CHANNEL_AUX, Page.CHANNEL_FX -> drawChannelSends(c)
+            Page.FX_EDIT -> drawFxEdit(c)
             Page.EQ, Page.COMP, Page.GATE -> drawDsp(c)
             Page.LIMITER -> drawLimiter(c)
             Page.METERS -> drawMeters(c)
@@ -220,7 +222,12 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         refresh()
     }
 
-    fun back() = show(if (state.page in graphPages) parentPage else Page.MIX)
+    fun back() = show(when (state.page) {
+        Page.CHANNEL_AUX, Page.CHANNEL_FX -> Page.EDIT
+        Page.FX_EDIT -> Page.FX
+        in graphPages -> parentPage
+        else -> Page.MIX
+    })
 
     private fun showMain() { state.editingMain = true; show(Page.EDIT) }
 
@@ -389,22 +396,26 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 state.changed()
                 invalidate()
             }
-            strip(c, x, channel, value, meters[index], page == Page.GAIN, width = stripWidth, set = write) {
+            val sendIndex = bus + if (aux) 0 else 4
+            strip(c, x, channel, value, meters[index], page == Page.GAIN, width = stripWidth, set = write,
+                keys = !send, muteLit = if (send) channel.sendMute[sendIndex] else channel.mute,
+                muteAction = if (send) ({ toggleSendMute(channel, sendIndex) }) else null) {
                 state.selected = index
                 state.editingMain = false
-                show(Page.EDIT)
+                show(if (send) channelSendPage(aux) else Page.EDIT)
             }
         }
         val x = masterX
         if (send) {
             val levels = if (aux) state.auxBuses else state.fxBuses
-            strip(c, x, state.main, levels[bus], sendMeters[bus + if (aux) 0 else 4], false,
+            val busIndex = bus + if (aux) 0 else 4
+            strip(c, x, state.main, levels[bus], sendMeters[busIndex], false,
                 if (aux) "AUX ${bus + 1}" else "FX ${bus + 1}", if (aux) "AUX MASTER" else "FX RETURN",
-                if (aux) Tone.TEAL else Tone.PURPLE, keys = false, width = stripWidth, set = { v ->
-                    levels[bus] = v
-                    state.changed()
-                    invalidate()
-                }) { show(Page.EDIT) }
+                if (aux) Tone.TEAL else Tone.PURPLE, keys = false, width = stripWidth,
+                muteLit = state.busMute[busIndex], muteAction = { toggleBusMute(busIndex) },
+                set = { v -> levels[bus] = v; state.changed(); invalidate() }) {
+                if (aux) show(Page.CHANNEL_AUX) else show(Page.FX_EDIT)
+            }
             val width = min(106f, sendWidth() - 12f)
             val kx = deckWidth + (sendWidth() - width) * .5f
             for (i in 0..3) {
@@ -414,8 +425,11 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     refresh()
                 }
             }
-            key(c, "PRE / POST", kx, 271f, width, 42f, style = "wide") { sendPosition(aux, bus) }
-            key(c, if (aux) "SEND EDIT" else "FX EDIT", kx, 326f, width, 42f, style = "wide") { show(Page.EDIT) }
+            val pre = (if (aux) state.auxPre else state.fxPre)[bus]
+            key(c, if (pre) "PRE FADER" else "POST FADER", kx, 271f, width, 42f, style = "wide") { sendPosition(aux, bus) }
+            key(c, if (aux) "SEND EDIT" else "FX EDIT", kx, 326f, width, 42f, style = "wide") {
+                show(if (aux) Page.CHANNEL_AUX else Page.FX_EDIT)
+            }
         } else {
             strip(c, x, state.main, state.main.level, meters.last(), false, width = stripWidth, set = { v ->
                 state.main.level = v
@@ -431,8 +445,83 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             .setSingleChoiceItems(arrayOf("Pre-fader", "Post-fader"), if (pre[bus]) 0 else 1) { dialog, index ->
                 pre[bus] = index == 0
                 state.changed()
+                invalidate()
                 dialog.dismiss()
             }.show()
+    }
+
+    private fun channelSendPage(aux: Boolean) = if (aux) Page.CHANNEL_AUX else Page.CHANNEL_FX
+
+    private fun toggleSendMute(channel: Channel, index: Int) {
+        channel.sendMute[index] = !channel.sendMute[index]
+        state.changed()
+        invalidate()
+    }
+
+    private fun toggleBusMute(index: Int) {
+        state.busMute[index] = !state.busMute[index]
+        state.changed()
+        invalidate()
+    }
+
+    private fun drawChannelSends(c: Canvas) {
+        val channel = state.channel
+        val aux = state.page == Page.CHANNEL_AUX
+        val names = if (aux) auxNames else fxNames
+        val levels = if (aux) channel.aux else channel.fx
+        val pre = if (aux) state.auxPre else state.fxPre
+        val offset = if (aux) 0 else 4
+        editorHeader(c, "${state.page.title} / ${channel.name.take(16)}", channel.name)
+        click(77f, 0f, canvasWidth - 154f, 44f) { chooseEditChannel() }
+        strip(c, 0f, channel, channel.level, meters[state.selected], false,
+            set = { v -> channel.level = v; state.changed(); invalidate() }) { host.rename(channel) }
+        val left = 128f
+        val muteX = canvasWidth - 61f
+        val sliderX = left + if (canvasWidth < 500f) 54f else 96f
+        val sliderWidth = muteX - sliderX - 8f
+        for (bus in names.indices) {
+            val y = 62f + 70f * bus
+            val sendIndex = bus + offset
+            art.text(c, names[bus], left, y + 17f, if (canvasWidth < 500f) 7.5f else 11f, INK, Paint.Align.LEFT)
+            art.text(c, if (pre[bus]) "PRE" else "POST", left, y + 34f, 8f, LABEL, Paint.Align.LEFT)
+            horizontal(c, "SEND", sliderX, y, sliderWidth, 1f - FaderLaw.position(levels[bus], false),
+                0f, 1f, formatDb(levels[bus], false)) { position ->
+                levels[bus] = FaderLaw.value(1f - position, false)
+                state.changed()
+            }
+            art.image(c, "hardware-stereo/mute-${if (channel.sendMute[sendIndex]) "on" else "off"}.png",
+                muteX, y + 11f, 42f, 27.75f)
+            click(muteX - 4f, y + 4f, 50f, 42f) { toggleSendMute(channel, sendIndex) }
+        }
+        key(c, if (aux) "AUX MIX" else "FX MIX", canvasWidth - 115f, 351f, 106f, 40f, style = "wide") {
+            val count = bankCapacity(true)
+            state.bank = (state.selected / count * count).coerceAtMost(state.channels.size - count)
+            show(if (aux) Page.AUX else Page.FX)
+        }
+    }
+
+    private fun drawFxEdit(c: Canvas) {
+        val bus = state.fxBus
+        val index = bus + 4
+        editorHeader(c, fxNames[bus], "FX RETURN")
+        strip(c, 0f, state.main, state.fxBuses[bus], sendMeters[index], false, "FX ${bus + 1}", "FX RETURN",
+            Tone.PURPLE, keys = false, muteLit = state.busMute[index], muteAction = { toggleBusMute(index) },
+            set = { v -> state.fxBuses[bus] = v; state.changed(); invalidate() }) { show(Page.FX) }
+        val left = 133f
+        val width = canvasWidth - left - 20f
+        horizontal(c, "TIME", left, 90f, width, state.fxTime[bus], fxTimeMin[bus], fxTimeMax[bus],
+            "${state.fxTime[bus].roundToInt()} ms") { state.fxTime[bus] = it; state.changed() }
+        val shape = state.fxShape[bus]
+        horizontal(c, if (bus == 3) "DEPTH" else "FEEDBACK", left, 168f, width, shape, 0f, fxShapeMax[bus],
+            if (bus == 3) String.format(java.util.Locale.US, "%.1f ms", shape) else "${(shape * 100f).roundToInt()}%") {
+            state.fxShape[bus] = it; state.changed()
+        }
+        key(c, "RESET", left, 251f, min(width, 106f), 43f, style = "wide") {
+            state.fxTime[bus] = fxTimeDefault[bus]
+            state.fxShape[bus] = fxShapeDefault[bus]
+            state.changed()
+            invalidate()
+        }
     }
 
     private fun strip(c: Canvas, x: Float, channel: Channel, value: Float, meter: StereoMeter, trim: Boolean,
@@ -500,52 +589,123 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private fun drawEdit(c: Canvas) {
         if (state.editingMain) { drawMainEdit(c); return }
         val channel = state.channel
-        editorHeader(c, Page.EDIT.title, channel.name)
-        strip(c, 4f, channel, channel.level, meters[state.selected], false, set = { v ->
-            channel.level = v; state.changed(); invalidate()
-        }) { host.rename(channel) }
-        strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false, set = { v ->
-            state.main.level = v; state.changed(); invalidate()
-        }) { showMain() }
-        val left = 128f
-        val width = canvasWidth - left - 124f
-        val margin = if (width >= 250f) 10f else 3f
-        val column = (width - 2 * margin) / 2
-        key(c, "❮", left, 51f, 45f, 32f) { select(-1) }
-        key(c, "❯", left + width - 45f, 51f, 45f, 32f) { select(1) }
-        art.text(c, channel.name.take(16), left + width / 2, 67f, 12f, CYAN)
-        key(c, "SOURCE", left, 91f, column, 36f, style = "wide") { host.chooseInput(channel) }
-        key(c, "NAME", left + width - column, 91f, column, 36f, style = "wide") { host.rename(channel); refresh() }
-        art.text(c, sourceLabel(channel), left + width / 2, 139f, 10f, LABEL)
-        horizontal(c, "PAN", left + 9f, 157f, width - 18f, channel.pan, -1f, 1f, "${(channel.pan * 100f).toInt()}%") { v ->
-            channel.pan = if (kotlin.math.abs(v) < .04f) 0f else v
-            state.changed()
+        val stripWidth = if (canvasWidth >= 590f) 116f else min(116f, canvasWidth * .21f)
+        val paired = canvasWidth >= 590f
+        val left = if (paired) stripWidth * 2f + 16f else stripWidth + 8f
+        val rail = min(109f, canvasWidth * .23f)
+        val railX = canvasWidth - rail - min(22f, canvasWidth * .024f)
+        val width = railX - left - if (paired) 29f else 7f
+        val title = if (canvasWidth >= 535f) "CHANNEL EDIT / ${channel.name.take(18)}" else channel.name.take(20)
+        editorHeader(c, title, channel.name)
+        click(77f, 0f, canvasWidth - 154f, 44f) { chooseEditChannel() }
+        strip(c, 0f, channel, channel.level, meters[state.selected], false, width = stripWidth,
+            set = { v -> channel.level = v; state.changed(); invalidate() }) { host.rename(channel) }
+        if (paired) {
+            strip(c, stripWidth + 6f, state.main, state.main.level, meters.last(), false,
+                set = { v -> state.main.level = v; state.changed(); invalidate() }) { showMain() }
         }
-        val pages = arrayOf(Page.EQ, Page.COMP, Page.GATE, Page.AUX, Page.FX)
-        val labels = arrayOf("PEQ", "COMP", "GATE", "AUX SENDS", "FX SENDS")
-        for (i in pages.indices) {
-            val y = 207f + i * 34f
-            key(c, labels[i], left, y, if (i < 3) column else width, 32f, style = "wide") { show(pages[i]) }
-            if (i < 3) {
-                val on = when (i) { 0 -> channel.eqOn; 1 -> channel.compOn; else -> channel.gateOn }
-                key(c, if (on) "ON" else "OFF", left + width - column, y, column, 32f, on, "wide") {
-                    when (i) {
-                        0 -> channel.eqOn = !channel.eqOn
-                        1 -> channel.compOn = !channel.compOn
-                        else -> channel.gateOn = !channel.gateOn
-                    }
-                    state.changed()
-                    invalidate()
-                }
-            }
+        val rate = if (host.metersLive) NativeAudio.renderRate() else 48000
+        graph.setRate(rate.takeIf { it > 0 } ?: 48000)
+        graph.drawPreview(c, true, left, 49f, width)
+        graph.drawPreview(c, false, left, 188f, width)
+        click(left, 49f, width, 130f) { show(Page.EQ) }
+        click(left, 188f, width, 130f) { show(Page.COMP) }
+
+        key(c, "ROUTING", railX, 48f, rail, 42f, style = "wide") { host.chooseInput(channel) }
+        key(c, "PEQ", railX, 98f, rail, 42f, channel.eqOn, "wide") { show(Page.EQ) }
+        key(c, "COMP", railX, 148f, rail, 42f, channel.compOn, "wide") { show(Page.COMP) }
+        key(c, "GATE", railX, 198f, rail, 42f, channel.gateOn, "wide") { show(Page.GATE) }
+        key(c, "AUX SENDS", railX, 248f, rail, 42f, style = "wide") { show(Page.CHANNEL_AUX) }
+        key(c, "FX SENDS", railX, 298f, rail, 42f, style = "wide") { show(Page.CHANNEL_FX) }
+
+        val controlsLeft = if (width >= 330f) {
+            art.image(c, "hardware-stereo/mute-${if (channel.mute) "on" else "off"}.png", left, 331f, 42f, 27.75f)
+            art.image(c, "hardware-stereo/solo-${if (channel.solo) "on" else "off"}.png", left + 47f, 331f, 42f, 27.75f)
+            click(left, 323f, 44f, 41f) { channel.mute = !channel.mute; state.changed(); invalidate() }
+            click(left + 46f, 323f, 44f, 41f) { channel.solo = !channel.solo; state.changed(); invalidate() }
+            left + 108f
+        } else left
+        val controlWidth = (left + width - controlsLeft) / 2f
+        art.text(c, "TRIM  ${formatDb(channel.trim, true)}", controlsLeft + controlWidth * .5f, 346f,
+            if (controlWidth < 85f) 8f else 11f, INK)
+        click(controlsLeft, 324f, controlWidth, 40f) { editTrim(channel) }
+        val pan = (channel.pan * 100f).roundToInt()
+        val balance = when { pan < 0 -> "L${-pan}"; pan > 0 -> "R$pan"; else -> "C" }
+        art.text(c, "PAN  $balance", controlsLeft + controlWidth * 1.5f, 337f, 10f, CYAN)
+        val panCenter = controlsLeft + controlWidth * 1.5f
+        val panRadius = min(52f, controlWidth * .42f)
+        val panMark = panCenter + channel.pan * panRadius
+        art.rounded(c, panCenter - panRadius, 352f, panCenter + panRadius, 355f, 1.5f, 0xff34444b.toInt())
+        art.line(c, panCenter, 349f, panCenter, 357f, 0xff65747a.toInt())
+        art.rounded(c, panMark - 2f, 349f, panMark + 2f, 358f, 1.5f, CYAN)
+        drag(controlsLeft + controlWidth, 324f, controlWidth, 40f) { x, _ ->
+            val panValue = ((x - panCenter) / panRadius).coerceIn(-1f, 1f)
+            channel.pan = if (kotlin.math.abs(panValue) < .04f) 0f else panValue
+            state.changed(); invalidate()
         }
+        if (!paired) key(c, "MAIN", railX, 330f, rail, 34f) { showMain() }
+        drawChannelSelector(c, left)
     }
 
-    private fun select(direction: Int) {
-        state.selected = (state.selected + direction + state.channels.size) % state.channels.size
-        state.changed(false)
+    private fun drawChannelSelector(c: Canvas, left: Float) {
+        val width = canvasWidth - left
+        val count = ((width - 52f) / 65f).toInt().coerceIn(2, state.channels.size)
+        val first = state.selected / count * count
+        val last = min(first + count, state.channels.size)
+        val previous = first > 0
+        val next = last < state.channels.size
+        val widthPerTab = (width - if (previous && next) 52f else if (previous || next) 26f else 0f) / count
+        var x = left
+        art.rect(c, left, 365f, canvasWidth, 393f, 0xff0b1013.toInt())
+        fun tab(label: String, size: Float, tone: Tone, active: Boolean, index: Int) {
+            art.rounded(c, x + 1f, 367f, x + size - 1f, 391f, 2f, 0xff172025.toInt())
+            if (active) art.rounded(c, x + 1f, 367f, x + size - 1f, 391f, 2f, art.tint(tone.color, 45))
+            art.line(c, x + 2f, 368f, x + size - 2f, 368f, art.tint(tone.color, if (active) 255 else 115), 1.4f)
+            art.text(c, label, x + size * .5f, 380f, if (size < 60f) 8f else 9f, if (active) INK else LABEL)
+            click(x, 365f, size, 28f) { selectEditChannel(index) }
+            x += size
+        }
+        if (previous) tab("‹", 26f, Tone.GRAPHITE, false, first - 1)
+        for (index in first until last) {
+            val channel = state.channels[index]
+            tab(channel.name.take(if (widthPerTab < 60f) 7 else 10), widthPerTab, channel.tone, index == state.selected, index)
+        }
+        if (next) tab("›", 26f, Tone.GRAPHITE, false, last)
+    }
+
+    private fun selectEditChannel(index: Int) {
+        state.selected = index
         graph.dirty()
+        state.changed(false)
         refresh()
+    }
+
+    private fun chooseEditChannel() {
+        AlertDialog.Builder(host).setTitle("Channel Edit")
+            .setSingleChoiceItems(state.channels.map { it.name }.toTypedArray(), state.selected) { dialog, index ->
+                selectEditChannel(index)
+                dialog.dismiss()
+            }.show()
+    }
+
+    private fun editTrim(channel: Channel) {
+        AlertDialog.Builder(host).setTitle("${channel.name} · TRIM")
+            .setView(android.widget.SeekBar(host).apply {
+                max = 480
+                progress = ((channel.trim + 24f) * 10f).roundToInt()
+                contentDescription = "Input trim"
+                setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                    override fun onStartTrackingTouch(bar: android.widget.SeekBar) = Unit
+                    override fun onStopTrackingTouch(bar: android.widget.SeekBar) = Unit
+                    override fun onProgressChanged(bar: android.widget.SeekBar, progress: Int, fromUser: Boolean) {
+                        if (fromUser) {
+                            channel.trim = progress / 10f - 24f
+                            state.changed()
+                            invalidate()
+                        }
+                    }
+                })
+            }).setPositiveButton("Done", null).show()
     }
 
     private fun horizontal(c: Canvas, label: String, x: Float, y: Float, width: Float, value: Float,
@@ -635,7 +795,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             val values = if (page == Page.COMP) state.channel.comp else state.channel.gate
             val panel = graph.panel
             val step = panel.width() / controls.size
-            val travel = if (state.editingMain) 211f else 245f
+            val travel = 211f
             controls.forEachIndexed { i, control ->
                 val x = panel.left + (i + .5f) * step
                 val y = 108f + travel * control.position(values[i])
@@ -653,6 +813,14 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 }
             }
             if (state.editingMain) dynamicsButtons(c, panel.left, panel.width(), false)
+            else {
+                val channel = state.channel
+                val on = if (page == Page.COMP) channel.compOn else channel.gateOn
+                key(c, "BYPASS", panel.left, 351f, panel.width(), 36f, !on, "wide") {
+                    if (page == Page.COMP) channel.compOn = !on else channel.gateOn = !on
+                    state.changed(); graph.dirty(); invalidate()
+                }
+            }
         }
     }
 
@@ -1000,7 +1168,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val deckPages = setOf(Page.MIX, Page.GAIN, Page.AUX, Page.FX)
         val sendPages = setOf(Page.AUX, Page.FX)
         val graphPages = setOf(Page.EQ, Page.COMP, Page.GATE, Page.LIMITER)
-        val meterPages = deckPages + setOf(Page.METERS, Page.EDIT, Page.PLAYER)
+        val meterPages = deckPages + setOf(Page.METERS, Page.EDIT, Page.PLAYER, Page.CHANNEL_AUX, Page.CHANNEL_FX, Page.FX_EDIT)
         val auxNames = arrayOf("AUX 1", "AUX 2", "AUX 3", "AUX 4")
         val fxNames = arrayOf("FX 1 REVERB", "FX 2 DELAY", "FX 3 ROOM", "FX 4 CHORUS")
         val vocalPreset = floatArrayOf(-2f, 2f, 1f)
