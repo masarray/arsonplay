@@ -25,6 +25,22 @@ class AudioRoutePolicyTest {
         assertTrue(plans.any { it.input == 10 && it.output == -1 })
         assertEquals(plans.distinct(), plans)
     }
+    @Test fun healthyOutputSurvivesInputChangesAndRetries() {
+        assertEquals(8, retainedOutput(8, 4, 4, setOf(4, 8), 1))
+        assertEquals(4, retainedOutput(4, 4, 4, setOf(4, 8), 0))
+        assertNull(retainedOutput(8, 4, 4, setOf(4), 0))
+        assertNull(retainedOutput(8, 4, 4, setOf(4, 8), 2))
+        assertNull(retainedOutput(8, 4, 1, setOf(4, 8, 1), 0))
+    }
+    @Test fun mediaAllocationDoesNotReplaceExistingRouting() {
+        val busy = List(12) { "INPUT L/R" } + "LOCAL MEDIA"
+        assertEquals(12, mediaSlot(busy, List(13) { true }, 12))
+        val free = busy.toMutableList().also { it[2] = "UNASSIGNED" }
+        assertEquals(2, mediaSlot(free, List(13) { true }, 12))
+        assertEquals(12, mediaSlot(free, List(13) { it != 2 }, 12))
+        free[4] = "LOCAL MEDIA"
+        assertEquals(4, mediaSlot(free, List(13) { true }, 12))
+    }
     @Test fun outputOnlyWorksWithoutMicrophone() {
         val plans = routeAttempts(AudioRoute(-1, 8, false), listOf(tws, phone), null)
         assertEquals(listOf(8, 1, 0), plans.map { it.output })
