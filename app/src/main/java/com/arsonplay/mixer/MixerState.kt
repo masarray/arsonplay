@@ -107,8 +107,10 @@ internal class MixerState(context: Context) {
         Channel("ch9", "CH 9", Tone.CHAMPAGNE, 2f, Channel.inputs[0]),
         Channel("ch10", "CH 10", Tone.GRAPHITE, -28f, Channel.inputs[0]),
         Channel("ch11", "CH 11", Tone.SILVER, -60f, Channel.inputs[0]),
-        Channel("ch12", "CH 12", Tone.SILVER, -60f, Channel.inputs[0])
+        Channel("ch12", "CH 12", Tone.SILVER, -60f, Channel.inputs[0]),
+        Channel("media-reserve", "MEDIA", Tone.BLUE, 0f, "LOCAL MEDIA")
     )
+    val mediaReserve get() = channels.last()
     val main = Channel("main", "MAIN", Tone.COPPER, 0f, Channel.inputs[0])
     private val all = channels + main
     val auxBuses = FloatArray(4)
@@ -184,6 +186,7 @@ internal class MixerState(context: Context) {
             // the saved settings but require deliberate enable on first migration.
             if (schema == 1 || (schema < 3 && channel === main)) { channel.eqOn = false; channel.compOn = false }
         }
+        mediaReserve.input = "LOCAL MEDIA"
         sonKuOn = data.optBoolean("sonKuOn", false)
         limiterOn = data.optBoolean("limiterOn", false)
         limiterCeiling = data.number("limiterCeiling", -1f, -24f, 0f)

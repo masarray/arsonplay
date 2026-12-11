@@ -10,7 +10,7 @@
 #include "MainBusEffects.h"
 
 namespace {
-constexpr int channelCount = 12;
+constexpr int channelCount = 13;
 constexpr int controls = 26;
 constexpr int mainOffset = channelCount * controls;
 constexpr int parameterCount = mainOffset + arsonplay::dsp::MainBusEffects::controls;
@@ -46,36 +46,41 @@ public:
     }
 
     int start(int inputId, int outputId, bool monitorMic, bool returnInput) {
+        // A healthy output is never closed for input permission, input selection,
+        // USB capture failure, or monitor enable/disable.
+        const bool sameOutput = output && outputRequest == outputId && !(faults.load() & 2);
+        if (sameOutput) {
+            configureInput(inputId, returnInput, true);
+            includeMicInBus.store(monitorMic && input != nullptr, std::memory_order_release);
+            return AAUDIO_OK;
+        }
+        if (!output && outputId < 0 && input && inputRequest == inputId &&
+            returnInput == useReturn.load() && !(faults.load() & 1)) return AAUDIO_OK;
+
+        // Render ownership/rate changes only when output itself changes.
+        // Stop callbacks before touching their shared DSP/ring state.
         stop();
-        error.store(AAUDIO_OK);
         int rate = 0;
-        aaudio_result_t result;
         if (outputId >= 0) {
-            result = open(&output, false, outputId, 0, outputCallback);
+            auto result = open(&output, false, outputId, 0, outputCallback);
             if (result != AAUDIO_OK) return result;
+            if (outputId > 0 && AAudioStream_getDeviceId(output) != outputId)
+                return failed(AAUDIO_ERROR_UNAVAILABLE);
             rate = AAudioStream_getSampleRate(output);
+            if (rate <= 0) return failed(AAUDIO_ERROR_INVALID_RATE);
             const auto burst = AAudioStream_getFramesPerBurst(output);
             if (burst > 0) AAudioStream_setBufferSizeInFrames(output, burst * 2);
-        }
-        if (inputId >= 0) {
-            result = open(&input, true, inputId, rate, inputCallback);
-            if (result != AAUDIO_OK) return failed(result);
-            if (output && AAudioStream_getSampleRate(input) != rate) return failed(AAUDIO_ERROR_INVALID_RATE);
-        }
-        if ((input && inputId > 0 && AAudioStream_getDeviceId(input) != inputId)
-            || (output && outputId > 0 && AAudioStream_getDeviceId(output) != outputId)) {
-            return failed(AAUDIO_ERROR_UNAVAILABLE);
-        }
-        if (!input && !output) return AAUDIO_ERROR_UNAVAILABLE;
+        } else if (inputId >= 0) {
+            auto result = open(&input, true, inputId, 0, inputCallback);
+            if (result != AAUDIO_OK) return result;
+            if ((inputId > 0 && AAudioStream_getDeviceId(input) != inputId) ||
+                (returnInput && AAudioStream_getChannelCount(input) < 2))
+                return failed(AAUDIO_ERROR_UNAVAILABLE);
+            rate = AAudioStream_getSampleRate(input);
+        } else return AAUDIO_ERROR_UNAVAILABLE;
+        if (rate <= 0) return failed(AAUDIO_ERROR_INVALID_RATE);
+        streamRate = rate;
         captureOnly = output == nullptr;
-        useReturn = returnInput;
-        if (useReturn && (!input || AAudioStream_getChannelCount(input) < 2)) {
-            return failed(AAUDIO_ERROR_INVALID_FORMAT);
-        }
-        includeMicInBus = captureOnly || monitorMic;
-        streamRate = output ? rate : AAudioStream_getSampleRate(input);
-        if (streamRate <= 0) return failed(AAUDIO_ERROR_INVALID_RATE);
-        inputChannels = input ? AAudioStream_getChannelCount(input) : 0;
         for (auto& channel : channels) {
             channel = Channel{};
             channel.gate.prepare(streamRate);
@@ -85,14 +90,20 @@ public:
         mainBus.prepare(streamRate);
         seenVersion = ~0u;
         masterGain = 0.f;
-        read.store(0);
-        write.store(0);
-        if (input) {
-            result = AAudioStream_requestStart(input);
-            if (result != AAUDIO_OK) return failed(result);
-        }
+        read.store(0); write.store(0);
+        inputEpoch.store(0); seenInputEpoch = 0;
         if (output) {
-            result = AAudioStream_requestStart(output);
+            outputRequest = outputId;
+            auto result = AAudioStream_requestStart(output);
+            if (result != AAUDIO_OK) return failed(result);
+            configureInput(inputId, returnInput, true);
+            includeMicInBus.store(monitorMic && input != nullptr, std::memory_order_release);
+        } else {
+            inputRequest = inputId;
+            inputChannels = AAudioStream_getChannelCount(input);
+            useReturn.store(returnInput);
+            includeMicInBus.store(true);
+            auto result = AAudioStream_requestStart(input);
             if (result != AAUDIO_OK) return failed(result);
         }
         return AAUDIO_OK;
@@ -101,6 +112,9 @@ public:
     void stop() noexcept {
         close(output);
         close(input);
+        outputRequest = inputRequest = -1;
+        includeMicInBus.store(false); useReturn.store(false);
+        faults.store(0);
         for (auto& value : peaks) value.store(0.f);
         for (auto& value : inputPeaks) value.store(0.f);
         for (auto& value : gateActivity) value.store(0.f);
@@ -110,18 +124,22 @@ public:
     std::array<std::atomic<float>, (channelCount + 1) * 2> peaks{};
     std::array<std::atomic<float>, channelCount * 2> inputPeaks{};
     std::array<std::atomic<float>, channelCount * 2> gateActivity{};
-    std::atomic<int> error{AAUDIO_OK};
+    std::atomic<unsigned> faults{0};
     std::atomic<float> mainCompGr{0.f}, mainLimiterGain{1.f};
     int outputDeviceId() const noexcept { return output ? AAudioStream_getDeviceId(output) : -1; }
+    int inputDeviceId() const noexcept { return input ? AAudioStream_getDeviceId(input) : -1; }
+    bool returning() const noexcept { return useReturn.load(); }
 
 private:
     AAudioStream* input = nullptr;
     AAudioStream* output = nullptr;
     int inputChannels = 2;
     unsigned streamRate = 48000;
-    bool includeMicInBus = true;
+    std::atomic<bool> includeMicInBus{false}, useReturn{false};
     bool captureOnly = false;
-    bool useReturn = false;
+    int inputRequest = -1, outputRequest = -1;
+    std::atomic<unsigned> inputEpoch{0};
+    unsigned seenInputEpoch = 0;
     std::array<Frame, ringSize> ring{};
     std::atomic<unsigned> read{0}, write{0}, version{0};
     std::array<std::atomic<float>, parameterCount> parameters{};
@@ -130,6 +148,31 @@ private:
     arsonplay::dsp::MainBusEffects mainBus;
     float master = 0;
     float masterGain = 0;
+
+    // Only the route worker owns stream pointers. Input callback is quiesced
+    // before its stride is changed. Output owns the ring read cursor.
+    void configureInput(int id, bool returning, bool /*hasOutput*/) {
+        if (input && inputRequest == id && useReturn.load() == returning && !(faults.load() & 1)) return;
+        includeMicInBus.store(false, std::memory_order_release);
+        useReturn.store(false, std::memory_order_release);
+        close(input);
+        inputRequest = -1;
+        faults.fetch_and(~1u);
+        inputEpoch.fetch_add(1, std::memory_order_release);
+        if (id < 0) return;
+        auto result = open(&input, true, id, streamRate, inputCallback);
+        if (result != AAUDIO_OK) { close(input); return; }
+        if ((id > 0 && AAudioStream_getDeviceId(input) != id) ||
+            AAudioStream_getSampleRate(input) != static_cast<int>(streamRate) ||
+            (returning && AAudioStream_getChannelCount(input) < 2)) {
+            close(input); return;
+        }
+        inputChannels = AAudioStream_getChannelCount(input);
+        result = AAudioStream_requestStart(input);
+        if (result != AAUDIO_OK) { close(input); return; }
+        inputRequest = id;
+        useReturn.store(returning, std::memory_order_release);
+    }
 
     int failed(aaudio_result_t result) { stop(); return result; }
     static void close(AAudioStream*& stream) noexcept {
@@ -172,8 +215,8 @@ private:
         return result;
     }
 
-    static void errorCallback(AAudioStream*, void* user, aaudio_result_t result) {
-        static_cast<Monitor*>(user)->error.store(result, std::memory_order_relaxed);
+    static void errorCallback(AAudioStream* stream, void* user, aaudio_result_t) {
+        static_cast<Monitor*>(user)->faults.fetch_or(AAudioStream_getDirection(stream) == AAUDIO_DIRECTION_INPUT ? 1u : 2u, std::memory_order_relaxed);
     }
 
     static aaudio_data_callback_result_t inputCallback(AAudioStream*, void* user, void* buffer, int32_t frames) {
@@ -229,7 +272,11 @@ private:
     void render(float* outputData, int frames, const float* inputData = nullptr) noexcept {
         readControls();
         auto tail = read.load(std::memory_order_relaxed);
+        const auto epoch = inputEpoch.load(std::memory_order_acquire);
         const auto head = write.load(std::memory_order_acquire);
+        if (!inputData && epoch != seenInputEpoch) { tail = head; seenInputEpoch = epoch; }
+        const bool returning = useReturn.load(std::memory_order_acquire);
+        const bool monitorMic = includeMicInBus.load(std::memory_order_acquire);
         if (head - tail > static_cast<unsigned>(frames) * 3u) tail = head - static_cast<unsigned>(frames);
         std::array<float, (channelCount + 1) * 2> peak{};
         std::array<float, channelCount * 2> inputPeak{};
@@ -254,7 +301,7 @@ private:
                 auto& ch = channels[c];
                 const auto& p = ch.applied;
                 const int route = static_cast<int>(p[0]);
-                if (route == 0 || (route == 5 && !useReturn) || (route < 4 && useReturn)) continue;
+                if (route == 0 || (route == 5 && !returning) || (route < 4 && returning)) continue;
                 for (int i = 0; i < count; ++i) {
                     ch.trim += (p[1] - ch.trim) * smooth;
                     auto frame = route == 4 ? file[i] : source[i];
@@ -279,7 +326,7 @@ private:
                     const float right = r[i] * ch.rightGain;
                     peak[c * 2] = std::max(peak[c * 2], std::abs(left));
                     peak[c * 2 + 1] = std::max(peak[c * 2 + 1], std::abs(right));
-                    if (route == 4 || route == 5 || includeMicInBus) {
+                    if (route == 4 || route == 5 || monitorMic) {
                         sumL[i] += left;
                         sumR[i] += right;
                     }
@@ -318,7 +365,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_close(JNI
     monitor.stop();
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_fault(JNIEnv*, jobject) {
-    return monitor.error.load(std::memory_order_relaxed);
+    return static_cast<jint>(monitor.faults.load(std::memory_order_relaxed));
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setSonKuEnabled(JNIEnv*, jobject, jboolean enabled) {
     arsonplay::media::setSpatialEnabled(enabled);
@@ -329,6 +376,12 @@ extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_sonKuStat
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_outputDeviceId(JNIEnv*, jobject) {
     // Only queried by the serialized route worker immediately after open.
     return monitor.outputDeviceId();
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_inputDeviceId(JNIEnv*, jobject) {
+    return monitor.inputDeviceId();
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_com_arsonplay_mixer_NativeAudio_returnActive(JNIEnv*, jobject) {
+    return monitor.returning();
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_apply(JNIEnv* env, jobject, jfloatArray array) {
     std::array<float, parameterCount> copy{};

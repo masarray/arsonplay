@@ -37,6 +37,8 @@ internal object NativeAudio {
     external fun readGateActivity(channel: Int, peaks: FloatArray)
     external fun fault(): Int
     external fun outputDeviceId(): Int
+    external fun inputDeviceId(): Int
+    external fun returnActive(): Boolean
     external fun setSonKuEnabled(enabled: Boolean)
     external fun sonKuStatus(): Int
 }
@@ -52,7 +54,7 @@ class MainActivity : Activity() {
         private set
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
-    private val parameters = FloatArray(12 * 26 + 20)
+    private val parameters = FloatArray(13 * 26 + 20)
     private var foreground = false
     private var wantMonitor = false
     private var inputEnabled = true
@@ -60,6 +62,7 @@ class MainActivity : Activity() {
     private var appliedRoute: AudioRoute? = null
     private var routeOpening = false
     private var routeFailures = 0
+    private val deviceRefresh = Runnable { if (foreground) { routeFailures = 0; reconcile(); console.refresh() } }
     private val recovery = Runnable { if (foreground && !routeOpening) reconcile(retry = true) }
     internal val monitorArmed get() = wantMonitor
     internal val inputArmed get() = inputEnabled && hasMicrophone()
@@ -82,6 +85,7 @@ class MainActivity : Activity() {
         if (!webMuteAvailable || returnSelected) return
         selectWebAudio(if (browserAudio) WebAudio.Silent else WebAudio.Auto)
     }
+    internal val mediaChannel get() = state.channels.dropLast(1).firstOrNull { it.input == "LOCAL MEDIA" } ?: state.mediaReserve
     internal val returnSelected get() = webAudio == WebAudio.UsbReturn
     internal val returnChannel get() = state.channels.firstOrNull { it.input == Channel.playerReturn }
     private var returnSignal = false
@@ -203,6 +207,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         foreground = false
         handler.removeCallbacks(recovery)
+        handler.removeCallbacks(deviceRefresh)
         devices.unregisterAudioDeviceCallback(deviceChanges)
         console.stopFrames()
         browser?.pause()
@@ -265,9 +270,8 @@ class MainActivity : Activity() {
     }
 
     private fun devicesChanged() {
-        routeFailures = 0
-        reconcile(retry = !routeOpening && requestedRoute != appliedRoute)
-        console.invalidate()
+        handler.removeCallbacks(deviceRefresh)
+        handler.postDelayed(deviceRefresh, 180L)
     }
 
     internal fun checkFault() {
@@ -286,7 +290,7 @@ class MainActivity : Activity() {
         val input = usb ?: resolve(candidates, state.inputDevice, false)
         val fallbackInput = if (usb != null) resolve(candidates.filter { !isUsb(it) }, state.inputDevice, false) else null
         val useReturn = usb != null
-        val wantsOutput = foreground && (wantsMediaOutput || useReturn)
+        val wantsOutput = foreground && (wantsMediaOutput || useReturn || (mediaUri != null && (appliedRoute?.output ?: -1) >= 0))
         val outputInventory = audioDevices(false)
         val outputs = rankedOutputs(outputInventory.map { endpoint(it) }, state.outputDevice)
         val output = if (wantsOutput || (input != null && wantMonitor))
@@ -302,23 +306,28 @@ class MainActivity : Activity() {
         }
         if (!retry && requestedRoute == next && (next == null || routeOpening || appliedRoute != null)) {
             mediaOutput = wantsMediaOutput && (appliedRoute?.output ?: -1) >= 0
+            applyState()
             console.refresh()
             return
         }
         handler.removeCallbacks(recovery)
-        if (requestedRoute != next) routeFailures = 0
+        val oldDesired = requestedRoute
+        if (oldDesired != next) routeFailures = 0
         requestedRoute = next
         routeOpening = next != null
-        appliedRoute = null
-        returnSignal = useReturn
+        // Keep last verified stream state until the worker reports the new state.
+        val previousRequest = appliedRoute
+        val preserveOutput = next != null && (previousRequest?.output ?: -1) >= 0 &&
+            (previousRequest?.output == next.output || (oldDesired?.output == next.output && previousRequest?.output?.let { id -> id == 0 || outputs.any { it.id == id } } == true)) &&
+            (NativeAudio.fault() and 2) == 0
+        if (!preserveOutput) mediaOutput = false
+        if (next == null) { appliedRoute = null; capturing = false; monitoring = false; returnSignal = false }
         applyState()
         val ticket = ++revision
-        capturing = false
-        monitoring = false
-        mediaOutput = false
-        if (next != null) audioStatus = "OPENING AUDIO"
+        if (next != null && !preserveOutput) audioStatus = "RECOVERING AUDIO"
         console.refresh()
-        val attempts = next?.let { routeAttempts(it, outputs, fallbackInput?.id) }.orEmpty()
+        val effective = next?.let { if (preserveOutput) it.copy(output = previousRequest!!.output, listenMic = it.listenMic && outputs.any { ep -> ep.id == previousRequest.output && ep.kind.monitorSafe }) else it }
+        val attempts = effective?.let { routeAttempts(it, outputs, fallbackInput?.id) }.orEmpty()
         worker.execute {
             if (ticket != revision) return@execute
             if (next == null) {
@@ -331,21 +340,32 @@ class MainActivity : Activity() {
                 if (ticket != revision) return@execute
                 applied = attempt
                 result = NativeAudio.open(attempt.input, attempt.output, attempt.listenMic, attempt.returnInput)
-                if (result == 0) break
+                if (result == 0) {
+                    // Native open can succeed with output alone. Try alternate
+                    // input on the SAME healthy output, never another output.
+                    if (attempt.input >= 0 && NativeAudio.inputDeviceId() < 0 && fallbackInput != null) {
+                        val alternate = attempt.copy(input = fallbackInput.id, returnInput = false)
+                        NativeAudio.open(alternate.input, alternate.output, alternate.listenMic, false)
+                        applied = alternate
+                    }
+                    break
+                }
             }
             val actualOutput = if (result == 0 && applied.output >= 0) NativeAudio.outputDeviceId() else -1
+            val actualInput = if (result == 0) NativeAudio.inputDeviceId() else -1
+            val actualReturn = result == 0 && NativeAudio.returnActive()
             val outputName = outputInventory.firstOrNull { it.id == actualOutput }?.productName
                 ?: "ANDROID OUTPUT"
-            val inputName = candidates.firstOrNull { it.id == applied.input }?.productName ?: "INPUT"
+            val inputName = candidates.firstOrNull { it.id == actualInput }?.productName ?: "INPUT"
             handler.post {
                 if (ticket == revision) {
                     routeOpening = false
-                    appliedRoute = applied.takeIf { result == 0 }
+                    appliedRoute = applied.copy(input = actualInput, returnInput = actualReturn).takeIf { result == 0 }
                     returnSignal = appliedRoute?.returnInput == true
-                    applyState()
-                    capturing = result == 0 && applied.input >= 0
+                    capturing = result == 0 && actualInput >= 0
                     monitoring = capturing && applied.listenMic
                     mediaOutput = result == 0 && applied.output >= 0 && wantsMediaOutput
+                    applyState()
                     audioStatus = when {
                         result != 0 -> "RECOVERING · ANDROID MEDIA AVAILABLE"
                         monitoring -> "MONITOR · $outputName"
@@ -356,7 +376,7 @@ class MainActivity : Activity() {
                     }
                     // A healthy fallback is not torn down just to retry a missing device.
                     // Retry only when the demanded output (or all native streams) is absent.
-                    if (result != 0 || (wantsMediaOutput && applied.output < 0)) {
+                    if (result != 0 || (wantsMediaOutput && applied.output < 0) || (next.input >= 0 && actualInput < 0)) {
                         handler.postDelayed(recovery, recoveryDelay(routeFailures))
                         routeFailures = (routeFailures + 1).coerceAtMost(4)
                     } else routeFailures = 0
@@ -428,6 +448,7 @@ class MainActivity : Activity() {
     }
 
     internal fun chooseInput(channel: Channel) {
+        if (channel === state.mediaReserve) return
         AlertDialog.Builder(this).setTitle(channel.name)
             .setSingleChoiceItems(Channel.inputs.toTypedArray(), Channel.inputs.indexOf(channel.input)) { dialog, index ->
                 val source = Channel.inputs[index]
@@ -512,15 +533,16 @@ class MainActivity : Activity() {
     }
 
     private fun selectMediaChannel(): Boolean {
-        if (state.channels.any { it.input == "LOCAL MEDIA" }) return true
-        val channel = state.channels.firstOrNull { it.input == "UNASSIGNED" }
-        if (channel == null) {
-            AlertDialog.Builder(this).setMessage("Assign a mixer channel to LOCAL MEDIA to play this source.")
-                .setPositiveButton("OK", null).show()
-            return false
+        // Use existing explicit assignment, otherwise a free ordinary channel.
+        // Reserved MEDIA remains available when all 12 are occupied.
+        val ordinary = state.channels.dropLast(1)
+        if (ordinary.none { it.input == "LOCAL MEDIA" }) {
+            ordinary.firstOrNull { it.input == "UNASSIGNED" }?.let {
+                it.input = "LOCAL MEDIA"
+                state.changed()
+            }
         }
-        channel.input = "LOCAL MEDIA"
-        state.changed()
+        applyState()
         return true
     }
 
@@ -585,10 +607,10 @@ class MainActivity : Activity() {
                 dialog.dismiss()
                 val source = WebAudio.entries[index]
                 if (source == WebAudio.UsbReturn && returnChannel == null) {
-                    val free = state.channels.firstOrNull { it.input == "UNASSIGNED" }
+                    val free = state.channels.dropLast(1).firstOrNull { it.input == "UNASSIGNED" }
                     if (free == null) {
                         AlertDialog.Builder(this).setTitle("Assign Player Return")
-                            .setItems(state.channels.map { it.name }.toTypedArray()) { _, selected ->
+                            .setItems(state.channels.dropLast(1).map { it.name }.toTypedArray()) { _, selected ->
                                 state.channels[selected].input = Channel.playerReturn
                                 state.changed()
                                 selectWebAudio(source)
@@ -639,9 +661,17 @@ class MainActivity : Activity() {
 
     private fun applyState() {
         val selectedReturn = if (returnSignal) returnChannel else null
-        fun route(channel: Channel): Int = playerRoute(Channel.inputs.indexOf(channel.input),
-            selectedReturn != null, channel === selectedReturn)
-        val soloed = state.channels.any { it.solo && route(it) != 0 }
+        val selectedMedia = mediaChannel
+        fun route(channel: Channel): Int = if (channel.input == "LOCAL MEDIA" && channel !== selectedMedia) 0
+            else playerRoute(Channel.inputs.indexOf(channel.input), selectedReturn != null, channel === selectedReturn)
+        val soloed = state.channels.any { channel ->
+            channel.solo && when (route(channel)) {
+                4 -> mediaPlaying
+                5 -> returnReady
+                in 1..3 -> capturing && (monitoring || !mediaPlaying)
+                else -> false
+            }
+        }
         state.channels.forEachIndexed { index, channel ->
             val i = index * 26
             parameters[i] = route(channel).toFloat()
@@ -661,7 +691,7 @@ class MainActivity : Activity() {
             parameters[i + 20] = if (channel.compOn) 1f else 0f
             channel.comp.copyInto(parameters, i + 21)
         }
-        val base = 12 * 26
+        val base = 13 * 26
         val main = state.main
         parameters[base] = if (main.mute) 0f else amplitude(main.level)
         parameters[base + 1] = if (main.eqOn) 1f else 0f
