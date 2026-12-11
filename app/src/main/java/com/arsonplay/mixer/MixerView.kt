@@ -90,11 +90,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
     private val browserLayout = Runnable {
         val bounds = if (state.page == Page.PLAYER && browserSelected && width > 0 && height > 0) {
-            val layout = playerLayout()
-            Rect((originX + layout.left * scale).roundToInt(),
-                (originY + PlayerLayout.top * scale).roundToInt(),
-                (originX + layout.right * scale).roundToInt(),
-                (originY + PlayerLayout.bottom * scale).roundToInt())
+            val bounds = playerLayout().browserBounds(originX, scale, width, height, safe)
+            if (bounds.right > bounds.left && bounds.bottom > bounds.top)
+                Rect(bounds.left, bounds.top, bounds.right, bounds.bottom) else null
         } else null
         host.placeBrowser(bounds)
     }
@@ -1062,13 +1060,15 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private fun playerLayout() = PlayerLayout.resolve(canvasWidth, browserSelected && focusBrowser)
 
     private fun drawPlayer(c: Canvas) {
-        editorHeader(c, if (browserSelected) {
-            if (host.browserOwnsMedia) "PLAYER / BROWSER ▾" else "PLAYER / YOUTUBE ▾"
-        } else "PLAYER / FILE ▾",
-            if (browserSelected) host.webStatus else "PCM → MAIN")
-        click(76f, 2f, min(250f, canvasWidth - 152f), 39f) { playerMenu() }
-        val channel = if (browserSelected) { if (host.browserOwnsMedia || host.mixerWebSelected || host.webPcmActive) host.browserChannel else host.returnChannel } else host.mediaChannel
         val layout = playerLayout()
+        if (!browserSelected) {
+            editorHeader(c, "PLAYER / FILE ▾", "PCM → MAIN")
+            click(76f, 2f, min(250f, canvasWidth - 152f), 39f) { playerMenu() }
+        } else if (layout.strips) {
+            key(c, "MIX", 5f, 2f, 60f, 37f) { show(Page.MIX) }
+            key(c, "BACK", canvasWidth - 65f, 2f, 60f, 37f) { back() }
+        }
+        val channel = if (browserSelected) { if (host.browserOwnsMedia || host.mixerWebSelected || host.webPcmActive) host.browserChannel else host.returnChannel } else host.mediaChannel
         if (layout.strips) {
             if (layout.selected) {
                 val selected = state.channels[state.selected].takeUnless { it === channel }
@@ -1103,8 +1103,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val left = layout.left
         val right = layout.right
         val width = right - left
-        art.rounded(c, left, PlayerLayout.top, right, PlayerLayout.bottom, 4f, 0xff0a1013.toInt())
         if (!browserSelected) {
+            art.rounded(c, left, PlayerLayout.top, right, PlayerLayout.bottom, 4f, 0xff0a1013.toInt())
             art.text(c, host.mediaName.ifBlank { "Choose a file or audio link" }.take(44),
                 (left + right) * .5f, 111f, 14f, CYAN)
             art.text(c, host.mediaStatus.ifBlank { channel?.let { "${it.name} · PCM TO MAIN" } ?: "ASSIGN LOCAL MEDIA" },
@@ -1125,9 +1125,11 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     // Secondary functions are contextual, not a permanent row stealing video area.
-    private fun playerMenu() {
+    fun playerMenu() {
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (browserSelected) {
+            actions += "Recent YouTube videos" to { host.showRecentYouTube() }
+            actions += "Mixer" to { show(Page.MIX) }
             actions += "Open audio player" to { host.switchToFile(); browserSelected = false; refresh() }
             if (host.browserOwnsMedia) {
                 actions += (if (state.sonKuOn) "8D SonKu · ON" else "8D SonKu · OFF") to {
@@ -1143,7 +1145,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         } else {
             actions += "Open YouTube" to { host.switchToWeb(); browserSelected = true; refresh() }
         }
-        AlertDialog.Builder(host).setTitle("Player")
+        AlertDialog.Builder(host).setTitle(if (browserSelected) "Player · ${host.webStatus}" else "Player")
             .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }
             .show()
     }

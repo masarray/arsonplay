@@ -41,4 +41,18 @@ class MixerLayoutTest {
         assertEquals(6, count + 1)
         assertEquals(785f, 5f + count * (width + 6f) + width, 0.01f)
     }
+
+    @Test fun browserUsesFullSafeHeightBetweenMixerStrips() {
+        val layout = PlayerLayout.resolve(873f, false)
+        assertEquals(BrowserBounds(268, 16, 769, 400),
+            layout.browserBounds(22f, 1f, 920, 412, intArrayOf(18, 16, 12, 12)))
+    }
+
+    @Test fun expandedAndNarrowBrowsersUseEntireSafeArea() {
+        val insets = intArrayOf(21, 9, 14, 4)
+        for (layout in listOf(PlayerLayout.resolve(873f, true), PlayerLayout.resolve(500f, false))) {
+            assertEquals(BrowserBounds(21, 9, 1006, 504),
+                layout.browserBounds(21f, 1f, 1020, 508, insets))
+        }
+    }
 }

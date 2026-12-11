@@ -1,6 +1,7 @@
 package com.arsonplay.mixer
 
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 internal fun visibleChannels(consoleWidth: Float, selectorWidth: Float, channelCount: Int): Int {
     val strip = 116f
@@ -13,6 +14,12 @@ internal fun mixerStripWidth(deckWidth: Float, start: Float, inputCount: Int): F
 
 /** Canonical PLAYER geometry, shared by Canvas and embedded browser bounds. */
 internal data class PlayerLayout(val strips: Boolean, val selected: Boolean, val sourceX: Float, val left: Float, val right: Float) {
+    fun browserBounds(originX: Float, scale: Float, width: Int, height: Int, safe: IntArray): BrowserBounds {
+        val browserLeft = if (strips) (originX + left * scale).roundToInt() else safe[0]
+        val browserRight = if (strips) (originX + right * scale).roundToInt() else width - safe[2]
+        return BrowserBounds(browserLeft, safe[1], browserRight, height - safe[3])
+    }
+
     companion object {
         const val top = 49f
         const val bottom = 388f
@@ -25,3 +32,5 @@ internal data class PlayerLayout(val strips: Boolean, val selected: Boolean, val
         }
     }
 }
+
+internal data class BrowserBounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
