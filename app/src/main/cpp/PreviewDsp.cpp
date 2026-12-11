@@ -39,7 +39,7 @@ public:
         version.fetch_add(1);
     }
 
-    int start(int inputId, int outputId, bool monitorMic) {
+    int start(int inputId, int outputId, bool monitorMic, bool returnInput) {
         stop();
         error.store(AAUDIO_OK);
         int rate = 0;
@@ -62,6 +62,10 @@ public:
         }
         if (!input && !output) return AAUDIO_ERROR_UNAVAILABLE;
         captureOnly = output == nullptr;
+        useReturn = returnInput;
+        if (useReturn && (!input || AAudioStream_getChannelCount(input) < 2)) {
+            return failed(AAUDIO_ERROR_INVALID_FORMAT);
+        }
         includeMicInBus = captureOnly || monitorMic;
         streamRate = output ? rate : AAudioStream_getSampleRate(input);
         if (streamRate <= 0) return failed(AAUDIO_ERROR_INVALID_RATE);
@@ -106,6 +110,7 @@ private:
     unsigned streamRate = 48000;
     bool includeMicInBus = true;
     bool captureOnly = false;
+    bool useReturn = false;
     std::array<Frame, ringSize> ring{};
     std::atomic<unsigned> read{0}, write{0}, version{0};
     std::array<std::atomic<float>, channelCount * controls + 1> parameters{};
@@ -226,7 +231,7 @@ private:
                 auto& ch = channels[c];
                 const auto& p = ch.applied;
                 const int route = static_cast<int>(p[0]);
-                if (route == 0) continue;
+                if (route == 0 || (route == 5 && !useReturn) || (route < 4 && useReturn)) continue;
                 for (int i = 0; i < count; ++i) {
                     ch.trim += (p[1] - ch.trim) * smooth;
                     auto frame = route == 4 ? file[i] : source[i];
@@ -247,7 +252,7 @@ private:
                     const float right = r[i] * ch.rightGain;
                     peak[c * 2] = std::max(peak[c * 2], std::abs(left));
                     peak[c * 2 + 1] = std::max(peak[c * 2 + 1], std::abs(right));
-                    if (route == 4 || includeMicInBus) {
+                    if (route == 4 || route == 5 || includeMicInBus) {
                         sumL[i] += left;
                         sumR[i] += right;
                     }
@@ -275,8 +280,8 @@ private:
 Monitor monitor;
 }
 
-extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_open(JNIEnv*, jobject, jint input, jint output, jboolean listenMic) {
-    return monitor.start(input, output, listenMic);
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_open(JNIEnv*, jobject, jint input, jint output, jboolean listenMic, jboolean returnInput) {
+    return monitor.start(input, output, listenMic, returnInput);
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_close(JNIEnv*, jobject) {
     monitor.stop();

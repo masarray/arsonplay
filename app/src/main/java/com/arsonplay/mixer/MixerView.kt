@@ -598,32 +598,46 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun playerHasStrips(): Boolean = canvasWidth >= 540f && (!browserSelected || !focusBrowser)
-    private fun browserLeft(): Float = if (playerHasStrips()) 124f else 5f
+    private fun browserLeft(): Float = if (playerHasStrips() && (!browserSelected || host.returnSelected)) 124f else 5f
     private fun browserRight(): Float = canvasWidth - if (playerHasStrips()) 122f else 5f
 
     private fun drawPlayer(c: Canvas) {
-        key(c, "MIX", 5f, 2f, 60f, 37f) { show(Page.MIX) }
-        key(c, "WEB", 71f, 2f, 58f, 37f, browserSelected, "wide") {
-            browserSelected = true; refresh()
+        val widthPerKey = min(65f, (canvasWidth - 30f) / 5f)
+        fun tab(index: Int, label: String, selected: Boolean = false, action: () -> Unit) {
+            val x = 5f + index * (widthPerKey + 5f)
+            key(c, label, x, 2f, widthPerKey, 37f, action = action)
+            if (selected) art.rect(c, x + 9f, 39f, x + widthPerKey - 9f, 41f, CYAN)
         }
-        key(c, "FILE", 133f, 2f, 58f, 37f, !browserSelected, "wide") {
-            browserSelected = false; refresh()
+        tab(0, "MIX") { show(Page.MIX) }
+        tab(1, "WEB", browserSelected) {
+            if (!browserSelected) host.switchToWeb()
+            browserSelected = true
+            refresh()
         }
+        tab(2, "FILE", !browserSelected) { browserSelected = false; refresh() }
         if (browserSelected) {
-            if (canvasWidth >= 540f) key(c, if (focusBrowser) "STRIPS" else "WIDE", 195f, 2f, 65f, 37f,
-                focusBrowser, "wide") { focusBrowser = !focusBrowser; refresh() }
-            key(c, if (host.browserAudio) "DEVICE ON" else "DEVICE OFF", 264f, 2f, 88f, 37f,
-                host.browserAudio, "wide") { host.toggleBrowserAudio() }
-            if (canvasWidth >= 590f) art.text(c, if (host.browserAudio) "DEVICE AUDIO · OUTSIDE MIXER" else "DEVICE AUDIO MUTED", canvasWidth - 10f, 22f,
-                10f, DIM, Paint.Align.RIGHT)
+            tab(3, if (host.returnSelected) "USB" else "SOURCE", host.returnSelected) { host.chooseWebAudio() }
+            if (canvasWidth >= 540f) tab(4, if (focusBrowser) "STRIPS" else "WIDE", focusBrowser) {
+                focusBrowser = !focusBrowser
+                refresh()
+            }
+            if (canvasWidth >= 610f) {
+                art.text(c, host.webStatus, canvasWidth - 10f, 22f, 10f, DIM, Paint.Align.RIGHT)
+            }
         } else if (canvasWidth >= 440f) {
             art.text(c, "AUDIO → CHANNEL → MAIN", canvasWidth - 10f, 22f, 10f, CYAN, Paint.Align.RIGHT)
         }
-        val channel = if (browserSelected) state.channel
-            else state.channels.firstOrNull { it.input == "LOCAL MEDIA" } ?: state.channel
+        val channel = if (browserSelected) host.returnChannel
+            else state.channels.firstOrNull { it.input == "LOCAL MEDIA" }
         if (playerHasStrips()) {
-            strip(c, 4f, channel, channel.level, meters[state.channels.indexOf(channel)], false,
-                set = { v -> channel.level = v; state.changed(); invalidate() }) { host.chooseInput(channel) }
+            if (channel != null && (!browserSelected || host.returnSelected)) {
+                strip(c, 4f, channel, channel.level, meters[state.channels.indexOf(channel)], false,
+                    label = if (browserSelected) "PLAYER RETURN" else channel.name,
+                    source = if (browserSelected) {
+                        if (host.returnReady) "USB PCM → MAIN" else "WAITING FOR USB"
+                    } else sourceLabel(channel),
+                    set = { v -> channel.level = v; state.changed(); invalidate() }) { host.chooseInput(channel) }
+            }
             strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false, set = { v ->
                 state.main.level = v; state.changed(); invalidate()
             }) { show(Page.METERS) }
@@ -635,7 +649,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         if (!browserSelected) {
             art.text(c, host.mediaName.ifBlank { "Choose a file or audio link" }.take(44),
                 (left + right) * .5f, 151f, 14f, CYAN)
-            art.text(c, host.mediaStatus.ifBlank { "${channel.name} · PCM TO MAIN" },
+            art.text(c, host.mediaStatus.ifBlank { channel?.let { "${it.name} · PCM TO MAIN" } ?: "ASSIGN LOCAL MEDIA" },
                 (left + right) * .5f, 180f, 10f, LABEL)
             val buttonWidth = min(120f, (width - 24f) / 3f)
             val first = (left + right - 3f * buttonWidth - 12f) * .5f

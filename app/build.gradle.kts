@@ -12,8 +12,8 @@ android {
         applicationId = "com.arsonplay.mixer"
         minSdk = 28
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4-field"
+        versionCode = 5
+        versionName = "0.5-field"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("approvedArtwork"))

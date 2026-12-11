@@ -25,7 +25,7 @@ import kotlin.math.pow
 
 internal object NativeAudio {
     init { System.loadLibrary("arsonplay") }
-    external fun open(input: Int, output: Int, listenMic: Boolean): Int
+    external fun open(input: Int, output: Int, listenMic: Boolean, returnInput: Boolean): Int
     external fun setMediaPlaying(enabled: Boolean)
     external fun resetMedia()
     external fun pendingMedia(): Int
@@ -49,7 +49,7 @@ class MainActivity : Activity() {
     private var foreground = false
     private var wantMonitor = false
     private var inputEnabled = true
-    private data class AudioRoute(val input: Int, val output: Int, val listenMic: Boolean)
+    private data class AudioRoute(val input: Int, val output: Int, val listenMic: Boolean, val returnInput: Boolean = false)
     private var requestedRoute: AudioRoute? = null
     private var appliedRoute: AudioRoute? = null
     internal val monitorArmed get() = wantMonitor
@@ -62,8 +62,25 @@ class MainActivity : Activity() {
         private set
     @Volatile private var revision = 0
     private lateinit var player: LocalPcmPlayer
-    private var deviceAudio = false
-    internal val browserAudio get() = deviceAudio
+    private enum class WebAudio { Auto, Silent, UsbReturn }
+    private var webAudio = WebAudio.Auto
+    internal val browserAudio get() = webAudio == WebAudio.Auto
+    internal val returnSelected get() = webAudio == WebAudio.UsbReturn
+    internal val returnChannel get() = state.channels.firstOrNull { it.input == Channel.playerReturn }
+    private var returnSignal = false
+    private var returnAssigned = false
+    internal val returnReady get() = appliedRoute?.returnInput == true && capturing
+    internal val webStatus get() = when (webAudio) {
+        WebAudio.Silent -> "WEB MUTED"
+        WebAudio.Auto -> "WEB AUDIO · ANDROID"
+        WebAudio.UsbReturn -> when {
+            !hasMicrophone() -> "USB RETURN · ALLOW INPUT"
+            returnChannel == null -> "USB RETURN · ASSIGN CHANNEL"
+            !returnReady -> "USB RETURN · WAITING FOR INPUT"
+            (appliedRoute?.output ?: -1) < 0 -> "USB RETURN · WAITING FOR OUTPUT"
+            else -> "USB RETURN → MAIN"
+        }
+    }
     internal var mediaOutput = false
         private set
     internal val metersLive get() = capturing || mediaOutput
@@ -109,7 +126,10 @@ class MainActivity : Activity() {
                 cutout?.safeInsetRight ?: 0, cutout?.safeInsetBottom ?: 0)
             insets
         }
-        state.onChange = ::applyState
+        state.onChange = {
+            if (returnSelected && (returnChannel != null) != returnAssigned) reconcile()
+            applyState()
+        }
         applyState()
         getPreferences(MODE_PRIVATE).getString("media-uri", null)?.let {
             mediaUri = Uri.parse(it)
@@ -195,10 +215,10 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != 1 && requestCode != 3) return
+        if (requestCode !in 1..4 || requestCode == 2) return
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             setInputEnabled(true)
-            wantMonitor = requestCode == 3
+            if (requestCode == 3) wantMonitor = true
         }
         reconcile(retry = true)
     }
@@ -221,12 +241,21 @@ class MainActivity : Activity() {
 
     private fun reconcile(retry: Boolean = false) {
         val allowed = foreground && inputEnabled && hasMicrophone()
-        val input = if (allowed) resolve(audioDevices(true), state.inputDevice, false) else null
-        val output = if (foreground && (wantsMediaOutput || (input != null && wantMonitor)))
+        val candidates = if (allowed) audioDevices(true) else emptyList()
+        returnAssigned = returnChannel != null
+        val usb = if (returnSelected && returnAssigned) {
+            val inputs = candidates.filter { isUsb(it) && (it.channelCounts.isEmpty() || it.channelCounts.any { n -> n >= 2 }) }
+            inputs.firstOrNull { deviceKey(it) == state.inputDevice } ?: inputs.firstOrNull()
+        } else null
+        val input = usb ?: resolve(candidates, state.inputDevice, false)
+        val fallbackInput = if (usb != null) resolve(candidates.filter { !isUsb(it) }, state.inputDevice, false) else null
+        val useReturn = usb != null
+        val wantsOutput = foreground && (wantsMediaOutput || useReturn)
+        val output = if (wantsOutput || (input != null && wantMonitor))
             resolve(audioDevices(false), state.outputDevice, true) else null
-        val outputId = output?.id ?: if (foreground && wantsMediaOutput && state.outputDevice.isEmpty()) 0 else -1
+        val outputId = output?.id ?: if (wantsOutput && state.outputDevice.isEmpty()) 0 else -1
         val listenMic = input != null && wantMonitor && output != null
-        val next = if (input != null || outputId >= 0) AudioRoute(input?.id ?: -1, outputId, listenMic) else null
+        val next = if (input != null || outputId >= 0) AudioRoute(input?.id ?: -1, outputId, listenMic, useReturn) else null
         if (next == null) {
             audioStatus = when {
                 foreground && inputEnabled && !hasMicrophone() -> "TAP ENABLE LIVE INPUT"
@@ -241,6 +270,8 @@ class MainActivity : Activity() {
         }
         requestedRoute = next
         appliedRoute = null
+        returnSignal = useReturn
+        applyState()
         val ticket = ++revision
         capturing = false
         monitoring = false
@@ -255,18 +286,24 @@ class MainActivity : Activity() {
                 return@execute
             }
             var applied = next
-            var result = NativeAudio.open(applied.input, applied.output, applied.listenMic)
+            var result = NativeAudio.open(applied.input, applied.output, applied.listenMic, applied.returnInput)
             if (result != 0 && next.output >= 0 && fileRequested && ticket == revision) {
                 applied = AudioRoute(-1, next.output, false)
-                result = NativeAudio.open(-1, applied.output, false)
+                result = NativeAudio.open(-1, applied.output, false, false)
             }
             if (result != 0 && next.input >= 0 && next.output >= 0 && ticket == revision) {
-                applied = AudioRoute(next.input, -1, false)
-                result = NativeAudio.open(applied.input, -1, false)
+                applied = next.copy(output = -1, listenMic = false)
+                result = NativeAudio.open(applied.input, -1, false, applied.returnInput)
+            }
+            if (result != 0 && fallbackInput != null && ticket == revision) {
+                applied = AudioRoute(fallbackInput.id, -1, false)
+                result = NativeAudio.open(applied.input, -1, false, false)
             }
             handler.post {
                 if (ticket == revision) {
                     appliedRoute = applied.takeIf { result == 0 }
+                    returnSignal = appliedRoute?.returnInput == true
+                    applyState()
                     capturing = result == 0 && applied.input >= 0
                     monitoring = capturing && applied.listenMic
                     mediaOutput = result == 0 && applied.output >= 0 && wantsMediaOutput
@@ -323,7 +360,11 @@ class MainActivity : Activity() {
     internal fun chooseInput(channel: Channel) {
         AlertDialog.Builder(this).setTitle(channel.name)
             .setSingleChoiceItems(Channel.inputs.toTypedArray(), Channel.inputs.indexOf(channel.input)) { dialog, index ->
-                channel.input = Channel.inputs[index]
+                val source = Channel.inputs[index]
+                if (source == Channel.playerReturn) {
+                    returnChannel?.takeIf { it !== channel }?.input = Channel.inputs[0]
+                }
+                channel.input = source
                 state.changed()
                 console.invalidate()
                 dialog.dismiss()
@@ -413,9 +454,42 @@ class MainActivity : Activity() {
         return true
     }
 
-    internal fun toggleBrowserAudio() {
-        deviceAudio = !deviceAudio
-        browser?.takeIf { it.visibility == View.VISIBLE }?.deviceAudio(deviceAudio)
+    internal fun switchToWeb() {
+        if (mediaPlaying) player.pause()
+    }
+
+    internal fun chooseWebAudio() {
+        AlertDialog.Builder(this).setTitle("Player audio source")
+            .setSingleChoiceItems(arrayOf("Auto · play web audio on Android", "Silent web",
+                "USB return · stereo from another player"), webAudio.ordinal) { dialog, index ->
+                dialog.dismiss()
+                val source = WebAudio.entries[index]
+                if (source == WebAudio.UsbReturn && returnChannel == null) {
+                    val free = state.channels.firstOrNull { it.input == "UNASSIGNED" }
+                    if (free == null) {
+                        AlertDialog.Builder(this).setTitle("Assign Player Return")
+                            .setItems(state.channels.map { it.name }.toTypedArray()) { _, selected ->
+                                state.channels[selected].input = Channel.playerReturn
+                                state.changed()
+                                selectWebAudio(source)
+                            }.setNegativeButton("Cancel", null).show()
+                        return@setSingleChoiceItems
+                    }
+                    free.input = Channel.playerReturn
+                    state.changed()
+                }
+                selectWebAudio(source)
+            }.show()
+    }
+
+    private fun selectWebAudio(source: WebAudio) {
+        webAudio = source
+        browser?.takeIf { it.visibility == View.VISIBLE }?.deviceAudio(browserAudio)
+        if (returnSelected) {
+            setInputEnabled(true)
+            if (!hasMicrophone()) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 4)
+        }
+        reconcile()
         console.refresh()
     }
 
@@ -426,7 +500,7 @@ class MainActivity : Activity() {
             browser?.visibility = View.GONE
             return
         }
-        val pane = browser ?: BrowserPane(this, content, deviceAudio).also {
+        val pane = browser ?: BrowserPane(this, content, browserAudio).also {
             content.addView(it, FrameLayout.LayoutParams(1, 1))
             browser = it
         }
@@ -440,15 +514,17 @@ class MainActivity : Activity() {
             pane.layoutParams = layout
         }
         pane.visibility = View.VISIBLE
-        pane.deviceAudio(deviceAudio)
+        pane.deviceAudio(browserAudio)
     }
 
     private fun applyState() {
-        val soloed = state.channels.any { it.solo }
+        val selectedReturn = if (returnSignal) returnChannel else null
+        fun route(channel: Channel): Int = playerRoute(Channel.inputs.indexOf(channel.input),
+            selectedReturn != null, channel === selectedReturn)
+        val soloed = state.channels.any { it.solo && route(it) != 0 }
         state.channels.forEachIndexed { index, channel ->
             val i = index * 10
-            val route = Channel.inputs.indexOf(channel.input)
-            parameters[i] = if (route in 1..4) route.toFloat() else 0f
+            parameters[i] = route(channel).toFloat()
             parameters[i + 1] = 10f.pow(channel.trim / 20f)
             val gain = if (channel.mute || (soloed && !channel.solo)) 0f else amplitude(channel.level)
             parameters[i + 2] = gain * (1f - channel.pan.coerceAtLeast(0f))
