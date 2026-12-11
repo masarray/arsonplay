@@ -1,0 +1,124 @@
+package com.arsonplay.mixer
+
+import android.os.SystemClock
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewCompat
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.max
+
+@RunWith(AndroidJUnit4::class)
+class WebViewPcmQualificationTest {
+    @Test fun browserCaptureContinuesAfterWebViewMuteAndMainControlsNativeOutput() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val origin = "https://appassets.androidplatform.net"
+        val admitted = AtomicInteger()
+        val params = FloatArray(MixerControlDispatch.SIZE)
+        val dispatch = MixerControlDispatch(params.size)
+        val ruby = 13 * MixerControlDispatch.STRIDE
+        val master = MixerControlDispatch.MAIN
+        for (channel in 0 until MixerControlDispatch.CHANNELS) {
+            params[channel * MixerControlDispatch.STRIDE + 26] = when (channel) {
+                12 -> 100f
+                13 -> 102f
+                else -> (channel + 1).toFloat()
+            }
+        }
+        params[ruby] = 6f
+        params[master + 25] = 1f
+        params.fill(-60f, MixerControlDispatch.SENDS, MixerControlDispatch.BUSES)
+        val peaks = FloatArray(30)
+        val player = LocalPcmPlayer(inst.targetContext, browser = true) {}
+        var view: WebView? = null
+
+        fun waitFor(label: String, predicate: () -> Boolean) {
+            val deadline = SystemClock.elapsedRealtime() + 12000
+            while (SystemClock.elapsedRealtime() < deadline) {
+                SystemClock.sleep(80)
+                NativeAudio.readPeaks(peaks, false)
+                if (predicate()) return
+            }
+            fail("$label. Accepted packets with signal: ${admitted.get()}")
+        }
+
+        fun sourcePeak() = max(peaks[26], peaks[27])
+        fun mainPeak() = max(peaks[28], peaks[29])
+        try {
+            NativeAudio.setMediaPlaying(false)
+            NativeAudio.setSonKuEnabled(false)
+            assertEquals("Output-only native route", 0, NativeAudio.open(-1, 0, false, false))
+            assertTrue(dispatch.publish(params))
+            inst.runOnMainSync {
+                player.resetWebPlayback(true)
+                val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/",
+                    WebViewAssetLoader.AssetsPathHandler(inst.context)).build()
+                val bridge = BrowserPcmBridge(inst.targetContext, { bytes, ack ->
+                    player.offerWebPacket(bytes, true) { peak, accepted ->
+                        if (accepted && peak > .01f) admitted.incrementAndGet()
+                        ack()
+                    }
+                }, {}, setOf(origin))
+                view = WebView(inst.targetContext).also { web ->
+                    web.settings.javaScriptEnabled = true
+                    web.settings.mediaPlaybackRequiresUserGesture = false
+                    bridge.install(web)
+                    web.webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                            if (request.url.toString() == "$origin/qualification.html") {
+                                val html = """<!doctype html><video playsinline></video>"""
+                                return WebResourceResponse("text/html", "UTF-8", html.byteInputStream())
+                            }
+                            return bridge.intercept(request.url) ?: loader.shouldInterceptRequest(request.url)
+                        }
+
+                        override fun onPageFinished(view: WebView, url: String) {
+                            bridge.enable(view, true)
+                            view.evaluateJavascript("""
+                                (async () => {
+                                    const response = await fetch('/assets/owned-av.mp4');
+                                    const video = document.querySelector('video');
+                                    video.src = URL.createObjectURL(new Blob([await response.arrayBuffer()], {type: 'video/mp4'}));
+                                    await video.play();
+                                })()
+                            """.trimIndent(), null)
+                        }
+                    }
+                    web.loadUrl("$origin/qualification.html")
+                }
+            }
+            waitFor("WebView decoded audio must reach both meters") {
+                admitted.get() >= 5 && sourcePeak() > .02f && mainPeak() > .02f
+            }
+
+            inst.runOnMainSync { WebViewCompat.setAudioMuted(requireNotNull(view), true) }
+            val beforeMute = admitted.get()
+            waitFor("Native PCM must continue after disabling WebView audio output") {
+                admitted.get() > beforeMute + 12 && sourcePeak() > .02f && mainPeak() > .02f
+            }
+            params[master + 24] = 1f
+            assertTrue(dispatch.publish(params))
+            waitFor("MAIN mute must silence MAIN while browser channel remains live") {
+                sourcePeak() > .02f && mainPeak() < .0001f
+            }
+            params[master + 24] = 0f
+            assertTrue(dispatch.publish(params))
+            waitFor("MAIN unmute must restore PCM") { mainPeak() > .02f }
+            params[ruby + 2] = -60f
+            assertTrue(dispatch.publish(params))
+            waitFor("Browser fader must control both channel and MAIN") {
+                sourcePeak() < .001f && mainPeak() < .001f && admitted.get() > beforeMute + 16
+            }
+        } finally {
+            inst.runOnMainSync { view?.destroy(); player.close() }
+            NativeAudio.close()
+        }
+    }
+}

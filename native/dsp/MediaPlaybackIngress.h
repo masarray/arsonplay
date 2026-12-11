@@ -18,6 +18,7 @@ void render(StereoFrame* output, unsigned count, unsigned rate) noexcept;
 
 namespace arsonplay::browser {
 void resetDecoded() noexcept;
+bool pushLive(const float* interleaved, unsigned frames, unsigned rate) noexcept;
 unsigned pushDecoded(const float* stereo,unsigned frames,unsigned rate) noexcept;
 void setPlaying(bool enabled) noexcept;
 unsigned pending() noexcept;

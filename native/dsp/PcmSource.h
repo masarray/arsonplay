@@ -49,19 +49,30 @@ public:
         return read_.load(std::memory_order_acquire) - flush_.load(std::memory_order_relaxed);
     }
 
-    void render(StereoFrame* output, unsigned count, unsigned rate) noexcept {
+    void render(StereoFrame* output, unsigned count, unsigned rate, unsigned liveTarget = 0) noexcept {
         auto read = read_.load(std::memory_order_relaxed);
         const auto revision = revision_.load(std::memory_order_acquire);
         if (revision != seenRevision_) {
             read = flush_.load(std::memory_order_relaxed);
             phase_ = 0;
+            livePrimed_ = false;
             seenRevision_ = revision;
         }
         const auto write = write_.load(std::memory_order_acquire);
         const auto active = playing_.load(std::memory_order_acquire);
+        // File playback follows its decoder clock. Live content prebuffers only
+        // after start/underrun and tracks small independent clock differences.
+        const auto buffered = write - read;
+        double drift = 1.0;
+        if (liveTarget != 0) {
+            if (!active || buffered == 0) livePrimed_ = false;
+            if (active && buffered >= liveTarget) livePrimed_ = true;
+            const auto error = (static_cast<double>(buffered) - liveTarget) / liveTarget;
+            drift += std::clamp(error * .004, -.004, .004);
+        }
         for (unsigned i = 0; i < count; ++i) {
             output[i] = {};
-            if (!active || read == write) continue;
+            if (!active || read == write || (liveTarget != 0 && !livePrimed_)) continue;
             const auto& a = ring_[read % capacity];
             const auto& b = write - read > 1 ? ring_[(read + 1) % capacity] : a;
             const auto mix = static_cast<float>(phase_);
@@ -69,11 +80,12 @@ public:
                 a.sample.left + (b.sample.left - a.sample.left) * mix,
                 a.sample.right + (b.sample.right - a.sample.right) * mix
             };
-            phase_ += static_cast<double>(a.rate) / rate;
+            phase_ += static_cast<double>(a.rate) / rate * drift;
             const auto advance = static_cast<unsigned>(phase_);
             read += std::min(advance, write - read);
             phase_ -= advance;
         }
+        if (liveTarget != 0 && read == write) livePrimed_ = false;
         read_.store(read, std::memory_order_release);
         if (appliedRevision_.load(std::memory_order_relaxed) != seenRevision_)
             appliedRevision_.store(seenRevision_, std::memory_order_release);
@@ -89,5 +101,6 @@ private:
     std::atomic<unsigned> appliedRevision_{0};
     unsigned seenRevision_ = 0;
     double phase_ = 0;
+    bool livePrimed_ = false;
 };
 }

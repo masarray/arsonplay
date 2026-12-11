@@ -15,8 +15,10 @@ public:
     std::atomic<media::SpatialStatus> status{media::SpatialStatus::Waiting};
     unsigned preparedRate=0;
     bool prepared=false;
+    std::atomic<unsigned> liveTarget{0};
     void reset() noexcept {
         queue.reset();preparedRate=0;prepared=false;
+        liveTarget.store(0, std::memory_order_release);
         status.store(media::SpatialStatus::Waiting,std::memory_order_release);
     }
     unsigned push(const float* stereo,unsigned frames,unsigned rate) noexcept {
@@ -57,11 +59,22 @@ unsigned pushDecoded(const float* pcm,unsigned n,unsigned rate) noexcept {return
 void render(StereoFrame* out,unsigned n,unsigned rate) noexcept {playerLane.queue.render(out,n,rate);}
 }
 namespace browser {
+bool pushLive(const float* pcm, unsigned frames, unsigned rate) noexcept {
+    // Bound live latency. File decoders may fill the deeper playback buffer.
+    // Only this lane's producer writes, so available room can't shrink here.
+    constexpr unsigned maxBufferedMs = 100;
+    const auto limit = rate * maxBufferedMs / 1000;
+    if (!pcm || !frames || browserLane.queue.pending() + frames > limit ||
+        browserLane.queue.writable() < frames) return false;
+    browserLane.liveTarget.store(rate * 40 / 1000, std::memory_order_release);
+    return browserLane.queue.push(pcm, frames, rate) == frames;
+}
+
 void resetDecoded() noexcept {browserLane.reset();}
 void setPlaying(bool enabled) noexcept {browserLane.queue.playing(enabled);}
 unsigned pending() noexcept {return browserLane.queue.pending();}
 void setSpatialEnabled(bool enabled) noexcept {browserLane.enabled.store(enabled,std::memory_order_release);}
 unsigned pushDecoded(const float* pcm,unsigned n,unsigned rate) noexcept {return browserLane.push(pcm,n,rate);}
-void render(StereoFrame* out,unsigned n,unsigned rate) noexcept {browserLane.queue.render(out,n,rate);}
+void render(StereoFrame* out,unsigned n,unsigned rate) noexcept {browserLane.queue.render(out,n,rate,browserLane.liveTarget.load(std::memory_order_acquire));}
 }
 }

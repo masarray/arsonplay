@@ -28,7 +28,9 @@ internal class BrowserPane(
     context: Context, private val root: FrameLayout, audible: Boolean,
     private val onMediaOpen: (String) -> Unit,
     private val onMediaLeave: () -> Unit,
-    private val onMediaToggle: () -> Unit
+    private val onMediaToggle: () -> Unit,
+    onPcmPacket: (ByteArray, () -> Unit) -> Unit,
+    private val onPcmIdle: () -> Unit
 ) : LinearLayout(context) {
     private val history = context.getSharedPreferences("player-browser", Context.MODE_PRIVATE)
     private val frame = FrameLayout(context)
@@ -45,6 +47,8 @@ internal class BrowserPane(
     private var ownedAddress: String? = null
     private var failed = false
     private var audible = audible
+    private var captureWanted = false
+    private val pcmBridge = BrowserPcmBridge(context, onPcmPacket, onPcmIdle)
     private val canMute = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO) }
         .getOrDefault(false)
 
@@ -195,7 +199,11 @@ internal class BrowserPane(
                     loadingBar.visibility = if (percent < 100 && !failed) View.VISIBLE else View.INVISIBLE
                 }
             }
+            pcmBridge.install(this)
             webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                    pcmBridge.intercept(request.url)
+
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     if (!request.isForMainFrame) return false
                     val url = request.url.toString()
@@ -210,6 +218,8 @@ internal class BrowserPane(
 
                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                     if (web !== view) return
+                    pcmBridge.detachDocument()
+                    onPcmIdle()
                     failed = false
                     message.visibility = View.GONE
                     if (url != null && BrowserAddress.isPage(url)) currentAddress = url
@@ -223,6 +233,7 @@ internal class BrowserPane(
                         currentAddress = url
                         if (!address.hasFocus()) address.setText(url)
                         history.edit().putString("last-page", url).apply()
+                        pcmBridge.enable(view, captureWanted)
                     }
                     updateBack(view)
                 }
@@ -239,6 +250,8 @@ internal class BrowserPane(
                     if (web !== view) return true
                     hideFullscreen()
                     web = null
+                    pcmBridge.detachDocument()
+                    onPcmIdle()
                     frame.removeView(view)
                     view.destroy()
                     previous.isEnabled = false
@@ -294,6 +307,12 @@ internal class BrowserPane(
         if (ownedAddress != null) navigate(currentAddress)
     }
 
+    fun captureAudio(enabled: Boolean) {
+        if (captureWanted == enabled) return
+        captureWanted = enabled
+        web?.let { pcmBridge.enable(it, enabled) }
+    }
+
     fun deviceAudio(enabled: Boolean) {
         if (audible == enabled) return
         audible = enabled
@@ -320,6 +339,8 @@ internal class BrowserPane(
         hideFullscreen()
         val old = web
         web = null
+        pcmBridge.detachDocument()
+        if (old != null) onPcmIdle()
         old?.let {
             if (canMute) runCatching { WebViewCompat.setAudioMuted(it, true) }
             frame.removeView(it)

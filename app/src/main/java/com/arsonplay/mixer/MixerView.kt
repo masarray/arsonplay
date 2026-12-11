@@ -822,7 +822,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         } else "PLAYER / FILE ▾",
             if (browserSelected) host.webStatus else "PCM → MAIN")
         click(76f, 2f, min(250f, canvasWidth - 152f), 39f) { playerMenu() }
-        val channel = if (browserSelected) { if (host.browserOwnsMedia) host.browserChannel else host.returnChannel } else host.mediaChannel
+        val channel = if (browserSelected) { if (host.browserOwnsMedia || host.webPcmActive) host.browserChannel else host.returnChannel } else host.mediaChannel
         val layout = playerLayout()
         if (layout.strips) {
             if (layout.selected) {
@@ -839,10 +839,10 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     label = if (host.browserOwnsMedia && browserSelected) "BROWSER" else if (browserSelected) "YOUTUBE" else channel.name,
                     tone = if (browserSelected) Tone.RUBY else channel.tone,
                     source = if (browserSelected) {
-                        if (host.browserOwnsMedia) "PCM → MAIN" else if (host.returnReady) "USB PCM → MAIN" else "WAITING FOR USB"
+                        if (host.browserOwnsMedia || host.webPcmActive) "PCM → MIXER" else if (host.returnReady) "USB PCM → MAIN" else "WAITING FOR USB"
                     } else sourceLabel(channel),
                     set = { channel.level = it; state.changed(); invalidate() }) {
-                    if (browserSelected && host.browserOwnsMedia) {
+                    if (browserSelected && (host.browserOwnsMedia || host.webPcmActive)) {
                         state.selected = state.channels.indexOf(channel); state.editingMain = false; show(Page.EDIT)
                     } else host.chooseInput(channel)
                 }

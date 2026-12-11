@@ -24,6 +24,50 @@ internal class LocalPcmPlayer(private val context: Context, private val browser:
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var generation = 0
     private var current: Uri? = null
+    private val livePcm by lazy {
+        ByteBuffer.allocateDirect(BrowserPcmBridge.frames * 8).order(ByteOrder.nativeOrder())
+    }
+
+    // WebView and the file decoder share this producer thread and cannot write
+    // the Browser queue concurrently. Skipped work still returns the IPC credit.
+    fun offerWebPacket(bytes: ByteArray, feedMixer: Boolean, complete: (Float, Boolean) -> Unit) {
+        check(browser)
+        val ticket = generation
+        worker.execute {
+            var peak = 0f
+            var accepted = false
+            if (generation == ticket) {
+                val packet = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                val rate = packet.int
+                if (rate in 8000..192000) {
+                    livePcm.clear()
+                    while (packet.hasRemaining()) {
+                        val raw = packet.float
+                        val sample = if (raw.isFinite()) raw.coerceIn(-1f, 1f) else 0f
+                        peak = maxOf(peak, kotlin.math.abs(sample))
+                        livePcm.putFloat(sample)
+                    }
+                    accepted = !feedMixer || NativeAudio.pushBrowserLive(livePcm, BrowserPcmBridge.frames, rate)
+                }
+            }
+            main.post {
+                complete(if (generation == ticket) peak else 0f, generation == ticket && accepted)
+            }
+        }
+    }
+
+    fun resetWebPlayback(enabled: Boolean) {
+        check(browser)
+        setPlaying(false)
+        val ticket = ++generation
+        worker.execute {
+            if (generation == ticket) {
+                reset()
+                if (enabled) main.post { if (generation == ticket) setPlaying(true) }
+            }
+        }
+    }
+
     private var ready = false
     private var currentAudioOnly = false
     var playing = false

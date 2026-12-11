@@ -631,3 +631,13 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readSendP
     float out[16]{};for(unsigned i=0;i<16;++i)out[i]=monitor.sendPeaks[i].exchange(0.f,std::memory_order_relaxed);
     env->SetFloatArrayRegion(array,0,16,out);
 }
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_arsonplay_mixer_NativeAudio_pushBrowserLive(
+    JNIEnv* env, jobject, jobject buffer, jint frames, jint rate) {
+    if (!buffer || frames <= 0 || frames > 1024 || rate < 8000 || rate > 192000) return JNI_FALSE;
+    const auto* pcm = static_cast<const float*>(env->GetDirectBufferAddress(buffer));
+    if (!pcm || env->GetDirectBufferCapacity(buffer) < frames * 2 * static_cast<jlong>(sizeof(float))) {
+        return JNI_FALSE;
+    }
+    return arsonplay::browser::pushLive(pcm, frames, rate) ? JNI_TRUE : JNI_FALSE;
+}
