@@ -5,6 +5,7 @@
 #include <cmath>
 #include <algorithm>
 #include "DownwardExpander.h"
+#include "PcmSource.h"
 
 namespace {
 constexpr int channelCount = 12;
@@ -22,7 +23,7 @@ void publishPeak(std::atomic<float>& meter, float peak) noexcept {
     }
 }
 
-struct Frame { float left = 0, right = 0; };
+using Frame = arsonplay::StereoFrame;
 struct Channel {
     arsonplay::dsp::DownwardExpander gate;
     std::array<float, controls> applied{};
@@ -38,7 +39,7 @@ public:
         version.fetch_add(1);
     }
 
-    int start(int inputId, int outputId) {
+    int start(int inputId, int outputId, bool monitorMic) {
         stop();
         error.store(AAUDIO_OK);
         int rate = 0;
@@ -50,26 +51,33 @@ public:
             const auto burst = AAudioStream_getFramesPerBurst(output);
             if (burst > 0) AAudioStream_setBufferSizeInFrames(output, burst * 2);
         }
-        result = open(&input, true, inputId, rate, inputCallback);
-        if (result != AAUDIO_OK) return failed(result);
-        if (output && AAudioStream_getSampleRate(input) != rate) return failed(AAUDIO_ERROR_INVALID_RATE);
-        if ((inputId > 0 && AAudioStream_getDeviceId(input) != inputId)
+        if (inputId >= 0) {
+            result = open(&input, true, inputId, rate, inputCallback);
+            if (result != AAUDIO_OK) return failed(result);
+            if (output && AAudioStream_getSampleRate(input) != rate) return failed(AAUDIO_ERROR_INVALID_RATE);
+        }
+        if ((input && inputId > 0 && AAudioStream_getDeviceId(input) != inputId)
             || (output && outputId > 0 && AAudioStream_getDeviceId(output) != outputId)) {
             return failed(AAUDIO_ERROR_UNAVAILABLE);
         }
+        if (!input && !output) return AAUDIO_ERROR_UNAVAILABLE;
         captureOnly = output == nullptr;
-        rate = AAudioStream_getSampleRate(input);
-        inputChannels = AAudioStream_getChannelCount(input);
+        includeMicInBus = captureOnly || monitorMic;
+        streamRate = output ? rate : AAudioStream_getSampleRate(input);
+        if (streamRate <= 0) return failed(AAUDIO_ERROR_INVALID_RATE);
+        inputChannels = input ? AAudioStream_getChannelCount(input) : 0;
         for (auto& channel : channels) {
             channel = Channel{};
-            channel.gate.prepare(rate);
+            channel.gate.prepare(streamRate);
         }
         seenVersion = ~0u;
         masterGain = 0.f;
         read.store(0);
         write.store(0);
-        result = AAudioStream_requestStart(input);
-        if (result != AAUDIO_OK) return failed(result);
+        if (input) {
+            result = AAudioStream_requestStart(input);
+            if (result != AAUDIO_OK) return failed(result);
+        }
         if (output) {
             result = AAudioStream_requestStart(output);
             if (result != AAUDIO_OK) return failed(result);
@@ -89,11 +97,14 @@ public:
     std::array<std::atomic<float>, channelCount * 2> inputPeaks{};
     std::array<std::atomic<float>, channelCount * 2> gateActivity{};
     std::atomic<int> error{AAUDIO_OK};
+    arsonplay::PcmSource media;
 
 private:
     AAudioStream* input = nullptr;
     AAudioStream* output = nullptr;
     int inputChannels = 2;
+    unsigned streamRate = 48000;
+    bool includeMicInBus = true;
     bool captureOnly = false;
     std::array<Frame, ringSize> ring{};
     std::atomic<unsigned> read{0}, write{0}, version{0};
@@ -195,12 +206,13 @@ private:
         std::array<float, (channelCount + 1) * 2> peak{};
         std::array<float, channelCount * 2> inputPeak{};
         std::array<float, channelCount * 2> activity{};
-        std::array<Frame, chunkSize> source{};
+        std::array<Frame, chunkSize> source{}, file{};
         std::array<float, chunkSize> sumL{}, sumR{}, l{}, r{};
         const float nextMaster = master;
         const float smooth = .006f;
         for (int offset = 0; offset < frames; offset += chunkSize) {
             const int count = std::min(chunkSize, frames - offset);
+            if (outputData) media.render(file.data(), count, streamRate);
             for (int i = 0; i < count; ++i) {
                 if (inputData) {
                     const auto* frame = inputData + (offset + i) * inputChannels;
@@ -217,7 +229,7 @@ private:
                 if (route == 0) continue;
                 for (int i = 0; i < count; ++i) {
                     ch.trim += (p[1] - ch.trim) * smooth;
-                    auto frame = source[i];
+                    auto frame = route == 4 ? file[i] : source[i];
                     if (!std::isfinite(frame.left)) frame.left = 0.f;
                     if (!std::isfinite(frame.right)) frame.right = 0.f;
                     l[i] = (route == 2 ? frame.right : frame.left) * ch.trim;
@@ -235,8 +247,10 @@ private:
                     const float right = r[i] * ch.rightGain;
                     peak[c * 2] = std::max(peak[c * 2], std::abs(left));
                     peak[c * 2 + 1] = std::max(peak[c * 2 + 1], std::abs(right));
-                    sumL[i] += left;
-                    sumR[i] += right;
+                    if (route == 4 || includeMicInBus) {
+                        sumL[i] += left;
+                        sumR[i] += right;
+                    }
                 }
             }
             for (int i = 0; i < count; ++i) {
@@ -261,8 +275,8 @@ private:
 Monitor monitor;
 }
 
-extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_open(JNIEnv*, jobject, jint input, jint output) {
-    return monitor.start(input, output);
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_open(JNIEnv*, jobject, jint input, jint output, jboolean listenMic) {
+    return monitor.start(input, output, listenMic);
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_close(JNIEnv*, jobject) {
     monitor.stop();
@@ -295,4 +309,26 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readGateA
     const float result[] = {monitor.gateActivity[index].load(std::memory_order_relaxed),
         monitor.gateActivity[index + 1].load(std::memory_order_relaxed)};
     env->SetFloatArrayRegion(array, 0, 2, result);
+}
+
+
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_resetMedia(JNIEnv*, jobject) {
+    monitor.media.reset();
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setMediaPlaying(JNIEnv*, jobject, jboolean enabled) {
+    monitor.media.playing(enabled);
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_pendingMedia(JNIEnv*, jobject) {
+    return static_cast<jint>(monitor.media.pending());
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_pushMedia(
+    JNIEnv* env, jobject, jobject buffer, jint offset, jint frames, jint rate) {
+    auto* pcm = static_cast<const float*>(env->GetDirectBufferAddress(buffer));
+    const auto size = env->GetDirectBufferCapacity(buffer);
+    if (!pcm || offset < 0 || frames <= 0 || rate < 8000 || rate > 384000 ||
+        (static_cast<jlong>(offset) + frames) * 2 * static_cast<jlong>(sizeof(float)) > size) return 0;
+    return static_cast<jint>(monitor.media.push(pcm + offset * 2, frames, rate));
 }

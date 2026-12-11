@@ -34,13 +34,14 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private var parentPage = Page.EDIT
     private var showEqControls = false
     private var browserSelected = true
-    private val demoActive get() = state.demo && !host.inputArmed
+    private var focusBrowser = false
+    private val demoActive get() = state.demo && !host.inputArmed && !host.mediaOutput
     private val browserLayout = Runnable {
         val bounds = if (state.page == Page.PLAYER && browserSelected && width > 0 && height > 0) Rect(
             (originX + browserLeft() * scale).roundToInt(),
-            (originY + 49f * scale).roundToInt(),
+            (originY + 45f * scale).roundToInt(),
             (originX + browserRight() * scale).roundToInt(),
-            (originY + 334f * scale).roundToInt()
+            (originY + 391f * scale).roundToInt()
         ) else null
         host.placeBrowser(bounds)
     }
@@ -52,18 +53,18 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private val frame = object : Runnable {
         override fun run() {
             if (!frames) return
-            val active = host.capturing || demoActive
+            val active = host.metersLive || demoActive
             val meterPage = state.page in meterPages
             val newMode = currentMeterMode()
             if (meterPage && (active || meterMode != newMode)) {
                 updateMeters()
                 invalidate()
-            } else if (state.page in graphPages && (demoActive || host.capturing)) {
+            } else if (state.page in graphPages && (demoActive || host.metersLive)) {
                 now = SystemClock.uptimeMillis()
-                if (state.page == Page.GATE) graph.sampleGate(host.capturing)
+                if (state.page == Page.GATE) graph.sampleGate(host.metersLive)
                 invalidate()
             }
-            if (host.capturing && SystemClock.uptimeMillis() - faultCheck >= 500L) {
+            if (host.metersLive && SystemClock.uptimeMillis() - faultCheck >= 500L) {
                 faultCheck = SystemClock.uptimeMillis()
                 host.checkFault()
             }
@@ -253,8 +254,10 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun signalStatus(): String = when {
-        host.capturing && state.page == Page.GAIN -> "LIVE · PRE-FADER"
+        host.metersLive && state.page == Page.GAIN -> "LIVE · PRE-FADER"
         host.monitoring -> "LIVE MONITOR"
+        host.capturing && host.mediaOutput -> "LIVE INPUT + FILE"
+        host.mediaOutput -> "LIVE FILE"
         host.capturing -> "LIVE INPUT"
         demoActive -> "DEMO SIGNALS"
         host.inputArmed -> "INPUT UNAVAILABLE"
@@ -393,10 +396,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
 
     private fun sourceLabel(channel: Channel) = when (channel) {
         state.main -> "STEREO BUS"
-        state.media -> "DIRECT PLAYER VOLUME"
         else -> when (channel.input) {
             "UNASSIGNED" -> "ST · UNASSIGNED"
-            "LOCAL MEDIA" -> "LOCAL · DIRECT"
+            "LOCAL MEDIA" -> "FILE · PCM"
             else -> channel.input
         }
     }
@@ -473,7 +475,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private fun drawDsp(c: Canvas) {
         val page = state.page
         editorHeader(c, page.title, state.channel.name)
-        graph.draw(c, canvasWidth, page, now, demoActive && !host.capturing, host.capturing)
+        graph.draw(c, canvasWidth, page, now, demoActive && !host.metersLive, host.metersLive)
         val area = graph.touchBounds
         drag(area.left, area.top, area.width(), area.height()) { x, y ->
             if (graph.move(x, y, page)) {
@@ -595,45 +597,46 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         }
     }
 
-    private fun browserLeft(): Float = if (canvasWidth >= 540f) 124f else 5f
-    private fun browserRight(): Float = canvasWidth - if (canvasWidth >= 540f) 122f else 5f
+    private fun playerHasStrips(): Boolean = canvasWidth >= 540f && (!browserSelected || !focusBrowser)
+    private fun browserLeft(): Float = if (playerHasStrips()) 124f else 5f
+    private fun browserRight(): Float = canvasWidth - if (playerHasStrips()) 122f else 5f
 
     private fun drawPlayer(c: Canvas) {
-        editorHeader(c, Page.PLAYER.title, if (browserSelected) "DEVICE PLAYBACK · NO PCM" else "LOCAL FILE · DIRECT VOLUME")
-        val showStrips = canvasWidth >= 540f
+        key(c, "MIX", 5f, 2f, 60f, 37f) { show(Page.MIX) }
+        key(c, "WEB", 71f, 2f, 58f, 37f, browserSelected, "wide") {
+            browserSelected = true; refresh()
+        }
+        key(c, "FILE", 133f, 2f, 58f, 37f, !browserSelected, "wide") {
+            browserSelected = false; refresh()
+        }
+        if (browserSelected) {
+            if (canvasWidth >= 540f) key(c, if (focusBrowser) "STRIPS" else "WIDE", 195f, 2f, 65f, 37f,
+                focusBrowser, "wide") { focusBrowser = !focusBrowser; refresh() }
+            key(c, if (host.browserAudio) "DEVICE ON" else "DEVICE OFF", 264f, 2f, 88f, 37f,
+                host.browserAudio, "wide") { host.toggleBrowserAudio() }
+            if (canvasWidth >= 590f) art.text(c, if (host.browserAudio) "DEVICE AUDIO · OUTSIDE MIXER" else "DEVICE AUDIO MUTED", canvasWidth - 10f, 22f,
+                10f, DIM, Paint.Align.RIGHT)
+        } else if (canvasWidth >= 440f) {
+            art.text(c, "FILE → CHANNEL → MAIN", canvasWidth - 10f, 22f, 10f, CYAN, Paint.Align.RIGHT)
+        }
         val channel = if (browserSelected) state.channel
             else state.channels.firstOrNull { it.input == "LOCAL MEDIA" } ?: state.channel
-        if (showStrips) {
-            val stripChannel = if (browserSelected) channel else state.media
-            strip(c, 4f, stripChannel, stripChannel.level,
-                if (browserSelected) meters[state.selected] else emptyMeter, false,
-                label = if (browserSelected) channel.name else "LOCAL",
-                source = if (browserSelected) sourceLabel(channel) else "FILE · DIRECT VOLUME",
-                set = { v -> stripChannel.level = v; state.changed(); invalidate() }) {
-                if (browserSelected) host.chooseInput(channel) else host.chooseMedia()
-            }
+        if (playerHasStrips()) {
+            strip(c, 4f, channel, channel.level, meters[state.channels.indexOf(channel)], false,
+                set = { v -> channel.level = v; state.changed(); invalidate() }) { host.chooseInput(channel) }
             strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false, set = { v ->
                 state.main.level = v; state.changed(); invalidate()
             }) { show(Page.METERS) }
         }
-
         val left = browserLeft()
         val right = browserRight()
         val width = right - left
-        val tabWidth = min(104f, width / 4f)
-        key(c, "BROWSER", left, 343f, tabWidth, 42f, browserSelected, "wide") {
-            browserSelected = true
-            refresh()
-        }
-        key(c, "LOCAL", left + tabWidth + 5f, 343f, tabWidth, 42f, !browserSelected, "wide") {
-            browserSelected = false
-            refresh()
-        }
-        art.rounded(c, left, 49f, right, 334f, 4f, 0xff0a1013.toInt())
+        art.rounded(c, left, 45f, right, 391f, 4f, 0xff0a1013.toInt())
         if (!browserSelected) {
             art.text(c, host.mediaName.ifBlank { "Choose a local audio file" }.take(44),
-                (left + right) * .5f, 156f, 14f, CYAN)
-            art.text(c, "Direct playback volume", (left + right) * .5f, 180f, 10f, LABEL)
+                (left + right) * .5f, 151f, 14f, CYAN)
+            art.text(c, host.mediaStatus.ifBlank { "${channel.name} · PCM TO MAIN" },
+                (left + right) * .5f, 180f, 10f, LABEL)
             val buttonWidth = min(132f, width * .42f)
             key(c, "OPEN FILE", left + width * .5f - buttonWidth - 4f, 202f, buttonWidth, 42f, style = "wide") { host.chooseMedia() }
             key(c, if (host.mediaPlaying) "PAUSE" else "PLAY", left + width * .5f + 4f, 202f, buttonWidth, 42f,
@@ -642,7 +645,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun drawIo(c: Canvas) {
-        editorHeader(c, Page.IO.title, if (host.capturing) "LIVE PCM" else "FIELD")
+        editorHeader(c, Page.IO.title, if (host.metersLive) "LIVE PCM" else "FIELD")
         val col = (canvasWidth - 24f) / 2
         val x1 = 8f
         val x2 = 16f + col
@@ -695,7 +698,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun currentMeterMode(): Int = when {
-        host.capturing -> if (state.page == Page.GAIN) 3 else 2
+        host.metersLive -> if (state.page == Page.GAIN) 3 else 2
         demoActive -> 1
         else -> 0
     }
@@ -707,11 +710,11 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             meters.forEach(StereoMeter::clear)
             meterMode = mode
         }
-        if (host.capturing) NativeAudio.readPeaks(peak, state.page == Page.GAIN)
+        if (host.metersLive) NativeAudio.readPeaks(peak, state.page == Page.GAIN)
         for (i in meters.indices) {
             val channel = if (i < 12) state.channels[i] else state.main
             fun signal(side: Int): Float = when {
-                host.capturing -> 20f * log10(peak[i * 2 + side].coerceAtLeast(.000001f))
+                host.metersLive -> 20f * log10(peak[i * 2 + side].coerceAtLeast(.000001f))
                 !demoActive || channel.mute -> -120f
                 else -> (-29 + 13 * sin(now / 640.0 + i * 1.7 + side * .76) +
                     8 * sin(now / 183.0 + i * .9 + side * 1.26)).toFloat().coerceIn(-59f, -2f)

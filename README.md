@@ -1,6 +1,6 @@
 # ArSonPlay — Professional Android Digital Mixer
 
-**Status:** Android 0.2 FIELD adds live input metering, the integrated browser, and an adaptive launcher icon. Hardware and visual acceptance are pending.
+**Status:** Android 0.3 FIELD expands the Player viewport and routes local file PCM through the native mixer.
 
 ArSonPlay turns an Android phone and USB audio interface into a local digital mixing console with real-time vocal/instrument DSP, local file playback, and an integrated browser. Soundcraft Ui24R Phone is the interaction benchmark; ArSonMix is the hardware artwork source. Neither third-party branding nor remote-control hardware dependencies are required.
 
@@ -11,8 +11,9 @@ The app requires Android 9 or newer. The [Android FIELD workflow](https://github
 - **Visual and touch** — In landscape, test channel banking and MAIN access, drag faders and DSP handles, and check mute/solo, routing, snapshots, and session restoration after relaunch. Demo meters are off by default, including for existing 0.1 sessions.
 - **Live metering** — Tap ENABLE LIVE INPUT below the wordmark or in I/O, then grant microphone access. Built-in mic and supported USB input drive the meters with the monitor output closed. GAIN shows the input after trim and before fader, mute, and gate. MIX and MAIN show the processed mix.
 - **Audio monitor** — Connect wired headphones or a USB interface, select the input and output in I/O, then enable MONITOR. Check L/R routing, gain, pan, mute/solo, MAIN, and the expander. Start with the MAIN fader down and raise it to a comfortable level. Test unplug/reconnect with the same route.
-- **Player** — PLAYER opens the embedded browser alongside mixer controls in landscape. Use the address bar for HTTPS URLs or search, and the LOCAL tab for a file. Browser audio goes to the Android playback route. LOCAL MEDIA uses direct level control.
-- **Current DSP scope** — Input monitor, channel gain/fader/pan, mute/solo, MAIN, and stereo expander process PCM. PEQ, compressor, AUX/FX and their pending DSP operations are editable previews. Meter DEMO, PEQ RTA DEMO, and compressor GR DEMO are synthesized. The expander PRE/POST and mixer meters read captured PCM when LIVE. Browser output and local media have separate playback paths, with no PCM meter or DSP routing on those paths.
+- **Player** — WEB and FILE share the header. WIDE hides the side strips. The browser uses Android playback only after you select DEVICE ON. WebView providers with native muting can browse with DEVICE OFF. Older providers need explicit DEVICE ON to open the page.
+- **Local PCM** — Open a mono or stereo audio file in PLAYER → FILE. The selected LOCAL MEDIA strip drives the real channel and MAIN meters and responds to gain, fader, pan, mute, solo and expander. MAIN controls the Android, wired, or USB output. Mic monitoring still requires wired headphones or a USB output.
+- **Current DSP scope** — PEQ, compressor and AUX/FX remain editable previews. Browser audio uses the Android playback route. Playback Capture provides a copy of eligible Android audio, so enabling it would leave the original playback route active.
 
 The approved hardware PNGs are staged from the existing prototype asset library at build time. The bundled Inter is a variable-font subset under the SIL Open Font License.
 

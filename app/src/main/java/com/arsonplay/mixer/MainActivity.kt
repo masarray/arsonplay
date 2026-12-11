@@ -6,17 +6,14 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.OpenableColumns
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -28,7 +25,11 @@ import kotlin.math.pow
 
 internal object NativeAudio {
     init { System.loadLibrary("arsonplay") }
-    external fun open(input: Int, output: Int): Int
+    external fun open(input: Int, output: Int, listenMic: Boolean): Int
+    external fun setMediaPlaying(enabled: Boolean)
+    external fun resetMedia()
+    external fun pendingMedia(): Int
+    external fun pushMedia(buffer: java.nio.ByteBuffer, offset: Int, frames: Int, rate: Int): Int
     external fun close()
     external fun apply(parameters: FloatArray)
     external fun readPeaks(peaks: FloatArray, preFader: Boolean)
@@ -48,7 +49,7 @@ class MainActivity : Activity() {
     private var foreground = false
     private var wantMonitor = false
     private var inputEnabled = true
-    private data class AudioRoute(val input: Int, val output: Int = -1)
+    private data class AudioRoute(val input: Int, val output: Int, val listenMic: Boolean)
     private var requestedRoute: AudioRoute? = null
     internal val monitorArmed get() = wantMonitor
     internal val inputArmed get() = inputEnabled && hasMicrophone()
@@ -59,11 +60,16 @@ class MainActivity : Activity() {
     internal var audioStatus = "INPUT OFF"
         private set
     @Volatile private var revision = 0
-    private var player: MediaPlayer? = null
-    private var prepared = false
+    private lateinit var player: LocalPcmPlayer
+    private var deviceAudio = false
+    internal val browserAudio get() = deviceAudio
+    internal var mediaOutput = false
+        private set
+    internal val metersLive get() = capturing || mediaOutput
+    internal val mediaStatus get() = player.error ?: if (mediaPlaying && !mediaOutput) "Waiting for mixer output" else ""
     internal var mediaName: String = ""
         private set
-    internal val mediaPlaying: Boolean get() = prepared && player?.isPlaying == true
+    internal val mediaPlaying: Boolean get() = player.playing
     private var mediaUri: Uri? = null
 
     private val deviceChanges = object : AudioDeviceCallback() {
@@ -81,6 +87,10 @@ class MainActivity : Activity() {
         state = MixerState(this)
         devices = getSystemService(AudioManager::class.java)
         console = MixerView(this, state)
+        player = LocalPcmPlayer(this) {
+            reconcile()
+            console.refresh()
+        }
         inputEnabled = getPreferences(MODE_PRIVATE).getBoolean("input-enabled", true)
         content = FrameLayout(this)
         content.addView(console)
@@ -134,15 +144,14 @@ class MainActivity : Activity() {
         devices.unregisterAudioDeviceCallback(deviceChanges)
         console.stopFrames()
         browser?.pause()
+        player.pause()
         reconcile()
-        if (mediaPlaying) player?.pause()
         state.flush()
         super.onStop()
     }
 
     override fun onDestroy() {
-        player?.release()
-        player = null
+        player.close()
         browser?.release()
         browser = null
         worker.shutdown()
@@ -199,14 +208,17 @@ class MainActivity : Activity() {
     }
 
     internal fun checkFault() {
-        if (capturing && NativeAudio.fault() != 0) reconcile(retry = true)
+        if (metersLive && NativeAudio.fault() != 0) reconcile(retry = true)
     }
 
     private fun reconcile(retry: Boolean = false) {
         val allowed = foreground && inputEnabled && hasMicrophone()
         val input = if (allowed) resolve(audioDevices(true), state.inputDevice, false) else null
-        val output = if (input != null && wantMonitor) resolve(audioDevices(false), state.outputDevice, true) else null
-        val next = input?.let { AudioRoute(it.id, output?.id ?: -1) }
+        val output = if (foreground && (mediaPlaying || (input != null && wantMonitor)))
+            resolve(audioDevices(false), state.outputDevice, true) else null
+        val outputId = output?.id ?: if (foreground && mediaPlaying) 0 else -1
+        val listenMic = input != null && wantMonitor && output != null
+        val next = if (input != null || outputId >= 0) AudioRoute(input?.id ?: -1, outputId, listenMic) else null
         if (next == null) {
             audioStatus = when {
                 foreground && inputEnabled && !hasMicrophone() -> "TAP ENABLE LIVE INPUT"
@@ -215,6 +227,8 @@ class MainActivity : Activity() {
             }
         }
         if (!retry && requestedRoute == next) {
+            if (!mediaPlaying) mediaOutput = false
+            else if (monitoring) mediaOutput = true
             console.refresh()
             return
         }
@@ -222,27 +236,35 @@ class MainActivity : Activity() {
         val ticket = ++revision
         capturing = false
         monitoring = false
-        if (next != null) audioStatus = "OPENING INPUT"
+        mediaOutput = false
+        if (next != null) audioStatus = "OPENING AUDIO"
         console.refresh()
+        val fileRequested = mediaPlaying
         worker.execute {
             if (ticket != revision) return@execute
             if (next == null) {
                 NativeAudio.close()
                 return@execute
             }
-            var result = NativeAudio.open(next.input, next.output)
-            var usingMonitor = next.output >= 0 && result == 0
-            if (result != 0 && next.output >= 0 && ticket == revision) {
-                result = NativeAudio.open(next.input, -1)
-                usingMonitor = false
+            var applied = next
+            var result = NativeAudio.open(applied.input, applied.output, applied.listenMic)
+            if (result != 0 && next.output >= 0 && fileRequested && ticket == revision) {
+                applied = AudioRoute(-1, next.output, false)
+                result = NativeAudio.open(-1, applied.output, false)
+            }
+            if (result != 0 && next.input >= 0 && next.output >= 0 && ticket == revision) {
+                applied = AudioRoute(next.input, -1, false)
+                result = NativeAudio.open(applied.input, -1, false)
             }
             handler.post {
                 if (ticket == revision) {
-                    capturing = result == 0
-                    monitoring = capturing && usingMonitor
+                    capturing = result == 0 && applied.input >= 0
+                    monitoring = capturing && applied.listenMic
+                    mediaOutput = result == 0 && applied.output >= 0 && mediaPlaying
                     audioStatus = when {
-                        !capturing -> "INPUT UNAVAILABLE ($result)"
+                        result != 0 -> "AUDIO ROUTE UNAVAILABLE ($result)"
                         monitoring -> "MONITOR · ${output?.productName}"
+                        mediaOutput -> "MAIN · ${output?.productName ?: "ANDROID OUTPUT"}"
                         wantMonitor -> "LIVE METERS · CHECK WIRED / USB OUTPUT"
                         else -> "LIVE METERS · ${input?.productName}"
                     }
@@ -330,33 +352,42 @@ class MainActivity : Activity() {
         if (requestCode != 2 || resultCode != RESULT_OK) return
         runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         mediaUri = uri
-        mediaName = uri.lastPathSegment ?: "Local audio"
-        runCatching {
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst()) mediaName = it.getString(0) ?: mediaName
-            }
-        }
+        mediaName = uri.lastPathSegment?.substringAfterLast('/') ?: "Local audio"
         getPreferences(MODE_PRIVATE).edit().putString("media-uri", uri.toString()).putString("media-name", mediaName).apply()
-        loadMedia(uri)
+        selectMediaChannel()
+        player.play(uri, replace = true)
     }
 
     internal fun toggleMedia() {
         val uri = mediaUri ?: return chooseMedia()
-        if (prepared) {
-            player?.let { if (it.isPlaying) it.pause() else it.start() }
-            console.invalidate()
-        } else if (player == null) {
-            loadMedia(uri)
+        if (mediaPlaying) player.pause() else {
+            selectMediaChannel()
+            player.play(uri)
         }
+    }
+
+    private fun selectMediaChannel() {
+        if (state.channels.none { it.input == "LOCAL MEDIA" }) {
+            val channel = state.channels.firstOrNull { it.input == "UNASSIGNED" } ?: state.channel
+            channel.input = "LOCAL MEDIA"
+            state.changed()
+        }
+    }
+
+    internal fun toggleBrowserAudio() {
+        deviceAudio = !deviceAudio
+        browser?.takeIf { it.visibility == View.VISIBLE }?.deviceAudio(deviceAudio)
+        console.refresh()
     }
 
     internal fun placeBrowser(bounds: android.graphics.Rect?) {
         if (bounds == null) {
             browser?.hideFullscreen()
+            browser?.deviceAudio(false)
             browser?.visibility = View.GONE
             return
         }
-        val pane = browser ?: BrowserPane(this, content).also {
+        val pane = browser ?: BrowserPane(this, content, deviceAudio).also {
             content.addView(it, FrameLayout.LayoutParams(1, 1))
             browser = it
         }
@@ -370,56 +401,15 @@ class MainActivity : Activity() {
             pane.layoutParams = layout
         }
         pane.visibility = View.VISIBLE
-    }
-
-    private fun loadMedia(uri: Uri) {
-        player?.release()
-        prepared = false
-        val next = MediaPlayer()
-        player = next
-        next.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
-        next.setOnPreparedListener {
-            if (player === it) {
-                prepared = true
-                applyMediaVolume()
-                if (foreground) it.start()
-                console.invalidate()
-            }
-        }
-        next.setOnCompletionListener { console.invalidate() }
-        next.setOnErrorListener { _, _, _ -> mediaError(); true }
-        runCatching {
-            next.setDataSource(this, uri)
-            next.prepareAsync()
-        }.onFailure { mediaError() }
-        console.invalidate()
-    }
-
-    private fun mediaError() {
-        player?.release()
-        player = null
-        prepared = false
-        mediaName = "Local audio unavailable"
-        console.invalidate()
-    }
-
-    private fun applyMediaVolume() {
-        val channel = state.channels.firstOrNull { it.input == "LOCAL MEDIA" }
-        val main = state.main
-        val media = state.media
-        val soloed = state.channels.any { it.solo } || media.solo
-        val volume = if (channel == null || channel.mute || main.mute || media.mute ||
-            (soloed && !channel.solo && !media.solo)) 0f
-        else (amplitude(channel.level) * amplitude(main.level) * amplitude(media.level)).coerceIn(0f, 1f)
-        if (prepared) player?.setVolume(volume, volume)
+        pane.deviceAudio(deviceAudio)
     }
 
     private fun applyState() {
-        val soloed = state.channels.any { it.solo } || state.media.solo
+        val soloed = state.channels.any { it.solo }
         state.channels.forEachIndexed { index, channel ->
             val i = index * 10
             val route = Channel.inputs.indexOf(channel.input)
-            parameters[i] = if (route in 1..3) route.toFloat() else 0f
+            parameters[i] = if (route in 1..4) route.toFloat() else 0f
             parameters[i + 1] = 10f.pow(channel.trim / 20f)
             val gain = if (channel.mute || (soloed && !channel.solo)) 0f else amplitude(channel.level)
             parameters[i + 2] = gain * (1f - channel.pan.coerceAtLeast(0f))
@@ -429,7 +419,6 @@ class MainActivity : Activity() {
         }
         parameters[120] = if (state.main.mute) 0f else amplitude(state.main.level)
         NativeAudio.apply(parameters)
-        applyMediaVolume()
     }
 
     private fun amplitude(db: Float) = if (db <= -60f) 0f else 10f.pow(db / 20f)
