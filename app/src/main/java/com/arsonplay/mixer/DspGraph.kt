@@ -148,7 +148,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         h.rounded(c, touchBounds.left, touchBounds.top, touchBounds.right, touchBounds.bottom, 2f, 0xff36474f.toInt())
         h.rounded(c, touchBounds.left + .8f, touchBounds.top + .8f, touchBounds.right - .8f,
             touchBounds.bottom - .8f, 1.6f, 0xff111a1e.toInt())
-        h.text(c, if (eq) (if (demo && state.channel.rta) "RTA PRE · DEMO" else "PEQ · RESPONSE PREVIEW")
+        h.text(c, if (eq) (if (demo && state.channel.rta) "RTA PRE · DEMO" else "PEQ · RESPONSE")
             else "OUT dBFS", if (eq) 36f else 10f, 57f, 7.6f, DIM, Paint.Align.LEFT)
         c.save()
         c.clipRect(plot.left - .5f, plot.top - .5f, plot.right + .5f, plot.bottom + .5f)
@@ -285,7 +285,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             val name = if (gate) "EXPANDER · 3:1" else "TRANSFER · ${"%.1f".format(java.util.Locale.US, ratio)}:1 · PRE MAKEUP"
             h.text(c, name, 88f, 61f, if (plot.width() < 250) 6.8f else 9f, LABEL, Paint.Align.LEFT, 600)
             val status = if (demo) if (gate) "PRE / POST · DEMO" else "GR · DEMO 6s"
-                else if (gate && live) "PRE / POST · LIVE" else if (gate) "TRANSFER" else "PREVIEW"
+                else if (gate && live) "PRE / POST · LIVE" else "TRANSFER"
             h.text(c, status, touchBounds.right - 10f, 61f, if (plot.width() < 250) 6.8f else 9f,
                 if (gate) Tone.GREEN.color else Tone.GOLD.color, Paint.Align.RIGHT)
         }
