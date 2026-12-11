@@ -89,7 +89,8 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
     }
 
     companion object {
-        val inputs = listOf("UNASSIGNED", "INPUT L → L/R", "INPUT R → L/R", "INPUT L/R", "LOCAL MEDIA")
+        const val playerReturn = "PLAYER RETURN"
+        val inputs = listOf("UNASSIGNED", "INPUT L → L/R", "INPUT R → L/R", "INPUT L/R", "LOCAL MEDIA", playerReturn)
     }
 }
 
