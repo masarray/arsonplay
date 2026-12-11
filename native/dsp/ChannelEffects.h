@@ -110,6 +110,7 @@ public:
             step = (1 - gain) / interval;
         }
     }
+    float reductionDb() const noexcept { return enabled ? reduction : 0.f; }
     void process(float* l, float* r, int n) noexcept {
         if (!enabled && gain == 1 && target == 1) return;
         for (int i = 0; i < n; ++i) {
