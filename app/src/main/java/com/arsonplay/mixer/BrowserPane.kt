@@ -135,8 +135,10 @@ internal class BrowserPane(
             return
         }
         if (ownedAddress != null) {
-            ownedAddress = null
+            // Keep ownership marked until the host updates the desired web mute.
+            // This avoids recursively reopening a renderer from deviceAudio().
             onMediaLeave()
+            ownedAddress = null
         }
         currentAddress = url
         address.setText(url)
@@ -207,6 +209,7 @@ internal class BrowserPane(
                 }
 
                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                    if (web !== view) return
                     failed = false
                     message.visibility = View.GONE
                     if (url != null && BrowserAddress.isPage(url)) currentAddress = url
@@ -215,6 +218,7 @@ internal class BrowserPane(
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
+                    if (web !== view) return
                     if (!failed && url != null && BrowserAddress.isPage(url)) {
                         currentAddress = url
                         if (!address.hasFocus()) address.setText(url)
@@ -224,18 +228,19 @@ internal class BrowserPane(
                 }
 
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                    if (request.isForMainFrame) showError("Page unavailable · tap to retry")
+                    if (web === view && request.isForMainFrame) showError("Page unavailable · tap to retry")
                 }
 
                 override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                    if (request.isForMainFrame) showError("Page returned HTTP ${response.statusCode} · tap to retry")
+                    if (web === view && request.isForMainFrame) showError("Page returned HTTP ${response.statusCode} · tap to retry")
                 }
 
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    if (web !== view) return true
                     hideFullscreen()
+                    web = null
                     frame.removeView(view)
                     view.destroy()
-                    web = null
                     previous.isEnabled = false
                     showError("Browser stopped · tap to reopen")
                     return true
@@ -313,11 +318,13 @@ internal class BrowserPane(
 
     fun release() {
         hideFullscreen()
-        web?.let {
+        val old = web
+        web = null
+        old?.let {
+            if (canMute) runCatching { WebViewCompat.setAudioMuted(it, true) }
             frame.removeView(it)
             it.stopLoading()
             it.destroy()
         }
-        web = null
     }
 }

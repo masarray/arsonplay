@@ -734,6 +734,7 @@ class MainActivity : Activity() {
         }
         pane.visibility = View.VISIBLE
         syncBrowserAudio()
+        updateBrowserMediaStatus()
     }
 
     private fun applyState() {
