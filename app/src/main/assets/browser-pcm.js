@@ -1,5 +1,5 @@
 (() => {
-    if (window !== window.top || !window.ArSonPlayPcm || !window.AudioContext) return;
+    if (window !== window.top || !window.ArSonPlayPcm) return;
 
     const bridge = window.ArSonPlayPcm;
     let enabled = false;
@@ -8,6 +8,14 @@
     let current = null;
     let context = null;
     let module = null;
+    let scanTimer = null;
+    let previousAttempt = null;
+    let lastStatus = '';
+    function report(status) {
+        if (status === lastStatus) return;
+        lastStatus = status;
+        bridge.postMessage(status);
+    }
     // Four credits per capture. A late acknowledgement cannot recycle a
     // buffer into a different media element's graph.
     const replies = [];
@@ -23,6 +31,16 @@
         if (replies.length >= 4) {
             capture.recycle(buffer);
             return;
+        }
+        if (!capture.hasSignal) {
+            const samples = new DataView(buffer);
+            for (let offset = 4; offset < samples.byteLength; offset += 4) {
+                if (Math.abs(samples.getFloat32(offset, true)) > 0.0001) {
+                    capture.hasSignal = true;
+                    break;
+                }
+            }
+            if (!capture.hasSignal && performance.now() - capture.started > 1500) report('no-signal');
         }
         replies.push({capture, buffer});
         bridge.postMessage(buffer);
@@ -73,19 +91,31 @@
         capture.node?.disconnect();
         capture.node?.port?.close();
         capture.stream?.getTracks().forEach(track => track.stop());
+        lastStatus = '';
         bridge.postMessage('idle');
     }
 
     async function start(media) {
-        if (!enabled || !(media instanceof HTMLVideoElement) || media.paused ||
-            media.seeking || media.ended || media.mediaKeys || media.srcObject ||
-            !media.currentSrc || typeof media.captureStream !== 'function' || current?.media === media) return;
+        if (!enabled || !media?.isConnected || media.paused || media.seeking || media.ended ||
+            media.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !media.currentSrc) return;
+        const src = media.currentSrc;
+        if (current?.media === media && current.src === src) return;
+        if (previousAttempt?.media === media && previousAttempt.src === src &&
+            performance.now() - previousAttempt.time < 4000) return;
 
         stop();
-        const capture = {media};
+        previousAttempt = {media, src, time: performance.now()};
+        if (media.mediaKeys || media.srcObject) { report('restricted'); return; }
+        if (!window.AudioContext || typeof media.captureStream !== 'function') {
+            report('unsupported');
+            return;
+        }
+        report('probing');
+        const capture = {media, src, started: performance.now(), hasSignal: false};
         current = capture;
         try {
             context ??= new AudioContext({latencyHint: 'interactive'});
+            if (context.state === 'suspended') report('resume');
             const resumed = context.resume();
             module ??= context.audioWorklet?.addModule('/.arsonplay/browser-pcm-worklet.js')
                 .then(() => true, () => false) ?? Promise.resolve(false);
@@ -114,41 +144,70 @@
                     capture.stream.addEventListener('addtrack', trackAdded);
                 });
                 if (current !== capture) return;
-                if (!capture.stream.getAudioTracks().length) { stop(); return; }
+                if (!capture.stream.getAudioTracks().length) { stop(); report('no-track'); return; }
             }
             capture.stream.addEventListener('removetrack', () => {
                 if (current === capture) stop();
             });
             trace(`audioMuted=${capture.stream.getAudioTracks()[0].muted}`);
+            report('probing');
+            capture.started = performance.now();
             capture.source = context.createMediaStreamSource(capture.stream);
             connect(capture, worklet);
         } catch (error) {
             trace(`capture failed: ${error.name}: ${error.message}`);
-            if (current === capture) stop();
+            if (current === capture) {
+                stop();
+                report(error.name === 'SecurityError' || error.name === 'NotSupportedError' ? 'restricted' : 'no-track');
+            }
         }
     }
 
-    for (const event of ['playing', 'seeked']) {
-        document.addEventListener(event, e => { void start(e.target); }, true);
+    function scan() {
+        if (!enabled) return;
+        if (current?.media.isConnected && !current.media.paused && current.media.currentSrc === current.src) return;
+        if (current) stop();
+        const media = [...document.querySelectorAll('video, audio')].find(element => !element.paused && !element.ended);
+        if (media) void start(media);
+        else report('awaiting-play');
+    }
+
+    for (const event of ['playing', 'seeked', 'canplay']) {
+        document.addEventListener(event, e => {
+            if (e.target instanceof HTMLMediaElement) {
+                if (event !== 'canplay') previousAttempt = null;
+                void start(e.target);
+            }
+        }, true);
     }
     for (const event of ['pause', 'seeking', 'ended', 'emptied', 'encrypted']) {
         document.addEventListener(event, e => { if (current?.media === e.target) stop(); }, true);
     }
     // Resume Web Audio inside the real user gesture where required by WebView.
     document.addEventListener('click', e => {
-        if (enabled && e.isTrusted) {
+        if (enabled && e.isTrusted && window.AudioContext) {
             context ??= new AudioContext({latencyHint: 'interactive'});
             context.resume().catch(() => {});
         }
     }, true);
-    window.addEventListener('pagehide', stop);
+    window.addEventListener('pagehide', () => {
+        clearInterval(scanTimer);
+        scanTimer = null;
+        stop();
+    });
+    window.addEventListener('pageshow', () => {
+        if (enabled && scanTimer === null) scanTimer = setInterval(scan, 1000);
+    });
     window.ArSonPlaySetPcmEnabled = (on, logDiagnostics = false) => {
         diagnostics = logDiagnostics;
         enabled = on;
         if (on) {
-            const video = [...document.querySelectorAll('video')].find(element => !element.paused);
-            if (video) void start(video);
+            if (scanTimer === null) scanTimer = setInterval(scan, 1000);
+            scan();
         } else {
+            clearInterval(scanTimer);
+            scanTimer = null;
+            previousAttempt = null;
             stop();
             if (context?.state === 'running') context.suspend().catch(() => {});
         }

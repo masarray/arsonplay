@@ -12,7 +12,8 @@ internal class BrowserPcmBridge(
     context: Context,
     private val packet: (ByteArray, () -> Unit) -> Unit,
     private val idle: () -> Unit,
-    private val origins: Set<String> = youtubeOrigins
+    private val origins: Set<String> = youtubeOrigins,
+    private val status: (String) -> Unit = {}
 ) {
     companion object {
         const val frames = 1024
@@ -30,12 +31,24 @@ internal class BrowserPcmBridge(
     fun install(web: WebView) {
         val features = listOf(WebViewFeature.DOCUMENT_START_SCRIPT, WebViewFeature.WEB_MESSAGE_LISTENER,
             WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER, WebViewFeature.MUTE_AUDIO)
-        if (!features.all(WebViewFeature::isFeatureSupported)) return
+        if (!features.all(WebViewFeature::isFeatureSupported)) {
+            status("WEBVIEW PCM UNSUPPORTED")
+            return
+        }
         val script = assets.open("browser-pcm.js").bufferedReader().use { it.readText() }
         WebViewCompat.addWebMessageListener(web, "ArSonPlayPcm", origins) { view, message, origin, top, reply ->
             if (view !== installedView || !top || origin.toString() !in origins) return@addWebMessageListener
             if (message.type == WebMessageCompat.TYPE_STRING) {
-                if (enabled && message.data == "idle") idle()
+                if (enabled) when (message.data) {
+                    "idle" -> idle()
+                    "probing" -> status("MIXER · CHECKING AUDIO")
+                    "no-track" -> status("WEBVIEW · NO AUDIO TRACK")
+                    "restricted" -> status("WEBVIEW · PCM RESTRICTED")
+                    "no-signal" -> status("WEBVIEW · NO PCM SIGNAL")
+                    "unsupported" -> status("WEBVIEW PCM UNSUPPORTED")
+                    "awaiting-play" -> status("MIXER · WAITING FOR VIDEO")
+                    "resume" -> status("MIXER · TAP VIDEO TO PLAY")
+                }
                 return@addWebMessageListener
             }
             if (message.type != WebMessageCompat.TYPE_ARRAY_BUFFER) return@addWebMessageListener
@@ -67,6 +80,9 @@ internal class BrowserPcmBridge(
             val uri = Uri.parse(address)
             "${uri.scheme}://${uri.authority}" in origins
         } == true
+        if (value && !enabled) {
+            status(if (installedView !== web) "WEBVIEW PCM UNSUPPORTED" else "MIXER · OPEN YOUTUBE")
+        }
         if (installedView === web) web.evaluateJavascript("window.ArSonPlaySetPcmEnabled?.($enabled)", null)
     }
 

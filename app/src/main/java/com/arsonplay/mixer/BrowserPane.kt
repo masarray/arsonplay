@@ -30,7 +30,8 @@ internal class BrowserPane(
     private val onMediaLeave: () -> Unit,
     private val onMediaToggle: () -> Unit,
     onPcmPacket: (ByteArray, () -> Unit) -> Unit,
-    private val onPcmIdle: () -> Unit
+    private val onPcmIdle: () -> Unit,
+    onPcmStatus: (String) -> Unit
 ) : LinearLayout(context) {
     private val history = context.getSharedPreferences("player-browser", Context.MODE_PRIVATE)
     private val frame = FrameLayout(context)
@@ -48,7 +49,7 @@ internal class BrowserPane(
     private var failed = false
     private var audible = audible
     private var captureWanted = false
-    private val pcmBridge = BrowserPcmBridge(context, onPcmPacket, onPcmIdle)
+    private val pcmBridge = BrowserPcmBridge(context, onPcmPacket, onPcmIdle, status = onPcmStatus)
     private val canMute = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO) }
         .getOrDefault(false)
 
@@ -147,7 +148,7 @@ internal class BrowserPane(
         currentAddress = url
         address.setText(url)
         if (!canMute && !audible) {
-            showError("Update Android System WebView for silent browsing, or select Auto in the Player menu")
+            showError("Update Android System WebView for silent browsing, or choose Direct in the Player menu")
             return
         }
         failed = false
@@ -324,7 +325,7 @@ internal class BrowserPane(
             navigate(currentAddress)
         } else {
             release()
-            showError("Update Android System WebView for silent browsing, or select Auto in the Player menu")
+            showError("Update Android System WebView for silent browsing, or choose Direct in the Player menu")
         }
     }
 

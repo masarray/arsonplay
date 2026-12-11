@@ -94,6 +94,7 @@ class WebViewPcmQualificationTest {
                         }
                     }
                     bridge.install(web)
+                    WebViewCompat.setAudioMuted(web, true)
                     web.webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                             if (request.url.toString() == "$origin/qualification.html") {
@@ -124,13 +125,12 @@ class WebViewPcmQualificationTest {
                     web.loadUrl("$origin/qualification.html")
                 }
             }
-            waitFor("WebView decoded audio must reach both meters") {
+            waitFor("Mixer mode must receive PCM with WebView output muted from startup") {
                 admitted.get() >= 5 && sourcePeak() > .02f && mainPeak() > .02f
             }
 
-            inst.runOnMainSync { WebViewCompat.setAudioMuted(requireNotNull(view), true) }
             val beforeMute = admitted.get()
-            waitFor("Native PCM must continue after disabling WebView audio output") {
+            waitFor("Native PCM and both meters must continue while dry playback is muted") {
                 admitted.get() > beforeMute + 12 && sourcePeak() > .02f && mainPeak() > .02f
             }
             params[master + 24] = 1f

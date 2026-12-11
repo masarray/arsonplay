@@ -56,7 +56,9 @@ jobs:
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             mkdir -p qualification/results
             adb shell am instrument -w -r -e class com.arsonplay.mixer.BrowserSinkQualificationTest,com.arsonplay.mixer.WebViewPcmQualificationTest com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/instrumentation.txt
+            adb shell am instrument -w -r -e class com.arsonplay.mixer.YouTubeFieldProbe com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/youtube-probe.txt
             adb logcat -d -s ArSonPlayQualification:I > qualification/results/logcat.txt
+            grep 'YOUTUBE PUBLIC PROBE' qualification/results/logcat.txt
             grep -F 'OK (2 tests)' qualification/results/instrumentation.txt
       - uses: actions/upload-artifact@v4
         if: always()

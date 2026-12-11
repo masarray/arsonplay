@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -99,24 +100,33 @@ class MainActivity : Activity() {
     private var webPcmRequested = false
     internal var webPcmActive = false
         private set
-    private var webPcmBlocked = false
     private var webPcmEpoch = 0
     private var webPcmConfirming = false
-    private val webPcmTimeout = Runnable { resetWebPcm(block = true) }
+    private var webPcmStatus = ""
+    private var webPcmRetryAfter = 0L
+    private val webPcmTimeout = Runnable {
+        webPcmRetryAfter = SystemClock.elapsedRealtime() + 1500
+        webPcmStatus = if (webPcmActive) "PCM INTERRUPTED" else "MIXER OUTPUT WAIT"
+        resetWebPcm()
+        console.refresh()
+    }
     private val webPcmEligible get() = foreground && webPlaybackSelected && !browserOwnsMedia &&
-        webAudio == WebAudio.Auto
+        webAudio == WebAudio.Mixer
 
-    private enum class WebAudio { Auto, Silent, UsbReturn }
-    private var webAudio = WebAudio.Auto
-    internal val browserAudio get() = WebPlaybackPolicy.directAudible(webAudio == WebAudio.Silent, returnReady || webPcmActive)
-    internal val directWebControls get() = WebPlaybackPolicy.directControls(browserOwnsMedia || webPcmActive, returnReady)
+    private enum class WebAudio { Mixer, Direct, Silent, UsbReturn }
+    private var webAudio = WebAudio.Mixer
+    internal val mixerWebSelected get() = webAudio == WebAudio.Mixer
+    internal val browserAudio get() = WebPlaybackPolicy.directAudible(
+        mixerWebSelected || webAudio == WebAudio.Silent, returnReady || webPcmActive)
+    internal val directWebControls get() = WebPlaybackPolicy.directControls(
+        browserOwnsMedia || mixerWebSelected || webPcmActive, returnReady)
     internal val webMuteAvailable by lazy {
         runCatching { androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MUTE_AUDIO) }
             .getOrDefault(false)
     }
     internal fun toggleWebMute() {
-        if (!webMuteAvailable || returnReady || webPcmActive) return
-        selectWebAudio(if (browserAudio) WebAudio.Silent else WebAudio.Auto)
+        if (!webMuteAvailable || returnReady || mixerWebSelected || webPcmActive) return
+        selectWebAudio(if (browserAudio) WebAudio.Silent else WebAudio.Direct)
     }
     internal val mediaChannel get() = state.channels.firstOrNull { it.nativeId == sourceOwners[0] } ?: state.mediaReserve
     internal val returnSelected get() = webAudio == WebAudio.UsbReturn
@@ -132,7 +142,12 @@ class MainActivity : Activity() {
         if (webPcmConfirming) "VERIFYING YOUTUBE PCM" else "YOUTUBE PCM → MIXER"
     } else when (webAudio) {
         WebAudio.Silent -> "WEB MUTED"
-        WebAudio.Auto -> when {
+        WebAudio.Mixer -> when {
+            !webMuteAvailable -> "WEBVIEW UPDATE REQUIRED"
+            webPcmStatus.isNotEmpty() -> webPcmStatus
+            else -> "MIXER · WAITING FOR PCM"
+        }
+        WebAudio.Direct -> when {
             returnReady -> "SWITCHING AUDIO SOURCE"
             deviceVolume.adjustable && deviceVolume.index == 0 -> "RAISE YOUTUBE FADER"
             else -> "DIRECT · NO MIXER PCM"
@@ -633,7 +648,6 @@ class MainActivity : Activity() {
         browserMediaUri = Uri.parse(url)
         browserMediaName = browserMediaUri?.lastPathSegment.orEmpty().take(100)
         webPlaybackSelected = true
-        webAudio = WebAudio.Auto
         applyState()
         browserPlayer.play(requireNotNull(browserMediaUri), replace = true, audioOnly = true)
     }
@@ -703,7 +717,7 @@ class MainActivity : Activity() {
     }
 
     private fun acceptWebPacket(bytes: ByteArray, acknowledge: () -> Unit) {
-        if (!webPcmEligible || webPcmBlocked) {
+        if (!webPcmEligible || SystemClock.elapsedRealtime() < webPcmRetryAfter) {
             acknowledge()
             return
         }
@@ -711,7 +725,7 @@ class MainActivity : Activity() {
         val feeding = webPcmActive
         browserPlayer.offerWebPacket(bytes, feeding) { peak, accepted ->
             acknowledge()
-            if (!accepted || epoch != webPcmEpoch || !webPcmEligible || webPcmBlocked || feeding != webPcmActive) return@offerWebPacket
+            if (!accepted || epoch != webPcmEpoch || !webPcmEligible || feeding != webPcmActive) return@offerWebPacket
             val signal = peak > 0.0001f
             if (webPcmActive) {
                 if (!signal && webPcmConfirming) return@offerWebPacket
@@ -723,6 +737,7 @@ class MainActivity : Activity() {
             } else if (signal) {
                 if (!webPcmRequested) {
                     webPcmRequested = true
+                    webPcmStatus = "PCM · STARTING MIXER"
                     scheduleWebPcmTimeout()
                     reconcile()
                 }
@@ -738,14 +753,19 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun updateWebPcmStatus(status: String) {
+        if (!mixerWebSelected || webPcmActive || webPcmStatus == status) return
+        webPcmStatus = status
+        console.refresh()
+    }
+
     private fun scheduleWebPcmTimeout() {
         handler.removeCallbacks(webPcmTimeout)
         handler.postDelayed(webPcmTimeout, 1200)
     }
 
-    private fun resetWebPcm(block: Boolean = false) {
+    private fun resetWebPcm() {
         handler.removeCallbacks(webPcmTimeout)
-        webPcmBlocked = block
         webPcmEpoch++
         if (!webPcmRequested && !webPcmActive) return
         val wasActive = webPcmActive
@@ -761,7 +781,7 @@ class MainActivity : Activity() {
     internal fun chooseWebAudio() {
         if (browserOwnsMedia) return
         AlertDialog.Builder(this).setTitle("Player audio source")
-            .setSingleChoiceItems(arrayOf("Auto · mixer when PCM is available", "Silent web",
+            .setSingleChoiceItems(arrayOf("Mixer · route browser PCM", "Direct · Android output", "Silent web",
                 "USB return · stereo from another player"), webAudio.ordinal) { dialog, index ->
                 dialog.dismiss()
                 val source = WebAudio.entries[index]
@@ -785,6 +805,8 @@ class MainActivity : Activity() {
 
     private fun selectWebAudio(source: WebAudio) {
         webAudio = source
+        webPcmStatus = ""
+        webPcmRetryAfter = 0
         resetWebPcm()
         if (returnSelected) setInputEnabled(true)
         reconcile()
@@ -801,7 +823,7 @@ class MainActivity : Activity() {
         if (!foreground) return
         val pane = browser ?: BrowserPane(this, content, webPlaybackSelected && browserAudio,
             ::openBrowserMedia, ::leaveBrowserMedia, ::toggleBrowserMedia,
-            ::acceptWebPacket, { resetWebPcm() }).also {
+            ::acceptWebPacket, { resetWebPcm() }, ::updateWebPcmStatus).also {
             content.addView(it, FrameLayout.LayoutParams(1, 1))
             browser = it
         }
