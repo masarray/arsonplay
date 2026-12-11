@@ -32,7 +32,9 @@ internal object NativeAudio {
     external fun consumedMediaFrames(): Long
     external fun pushMedia(buffer: java.nio.ByteBuffer, offset: Int, frames: Int, rate: Int): Int
     external fun close()
-    external fun apply(parameters: FloatArray)
+    external fun apply(parameters: FloatArray): Boolean
+    external fun applyChanges(changes: FloatArray, count: Int): Boolean
+    external fun readAcceptedControls(parameters: FloatArray)
     external fun readPeaks(peaks: FloatArray, preFader: Boolean)
     external fun readMainDynamics(values: FloatArray)
     external fun readGateActivity(channel: Int, peaks: FloatArray)
@@ -60,6 +62,7 @@ class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private val parameters = FloatArray(13 * 26 + 20)
+    private val controlDispatch = MixerControlDispatch(parameters.size)
     private var foreground = false
     private var wantMonitor = false
     private var inputEnabled = true
@@ -784,7 +787,7 @@ class MainActivity : Activity() {
         parameters[base + 17] = if (state.limiterOn) 1f else 0f
         parameters[base + 18] = state.limiterCeiling
         parameters[base + 19] = state.limiterRelease
-        NativeAudio.apply(parameters)
+        controlDispatch.publish(parameters)
         NativeAudio.setSonKuEnabled(state.sonKuOn)
     }
 
