@@ -29,6 +29,10 @@ internal object NativeAudio {
     external fun setMediaPlaying(enabled: Boolean)
     external fun resetMedia()
     external fun pendingMedia(): Int
+    external fun startBrowserPcm()
+    external fun stopBrowserPcm()
+    external fun pendingBrowserPcm(): Int
+    external fun pushBrowserPcm(buffer: java.nio.ByteBuffer, frames: Int, rate: Int): Int
     external fun consumedMediaFrames(): Long
     external fun pushMedia(buffer: java.nio.ByteBuffer, offset: Int, frames: Int, rate: Int): Int
     external fun close()

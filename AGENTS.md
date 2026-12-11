@@ -15,3 +15,7 @@
 
 ## Core reconciliation
 - Follow upstream ArSonMix native accepted-state, stable IDs, independent source ingress and bounded scalar/structural publication semantics. Migrate incrementally; fixed Android slots remain a transitional ABI. Preserve existing DSP, device lifecycle, persistence and frozen Figma. ACR source integration is independent of browser qualification. Do not restart unchanged Media3 or DSP research. Distinguish compile, integrated PCM proof and physical acceptance.
+
+## Canonical Android adaptation
+- Follow ArSonMix source semantics, not its desktop host. Browser is virtual source 3, separate from Player 1. Stable channel/source/edge identities and native accepted graph are the target; existing fixed-slot adapter is transitional. Do not grow the Kotlin graph or create a parallel DSP/output. Read upstream browser ingress, prepared graph and adaptive clock source before changing audio architecture. Keep source capability qualification distinct from product delivery. Preserve approved Figma without redesign.
+- Level A playback control, Level B session/renderer effects, Level C independent source PCM through canonical MAIN. A/B are useful fallback evidence, never C. No repeated qualification of unchanged accepted DSP or Media3 A/V. No arbitrary new Chromium fork before simpler capability probes.

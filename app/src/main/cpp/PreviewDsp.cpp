@@ -11,6 +11,7 @@
 #include "ChannelEffects.h"
 #include "MainBusEffects.h"
 #include "RtaTap.h"
+#include "BrowserPcmIngress.h"
 #include "../../../../native/core/AcceptedControls.h"
 
 namespace {
@@ -32,6 +33,7 @@ void publishPeak(std::atomic<float>& meter, float peak) noexcept {
 }
 
 using Frame = arsonplay::StereoFrame;
+arsonplay::BrowserPcmIngress browserPcm;
 struct Channel {
     arsonplay::dsp::DownwardExpander gate;
     arsonplay::dsp::StereoEq eq;
@@ -340,7 +342,7 @@ private:
         std::array<float, (channelCount + 1) * 2> peak{};
         std::array<float, channelCount * 2> inputPeak{};
         std::array<float, channelCount * 2> activity{};
-        std::array<Frame, chunkSize> source{}, file{};
+        std::array<Frame, chunkSize> source{}, file{}, browser{};
         std::array<float, chunkSize> sumL{}, sumR{}, l{}, r{};
         const int spectrumChannel = rta.target();
         std::array<float,channelCount> reduction{};
@@ -348,7 +350,10 @@ private:
         const float smooth = .006f;
         for (int offset = 0; offset < frames; offset += chunkSize) {
             const int count = std::min(chunkSize, frames - offset);
-            if (outputData) arsonplay::media::render(file.data(), count, streamRate);
+            if (outputData) {
+                arsonplay::media::render(file.data(), count, streamRate);
+                browserPcm.render(browser.data(), count, streamRate);
+            }
             for (int i = 0; i < count; ++i) {
                 if (inputData) {
                     const auto* frame = inputData + (offset + i) * inputChannels;
@@ -368,7 +373,7 @@ private:
                 }
                 for (int i = 0; i < count; ++i) {
                     ch.trim += (p[1] - ch.trim) * smooth;
-                    auto frame = route == 4 ? file[i] : source[i];
+                    auto frame = route == arsonplay::browserRoute ? browser[i] : route == 4 ? file[i] : source[i];
                     if (!std::isfinite(frame.left)) frame.left = 0.f;
                     if (!std::isfinite(frame.right)) frame.right = 0.f;
                     l[i] = (route == 2 ? frame.right : frame.left) * ch.trim;
@@ -392,7 +397,7 @@ private:
                     const float right = r[i] * ch.rightGain;
                     peak[c * 2] = std::max(peak[c * 2], std::abs(left));
                     peak[c * 2 + 1] = std::max(peak[c * 2 + 1], std::abs(right));
-                    if (route == 4 || route == 5 || monitorMic) {
+                    if (route == arsonplay::browserRoute || route == 4 || route == 5 || monitorMic) {
                         sumL[i] += left;
                         sumR[i] += right;
                     }
@@ -545,4 +550,22 @@ extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_pushMedia
     if (!pcm || offset < 0 || frames <= 0 || rate < 8000 || rate > 384000 ||
         (static_cast<jlong>(offset) + frames) * 2 * static_cast<jlong>(sizeof(float)) > size) return 0;
     return static_cast<jint>(arsonplay::media::pushDecoded(pcm + offset * 2, frames, rate));
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_startBrowserPcm(JNIEnv*, jobject) {
+    browserPcm.start();
+}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_stopBrowserPcm(JNIEnv*, jobject) {
+    browserPcm.stop();
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_pendingBrowserPcm(JNIEnv*, jobject) {
+    return static_cast<jint>(browserPcm.pending());
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_pushBrowserPcm(
+    JNIEnv* env, jobject, jobject buffer, jint frames, jint rate) {
+    auto* pcm=static_cast<const float*>(env->GetDirectBufferAddress(buffer));
+    const auto capacity=env->GetDirectBufferCapacity(buffer);
+    if(!pcm || frames<=0 || rate<8000 || rate>384000 ||
+       static_cast<jlong>(frames)*2*sizeof(float)>capacity) return 0;
+    return static_cast<jint>(browserPcm.push(pcm,frames,rate));
 }
