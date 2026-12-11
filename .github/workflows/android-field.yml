@@ -41,6 +41,8 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic native/tests/DownwardExpanderTest.cpp -o "$RUNNER_TEMP/arsonplay-expander-test"
           "$RUNNER_TEMP/arsonplay-expander-test"
+          g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -pthread native/tests/AcceptedControlsTest.cpp -o "$RUNNER_TEMP/arsonplay-control-test"
+          "$RUNNER_TEMP/arsonplay-control-test"
           g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic native/tests/PcmSourceTest.cpp -o "$RUNNER_TEMP/arsonplay-pcm-test"
           "$RUNNER_TEMP/arsonplay-pcm-test"
           g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic native/tests/ChannelEffectsTest.cpp -o "$RUNNER_TEMP/arsonplay-channel-effects-test"

@@ -10,5 +10,8 @@
 
 ## PLAYER acceptance (owner correction)
 - Product requirement: YouTube is intended as a real mixer source, not a browser with an Android device-volume proxy. Direct playback is a compatibility fallback only, not fulfillment of this requirement. Never declare PLAYER/P1 acceptance or public release on CI alone while direct audio bypasses the graph.
-- Required evidence on the intended Android device: real YouTube source PCM, independent source fader and genuine meters, MAIN mute/fader/DSP governing audible playback with no parallel dry output, mic-independent music, and SonKu only in authorized media worker. No fabricated telemetry or unsafe capture/feedback workaround. If platform or service authorization prevents this, record the blocker and feasible alternatives explicitly.
+- Required evidence on the intended Android device: real YouTube source PCM, independent source fader and genuine meters, MAIN mute/fader/DSP governing audible playback with no parallel dry output, mic-independent music, and SonKu only in authorized media worker. No fabricated telemetry or unsafe capture/feedback workaround. Ordinary playback routing and listening-time effects are the intent, not downloading/editing files. Identify specific backend capability limits and feasible alternatives.
 - Preserve clean full-height video viewport between the approved strips. No persistent secondary button row below video. Put optional actions in the contextual PLAYER header menu.
+
+## Core reconciliation
+- Follow upstream ArSonMix native accepted-state, stable IDs, independent source ingress and bounded scalar/structural publication semantics. Migrate incrementally; fixed Android slots remain a transitional ABI. Preserve existing DSP, device lifecycle, persistence and frozen Figma. ACR source integration is independent of browser qualification. Do not restart unchanged Media3 or DSP research. Distinguish compile, integrated PCM proof and physical acceptance.
