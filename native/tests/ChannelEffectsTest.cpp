@@ -48,5 +48,42 @@ int main() {
     comp.set(false, p);
     l.fill(.5f); r.fill(.2f); comp.process(l.data(), r.data(), l.size());
     assert(l.back() == .5f && r.back() == .2f);
-    std::cout << "Channel EQ/compressor: PASS\n";
+    // First three bands stay flat; the optional fourth band and each cut
+    // are checked on both stereo lanes after the coefficient ramp.
+    const float neutral[] = {155, 0, 1, 1800, 0, 1, 5000, 0, 1};
+    const auto amplitude = [&](float hz, const float* tone, bool eqOn,
+                               bool deEsserOn = false, float input = .1f) {
+        arsonplay::dsp::StereoEq eq;
+        arsonplay::dsp::StereoDeEsser deEsser;
+        eq.prepare(48000);
+        deEsser.prepare(48000);
+        eq.set(eqOn, neutral, tone);
+        deEsser.set(deEsserOn, -26, 12);
+        double signal = 0, transformed = 0;
+        for (int block = 0; block < 125; ++block) {
+            for (unsigned i = 0; i < l.size(); ++i) {
+                l[i] = input * std::sin(6.283185307179586 * hz * (block * l.size() + i) / 48000.0);
+                r[i] = -l[i] * .5f;
+                if (block >= 100) signal += l[i] * l[i];
+            }
+            eq.process(l.data(), r.data(), static_cast<int>(l.size()));
+            deEsser.process(l.data(), r.data(), static_cast<int>(l.size()));
+            if (block >= 100) for (unsigned i = 0; i < l.size(); ++i) {
+                assert(std::isfinite(l[i]) && std::abs(r[i] + l[i] * .5f) < .00003f);
+                transformed += l[i] * l[i];
+            }
+        }
+        return std::sqrt(transformed / signal);
+    };
+    const float fourth[] = {6500, 6, 1, 0, 0};
+    const float highPass[] = {6500, 0, 1, 150, 0};
+    const float lowPass[] = {6500, 0, 1, 0, 3500};
+    assert(amplitude(6500, fourth, true) > 1.95);
+    assert(amplitude(6500, fourth, false) == 1.0);
+    assert(amplitude(40, highPass, true) < .08 && amplitude(1000, highPass, true) > .98);
+    assert(amplitude(10000, lowPass, true) < .1 && amplitude(400, lowPass, true) > .98);
+    assert(amplitude(6500, nullptr, false, true, .35f) < .5);
+    assert(amplitude(500, nullptr, false, true, .35f) > .97);
+    assert(amplitude(6500, nullptr, false, false, .35f) == 1.0);
+    std::cout << "Channel EQ, HPF/LPF, split-band de-esser and compressor: PASS\n";
 }

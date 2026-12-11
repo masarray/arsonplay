@@ -16,6 +16,7 @@
 #include "MainBusEffects.h"
 #include "RtaTap.h"
 #include "ConsoleSends.h"
+#include "OutputPatch.h"
 #include "../../../../native/core/MixerSession.h"
 
 namespace {
@@ -40,10 +41,12 @@ using Frame = arsonplay::StereoFrame;
 struct Channel {
     arsonplay::dsp::DownwardExpander gate;
     arsonplay::dsp::StereoEq eq;
+    arsonplay::dsp::StereoDeEsser deEsser;
+    std::array<float, arsonplay::core::MixerSession::toneStride> tone{};
     arsonplay::dsp::StereoCompressor comp;
     std::array<float, controls> applied{};
     float leftGain = 0, rightGain = 0;
-    float trim = 1;
+    float trim = 1, cueGain = 0.f;
 };
 
 class Monitor {
@@ -72,8 +75,8 @@ public:
     const Session& acceptedSession() const noexcept {return session;}
     void readAccepted(Controls::Snapshot& values) const noexcept { accepted.readAccepted(values); }
 
-    int start(int inputId, int outputId, bool monitorMic, bool returnInput) {
-        const bool sameOutput = output && outputRequest == outputId && !(faults.load() & 2);
+    int start(int inputId, int outputId, bool monitorMic, bool returnInput, bool splitOutput) {
+        const bool sameOutput = output && outputRequest == outputId && outputSplitRequest == splitOutput && !(faults.load() & 2);
         if (sameOutput) {
             configureInput(inputId, returnInput);
             includeMicInBus.store(monitorMic && input != nullptr, std::memory_order_release);
@@ -85,7 +88,7 @@ public:
         // A failed format or endpoint probe does not interrupt the current stream.
         AAudioStream* nextOutput = nullptr;
         if (outputId >= 0) {
-            const auto result = openOutput(&nextOutput, outputId);
+            const auto result = openOutput(&nextOutput, outputId, splitOutput);
             if (result != AAUDIO_OK) return result;
         }
 
@@ -98,6 +101,8 @@ public:
         includeMicInBus.store(false);
         if (nextOutput) {
             output = nextOutput;
+            outputChannels = static_cast<unsigned>(AAudioStream_getChannelCount(output));
+            outputSplitRequest = splitOutput;
             const auto rate = AAudioStream_getSampleRate(output);
             prepareRender(rate);
             // Input capture can stay open if device, format and rate match.
@@ -173,6 +178,7 @@ public:
     std::atomic<unsigned> faults{0};
     std::atomic<float> mainCompGr{0.f}, mainLimiterGain{1.f};
     int outputDeviceId() const noexcept { return output ? AAudioStream_getDeviceId(output) : -1; }
+    int outputChannelCount() const noexcept { return output ? static_cast<int>(outputChannels) : 0; }
     int inputDeviceId() const noexcept { return input ? AAudioStream_getDeviceId(input) : -1; }
     bool returning() const noexcept { return useReturn.load(); }
 
@@ -181,6 +187,8 @@ private:
     AAudioStream* input = nullptr;
     AAudioStream* output = nullptr;
     int inputChannels = 2;
+    unsigned outputChannels = 2;
+    bool outputSplitRequest = false;
     unsigned streamRate = 48000;
     std::atomic<bool> includeMicInBus{false}, useReturn{false};
     std::atomic<bool> captureOnly{false}, captureRendering{false};
@@ -200,6 +208,7 @@ private:
     std::array<float,channelCount*16> sendGain{},sendTarget{};
     std::array<float,8> busTargets{};
     unsigned outputPatch=0;
+    int pflChannel=-1;
     float master = 0;
     float masterGain = 0;
 
@@ -223,6 +232,7 @@ private:
             channel.gate.prepare(streamRate);
             channel.eq.prepare(streamRate);
             channel.comp.prepare(streamRate);
+            channel.deEsser.prepare(streamRate);
         }
         mainBus.prepare(streamRate);
         sendEngine.prepare(streamRate);sendGain.fill(0.f);
@@ -276,20 +286,23 @@ private:
         stream = nullptr;
     }
 
-    int openOutput(AAudioStream** candidate, int id) {
+    int openOutput(AAudioStream** candidate, int id, bool splitOutput) {
         aaudio_result_t result = AAUDIO_ERROR_UNAVAILABLE;
-        for (const auto mode : {AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, AAUDIO_PERFORMANCE_MODE_NONE}) {
-            result = open(candidate, false, id, 0, outputCallback, mode);
-            if (result == AAUDIO_OK && (id == 0 || AAudioStream_getDeviceId(*candidate) == id) &&
-                AAudioStream_getSampleRate(*candidate) > 0) return result;
-            if (result == AAUDIO_OK) result = AAUDIO_ERROR_UNAVAILABLE;
-            close(*candidate);
+        for (int channels : {4, 2}) {
+            if (channels == 4 && (!splitOutput || id <= 0)) continue;
+            for (const auto mode : {AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, AAUDIO_PERFORMANCE_MODE_NONE}) {
+                result = open(candidate, false, id, 0, outputCallback, mode, channels);
+                if (result == AAUDIO_OK && (id == 0 || AAudioStream_getDeviceId(*candidate) == id) &&
+                    AAudioStream_getSampleRate(*candidate) > 0) return result;
+                if (result == AAUDIO_OK) result = AAUDIO_ERROR_UNAVAILABLE;
+                close(*candidate);
+            }
         }
         return result;
     }
 
     int open(AAudioStream** stream, bool capture, int id, int rate, AAudioStream_dataCallback callback,
-        aaudio_performance_mode_t mode = AAUDIO_PERFORMANCE_MODE_LOW_LATENCY) {
+        aaudio_performance_mode_t mode = AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, int channels = 2) {
         AAudioStreamBuilder* builder = nullptr;
         auto result = AAudio_createStreamBuilder(&builder);
         if (result != AAUDIO_OK) return result;
@@ -297,7 +310,7 @@ private:
         AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
         AAudioStreamBuilder_setPerformanceMode(builder, mode);
         AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
-        AAudioStreamBuilder_setChannelCount(builder, 2);
+        AAudioStreamBuilder_setChannelCount(builder, channels);
         if (!capture) {
             AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
             AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
@@ -315,7 +328,7 @@ private:
         }
         AAudioStreamBuilder_delete(builder);
         if (result == AAUDIO_OK && (AAudioStream_getFormat(*stream) != AAUDIO_FORMAT_PCM_FLOAT
-            || (!capture && AAudioStream_getChannelCount(*stream) != 2))) {
+            || (!capture && AAudioStream_getChannelCount(*stream) != channels))) {
             close(*stream);
             return AAUDIO_ERROR_INVALID_FORMAT;
         }
@@ -371,20 +384,28 @@ private:
             if (!std::equal(next + 5, next + 10, old + 5)) {
                 channel.gate.setParams({next[5], next[6], 3.f, 12.f, next[7], next[8], next[9]});
             }
-            if (!std::equal(next + 10, next + 20, old + 10)) {
-                channel.eq.set(next[10] > .5f, next + 11);
+            const auto* tone = snapshot.data() + Session::renderTone + i * Session::toneStride;
+            if (!std::equal(next + 10, next + 20, old + 10) ||
+                !std::equal(tone, tone + 5, channel.tone.begin())) {
+                channel.eq.set(next[10] > .5f, next + 11, tone);
             }
+            if (!std::equal(tone + 5, tone + 8, channel.tone.begin() + 5)) {
+                channel.deEsser.set(tone[5] > .5f, tone[6], tone[7]);
+            }
+            std::copy_n(tone, Session::toneStride, channel.tone.begin());
             if (!std::equal(next + 20, next + 26, old + 20)) {
                 channel.comp.set(next[20] > .5f, next + 21);
             }
             std::copy_n(next, controls, channel.applied.data());
         }
         master = snapshot[mainOffset];
-        mainBus.set(snapshot.data()+mainOffset);
+        mainBus.set(snapshot.data()+mainOffset, snapshot.data()+Session::renderTone+channelCount*Session::toneStride,
+            snapshot[Session::renderTruePeak] > .5f);
         std::copy_n(snapshot.data()+Session::renderSends,sendTarget.size(),sendTarget.data());
         std::copy_n(snapshot.data()+Session::renderBuses,8,busTargets.data());
         sendEngine.setParameters(snapshot.data() + Session::renderFx);
-        outputPatch=static_cast<unsigned>(std::clamp(snapshot[Session::renderBuses+8],0.f,4.f));
+        outputPatch=static_cast<unsigned>(std::clamp(snapshot[Session::renderBuses+8],0.f,9.f));
+        pflChannel=static_cast<int>(std::clamp(snapshot[Session::renderPfl],-1.f,float(channelCount-1)));
     }
 
     void render(float* outputData, int frames, const float* inputData = nullptr) noexcept {
@@ -399,7 +420,8 @@ private:
         std::array<float, (channelCount + 1) * 2> peak{};
         std::array<float, channelCount * 2> inputPeak{};
         std::array<float, channelCount * 2> activity{};
-        std::array<Frame, chunkSize> source{}, file{}, web{};
+        std::array<Frame, chunkSize> source{}, file{}, web{}, cue{};
+        const bool cueOutput = outputData && outputChannels == 4 && outputPatch == arsonplay::dsp::splitPfl;
         std::array<float,16> busPeak{};
         std::array<std::array<Frame,8>,chunkSize> sends{},busOutput{};
         std::array<float, chunkSize> sumL{}, sumR{}, l{}, r{};
@@ -418,6 +440,7 @@ private:
                     source[i] = tail != head ? ring[tail++ % ringSize] : Frame{};
                 }
                 sumL[i] = sumR[i] = 0.f; sends[i].fill({});
+                if (cueOutput) cue[i] = {};
             }
             for (int c = 0; c < channelCount; ++c) {
                 auto& ch = channels[c];
@@ -425,6 +448,7 @@ private:
                 const int route = static_cast<int>(p[0]);
                 if (route == 0 || (route == 5 && !returning) || (route < 4 && returning)) {
                     if (c == spectrumChannel) rta.push(c,streamRate,nullptr,nullptr,count);
+                    ch.cueGain = 0.f;
                     continue;
                 }
                 for (int i = 0; i < count; ++i) {
@@ -444,8 +468,17 @@ private:
                 }
                 if (c == spectrumChannel) rta.push(c,streamRate,l.data(),r.data(),count);
                 ch.eq.process(l.data(), r.data(), count);
+                ch.deEsser.process(l.data(), r.data(), count);
                 ch.comp.process(l.data(), r.data(), count);
                 reduction[c]=ch.comp.reductionDb();
+                const float cueTarget = c == pflChannel && (route >= 4 || monitorMic) ? .5f : 0.f;
+                if (cueOutput && (cueTarget > 0.f || ch.cueGain > 1e-6f)) {
+                    for (int i = 0; i < count; ++i) {
+                        ch.cueGain += (cueTarget - ch.cueGain) * smooth;
+                        cue[i].left += l[i] * ch.cueGain;
+                        cue[i].right += r[i] * ch.cueGain;
+                    }
+                } else ch.cueGain = 0.f;
                 for (int i = 0; i < count; ++i) {
                     ch.leftGain += (p[2] - ch.leftGain) * smooth;
                     ch.rightGain += (p[3] - ch.rightGain) * smooth;
@@ -486,9 +519,8 @@ private:
                 peak[channelCount * 2] = std::max(peak[channelCount * 2], std::abs(left));
                 peak[channelCount * 2 + 1] = std::max(peak[channelCount * 2 + 1], std::abs(right));
                 if (outputData) {
-                    if(outputPatch){left=busOutput[i][outputPatch-1].left;right=busOutput[i][outputPatch-1].right;}
-                    outputData[2 * (offset + i)] = std::clamp(left, -1.f, 1.f);
-                    outputData[2 * (offset + i) + 1] = std::clamp(right, -1.f, 1.f);
+                    arsonplay::dsp::writeStereoPairs(outputData + outputChannels * (offset + i),
+                        outputChannels, outputPatch, {left, right}, busOutput[i], cue[i]);
                 }
             }
         }
@@ -506,8 +538,8 @@ private:
 Monitor monitor;
 }
 
-extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_open(JNIEnv*, jobject, jint input, jint output, jboolean listenMic, jboolean returnInput) {
-    return monitor.start(input, output, listenMic, returnInput);
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_open(JNIEnv*, jobject, jint input, jint output, jboolean listenMic, jboolean returnInput, jboolean splitOutput) {
+    return monitor.start(input, output, listenMic, returnInput, splitOutput);
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_close(JNIEnv*, jobject) {
     monitor.stop();
@@ -531,6 +563,9 @@ extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_sonKuStat
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_outputDeviceId(JNIEnv*, jobject) {
     // Only queried by the serialized route worker immediately after open.
     return monitor.outputDeviceId();
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_outputChannelCount(JNIEnv*, jobject) {
+    return monitor.outputChannelCount();
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_inputDeviceId(JNIEnv*, jobject) {
     return monitor.inputDeviceId();

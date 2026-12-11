@@ -34,13 +34,13 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
     )
     private val previewTransform = android.graphics.Matrix()
     private val area = Path()
-    private val bands = Array(3) { Path() }
+    private val bands = Array(4) { Path() }
     private val telemetry = Path()
     private val secondary = Path()
     private val xPositions = FloatArray(145) { it / 144f }
     private val frequencies = DoubleArray(145) { 20.0 * 1000.0.pow(it / 144.0) }
-    private val handleX = FloatArray(3)
-    private val handleY = FloatArray(3)
+    private val handleX = FloatArray(4)
+    private val handleY = FloatArray(4)
     private var handleCount = 0
     private var dragIndex = -1
     private var graphDirty = true
@@ -50,7 +50,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
     private var dragY = 0f
     private var dragHandleX = 0f
     private var dragHandleY = 0f
-    private var shade = arrayOfNulls<LinearGradient>(3)
+    private var shade = arrayOfNulls<LinearGradient>(4)
     private var telemetryShade: LinearGradient? = null
     private var preShade: LinearGradient? = null
     private var postShade: LinearGradient? = null
@@ -189,7 +189,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         c.clipRect(plot.left - .5f, plot.top - .5f, plot.right + .5f, plot.bottom + .5f)
         if (eq) {
             if (live && state.channel.rta && spectrumReady) drawSpectrum(c)
-            for (i in 0..2) {
+            for (i in bands.indices) {
                 fill(c, bands[i], shade[i])
                 stroke(c, bands[i], h.tint(state.channel.bands[i].tone.color, 110), .65f)
             }
@@ -221,10 +221,11 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         if (previewsDirty) {
             val channel = state.channel
             val filters = channel.bands.map { coefficients(it.hz.toDouble(), it.db.toDouble(), it.q.toDouble()) }
+            val responseFilters = filters + cutFilters(channel)
             previews.forEach(Path::rewind)
             for (i in xPositions.indices) {
                 val x = xPositions[i]
-                val db = if (channel.eqOn) filters.sumOf { it.dbAt(frequencies[i], rate).toDouble() }.toFloat() else 0f
+                val db = if (channel.eqOn) responseFilters.sumOf { it.dbAt(frequencies[i], rate).toDouble() }.toFloat() else 0f
                 point(previews[0], i, x, (.5f - db / 36f).coerceIn(0f, 1f))
                 val input = -90f * (1f - x)
                 val threshold = channel.comp[0]
@@ -281,12 +282,13 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         response.rewind()
         val channel = state.channel
         val coefficients = channel.bands.map { coefficients(it.hz.toDouble(), it.db.toDouble(), it.q.toDouble()) }
+        val cuts = cutFilters(channel)
         val zero = toY(0f, -18f, 18f)
         for (band in bands) band.rewind()
         for (i in xPositions.indices) {
             val x = toX(xPositions[i])
-            var total = 0f
-            for (j in 0..2) {
+            var total = if (channel.eqOn) cuts.sumOf { it.dbAt(frequencies[i], rate).toDouble() }.toFloat() else 0f
+            for (j in bands.indices) {
                 val amplitude = if (channel.eqOn) coefficients[j].dbAt(frequencies[i],rate) else 0f
                 val y = toY(amplitude, -18f, 18f)
                 point(bands[j], i, x, y)
@@ -305,7 +307,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             handleX[i] = frequencyX(band.hz)
             handleY[i] = toY(band.db, -18f, 18f)
         }
-        handleCount = 3
+        handleCount = channel.bands.size
     }
 
     private fun updateDynamics(gate: Boolean) {
@@ -458,6 +460,19 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         }
     }
 
+    private fun cutFilters(channel: Channel) = listOfNotNull(
+        channel.highPass.takeIf { it > 0f }?.let { cut(it, high = true) },
+        channel.lowPass.takeIf { it > 0f }?.let { cut(it, high = false) }
+    )
+
+    private fun cut(hz: Float, high: Boolean): Peaking {
+        val w = 2 * PI * min(hz.toDouble(), rate * .475) / rate
+        val cosine = cos(w)
+        val alpha = sin(w) * .7071067811865475
+        val b = (if (high) 1 + cosine else 1 - cosine) * .5
+        return Peaking(b, (if (high) -2 else 2) * b, b, 1 + alpha, -2 * cosine, 1 - alpha)
+    }
+
     private fun coefficients(hz: Double, gain: Double, q: Double): Peaking {
         val a = 10.0.pow(gain / 40)
         val w = 2 * PI * min(hz,rate*.475) / rate
@@ -469,7 +484,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
     private companion object {
         val pages = setOf(Page.EQ, Page.COMP, Page.GATE)
         val dash = android.graphics.DashPathEffect(floatArrayOf(4f, 5f), 0f)
-        val bandLabels = arrayOf("1", "2", "3")
+        val bandLabels = arrayOf("1", "2", "3", "4")
         val freqTicks = floatArrayOf(20f, 50f, 100f, 200f, 500f, 1000f, 2000f, 5000f, 10000f, 20000f)
         val freqLabels = arrayOf("20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k")
         val rtaLabels = arrayOf("0","−30","−60","−90")

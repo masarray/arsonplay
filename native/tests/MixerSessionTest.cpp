@@ -1,4 +1,5 @@
 #include "../core/MixerSession.h"
+#include "../dsp/OutputPatch.h"
 #include <cassert>
 #include <iostream>
 using namespace arsonplay::core;
@@ -69,5 +70,20 @@ int main(){
             assert(render[stereo] == render[dry + 2] && render[stereo + 1] == render[dry + 3] && render[wet] == 1.f);
         }
     }
+    std::array<arsonplay::StereoFrame, 8> buses{};
+    buses[2] = {.31f, -.47f};
+    const arsonplay::StereoFrame main{.6f, -.8f}, cue{-.19f, .23f};
+    std::array<float,4> output{0.f, 0.f, 99.f, 99.f};
+    using arsonplay::dsp::writeStereoPairs;
+    writeStereoPairs(output.data(), 2, 7, main, buses, cue);
+    assert((output == std::array<float,4>{.6f, -.8f, 99.f, 99.f}));
+    writeStereoPairs(output.data(), 4, 7, main, buses, cue);
+    assert((output == std::array<float,4>{.6f, -.8f, .31f, -.47f}));
+    writeStereoPairs(output.data(), 4, 9, main, buses, cue);
+    assert((output == std::array<float,4>{.6f, -.8f, -.19f, .23f}));
+    writeStereoPairs(output.data(), 4, 0, main, buses, cue);
+    assert((output == std::array<float,4>{.6f, -.8f, 0.f, 0.f}));
+    writeStereoPairs(output.data(), 2, 3, main, buses, cue);
+    assert(output[0] == .31f && output[1] == -.47f);
     std::cout<<"Canonical mixer: stable IDs, exclusive patch, solo, MAIN mute, hotplug and scalar revision and 14 × 4 independent sends PASS\n";
 }

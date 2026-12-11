@@ -135,7 +135,7 @@ class BrowserSinkQualificationTest {
             NativeAudio.resetBrowser()
             NativeAudio.setBrowserPlaying(true)
             fun feed() {
-                repeat(12) { NativeAudio.pushBrowser(webPcm,0,256,48000) }
+                repeat(12) { NativeAudio.pushBrowserLive(webPcm, 256, 48000) }
                 readPeaks()
                 NativeAudio.readSendPeaks(busPeaks)
             }
@@ -143,6 +143,20 @@ class BrowserSinkQualificationTest {
                 feed()
                 channelPeak()>.02f && max(peaks[26],peaks[27])>.06f &&
                     max(busPeaks[0],busPeaks[1])>.06f && max(busPeaks[10],busPeaks[11])>.015f
+            }
+            params[master + 24] = 1f
+            assertTrue(dispatch.publish(params))
+            SystemClock.sleep(100)
+            feed()
+            until("MAIN mute leaked decoded or live-browser PCM into the native MAIN") {
+                feed()
+                channelPeak() > .02f && max(peaks[26], peaks[27]) > .06f && mainPeak() < .0001f
+            }
+            params[master + 24] = 0f
+            assertTrue(dispatch.publish(params))
+            until("MAIN unmute did not recover the live-browser mix") {
+                feed()
+                max(peaks[26], peaks[27]) > .06f && mainPeak() > .02f
             }
             params[web+2] = -60f
             assertTrue(dispatch.publish(params))

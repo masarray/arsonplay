@@ -32,6 +32,18 @@ class ChannelEditQualificationTest {
                 channel.bands[0].db = 8f
                 channel.bands[1].db = -5f
                 channel.comp[0] = -36f
+                channel.bands[3].db = 4f
+                channel.highPass = 80f
+                channel.deEsser = true
+                val saved = state.exportSession()
+                channel.highPass = 0f
+                channel.deEsser = false
+                assertTrue(!state.importSession("{}"))
+                assertEquals(0f, channel.highPass, 0f)
+                assertTrue(state.importSession(saved))
+                assertEquals(80f, channel.highPass, 0f)
+                assertEquals(4f, channel.bands[3].db, 0f)
+                assertTrue(channel.deEsser)
                 val view = MixerView(activity, state)
                 try {
                     val bitmap = Bitmap.createBitmap(873, 393, Bitmap.Config.ARGB_8888)

@@ -2,19 +2,39 @@
 #include "ChannelEffects.h"
 
 namespace arsonplay::dsp {
-// A causal, stereo-linked sample-peak limiter. No lookahead, oversampling,
-// allocation or extra frame delay. Not a true-peak limiter.
-class SamplePeakLimiter {
+// Stereo linked. Sample mode is zero-delay. True Peak mode adds a
+// 4x inter-sample detector and 32 samples of lookahead.
+class StereoPeakLimiter {
     double rate_ = 48000;
     float ceiling_ = .89125094f, release_ = 0.f, gain_ = 1.f;
     bool enabled_ = false;
+    bool intersample_ = false;
+    static constexpr unsigned taps = 16, delay = 32, capacity = 64, mask = capacity - 1;
+    std::array<std::array<float, taps>, 3> phases_{};
+    std::array<std::array<float, 2>, capacity> audio_{};
+    unsigned position_ = 0, hold_ = 0;
 public:
     void prepare(double rate) noexcept {
         rate_ = std::clamp(rate,8000.0,384000.0);
-        gain_=1.f; enabled_=false;
+        gain_=1.f; enabled_=false; intersample_=false;
+        resetDelay();
+        constexpr double pi = 3.14159265358979323846;
+        for (unsigned phase = 0; phase < phases_.size(); ++phase) {
+            double sum = 0;
+            for (unsigned i = 0; i < taps; ++i) {
+                const double x = float(i) - 8.0 + (phase + 1.0) * .25;
+                const double sinc = std::sin(pi * x) / (pi * x);
+                const double window = .5 + .5 * std::cos(pi * x / 8);
+                phases_[phase][i] = static_cast<float>(sinc * window);
+                sum += phases_[phase][i];
+            }
+            for (float& value : phases_[phase]) value = static_cast<float>(value / sum);
+        }
     }
-    void set(bool enabled, float ceilingDb, float releaseMs) noexcept {
+    void set(bool enabled, float ceilingDb, float releaseMs, bool intersample = false) noexcept {
+        if (enabled_ != enabled || intersample_ != intersample) resetDelay();
         enabled_=enabled;
+        intersample_=intersample;
         ceiling_=std::pow(10.f,detail::finite(ceilingDb,-1,-24,0)*.05f);
         release_=static_cast<float>(-std::expm1(-1000.0/(rate_*detail::finite(releaseMs,120,10,1000))));
         if(!enabled_)gain_=1.f;
@@ -23,12 +43,38 @@ public:
         if(!std::isfinite(l))l=0.f;
         if(!std::isfinite(r))r=0.f;
         if(!enabled_)return;
-        const float peak=std::max(std::abs(l),std::abs(r));
-        const float required=peak>ceiling_ ? ceiling_/peak:1.f;
-        gain_=std::min(required,gain_+(1.f-gain_)*release_);
+        float peak=std::max(std::abs(l),std::abs(r));
+        if (intersample_) {
+            audio_[position_] = {l, r};
+            for (const auto& phase : phases_) {
+                float left = 0.f, right = 0.f;
+                for (unsigned i = 0; i < taps; ++i) {
+                    const auto& frame = audio_[(position_ - i) & mask];
+                    left += frame[0] * phase[i];
+                    right += frame[1] * phase[i];
+                }
+                peak = std::max({peak, std::abs(left), std::abs(right)});
+            }
+            const auto& delayed = audio_[(position_ - delay) & mask];
+            l = delayed[0]; r = delayed[1];
+            position_ = (position_ + 1) & mask;
+        }
+        // Allow margin for the finite reconstruction filter and gain motion.
+        const float ceiling = intersample_ ? ceiling_ * .9885531f : ceiling_;
+        const float required = peak > ceiling ? ceiling / peak : 1.f;
+        if (intersample_ && required <= gain_ && required < 1.f) hold_ = delay + taps;
+        if (hold_ > 0) {
+            --hold_;
+            gain_ = std::min(gain_, required);
+        } else gain_ = std::min(required, gain_ + (1.f - gain_) * release_);
         l*=gain_;r*=gain_;
     }
     float linearGain() const noexcept {return gain_;}
+private:
+    void resetDelay() noexcept {
+        audio_.fill({});
+        hold_ = position_ = 0;
+    }
 };
 // Canonical master snapshot: gain, EQ enable + 9 values, comp enable + 5,
 // limiter enable/ceiling/release. DSP state owned exclusively by render.
@@ -39,10 +85,14 @@ public:
         eq_.prepare(rate);comp_.prepare(rate);lim_.prepare(rate);
         previous_.fill(0.f);fresh_=true;
     }
-    void set(const float* p) noexcept {
-        if(fresh_||!std::equal(p+1,p+11,previous_.data()+1))eq_.set(p[1]>.5f,p+2);
+    void set(const float* p, const float* tone = nullptr, bool truePeak = false) noexcept {
+        const bool toneChanged = tone && !std::equal(tone, tone + 5, previousTone_.begin());
+        if (fresh_ || toneChanged || !std::equal(p+1,p+11,previous_.data()+1)) eq_.set(p[1]>.5f,p+2,tone);
+        if (toneChanged) std::copy_n(tone, 5, previousTone_.begin());
         if(fresh_||!std::equal(p+11,p+17,previous_.data()+11))comp_.set(p[11]>.5f,p+12);
-        if(fresh_||!std::equal(p+17,p+20,previous_.data()+17))lim_.set(p[17]>.5f,p[18],p[19]);
+        if(fresh_||truePeak!=truePeak_||!std::equal(p+17,p+20,previous_.data()+17))
+            lim_.set(p[17]>.5f,p[18],p[19],truePeak);
+        truePeak_=truePeak;
         std::copy_n(p,controls,previous_.data());fresh_=false;
     }
     void processPreFader(float* l,float* r,int n) noexcept {
@@ -54,8 +104,9 @@ public:
 private:
     StereoEq eq_;
     StereoCompressor comp_;
-    SamplePeakLimiter lim_;
+    StereoPeakLimiter lim_;
     std::array<float,controls> previous_{};
-    bool fresh_=true;
+    std::array<float,5> previousTone_{};
+    bool fresh_=true, truePeak_=false;
 };
 }

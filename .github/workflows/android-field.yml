@@ -8,6 +8,11 @@ on:
     branches: [main]
     paths: [app/**, native/**, gradle/**, "gradlew*", "*.gradle.kts", .github/workflows/android-field.yml]
   workflow_dispatch:
+    inputs:
+      stable_rc_signing:
+        description: Sign the side-by-side RC using the pinned RC certificate
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -61,18 +66,45 @@ jobs:
           "$RUNNER_TEMP/arsonplay-main-bus-test"
           g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic native/tests/RtaTapTest.cpp -o "$RUNNER_TEMP/arsonplay-rta-test"
           "$RUNNER_TEMP/arsonplay-rta-test"
-          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          ./gradlew --no-daemon -ParsonplayRc=true :app:testDebugUnitTest :app:assembleDebug
+      - name: Sign with the pinned RC certificate
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.stable_rc_signing
+        shell: bash
+        env:
+          RC_KEYSTORE_B64: ${{ secrets.ARSONPLAY_RC_KEYSTORE_B64 }}
+          RC_STORE_PASSWORD: ${{ secrets.ARSONPLAY_RC_STORE_PASSWORD }}
+          RC_KEY_PASSWORD: ${{ secrets.ARSONPLAY_RC_KEY_PASSWORD }}
+          RC_KEY_ALIAS: ${{ vars.ARSONPLAY_RC_KEY_ALIAS }}
+          RC_CERT_SHA256: ${{ vars.ARSONPLAY_RC_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          : "${RC_KEYSTORE_B64:?Configure ARSONPLAY_RC_KEYSTORE_B64}" "${RC_STORE_PASSWORD:?Configure ARSONPLAY_RC_STORE_PASSWORD}" "${RC_KEY_PASSWORD:?Configure ARSONPLAY_RC_KEY_PASSWORD}" "${RC_KEY_ALIAS:?Configure ARSONPLAY_RC_KEY_ALIAS}" "${RC_CERT_SHA256:?Configure ARSONPLAY_RC_CERT_SHA256}"
+          umask 077
+          keypath="$(mktemp "$RUNNER_TEMP/arsonplay-rc.XXXXXXXX")"
+          trap 'rm -f "$keypath"' EXIT
+          printf '%s' "$RC_KEYSTORE_B64" | base64 --decode > "$keypath"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          signed="$RUNNER_TEMP/arsonplay-rc.apk"
+          "$tools/apksigner" sign --ks "$keypath" --ks-key-alias "$RC_KEY_ALIAS" \
+            --ks-pass env:RC_STORE_PASSWORD --key-pass env:RC_KEY_PASSWORD \
+            --out "$signed" app/build/outputs/apk/debug/app-debug.apk
+          actual="$("$tools/apksigner" verify --print-certs "$signed" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          test "${actual,,}" = "${RC_CERT_SHA256,,}"
+          mv "$signed" app/build/outputs/apk/debug/app-debug.apk
       - name: Stage signed exact-source artifact
         id: field
         shell: bash
+        env:
+          STABLE_RC_SIGNING: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.stable_rc_signing }}
         run: |
           set -euo pipefail
           source_sha="$(git rev-parse HEAD)"
           test "$source_sha" = "${{ github.event.pull_request.head.sha || github.sha }}"
           name="ArSonPlay-FIELD-$source_sha"
+          if [[ "$STABLE_RC_SIGNING" == "true" ]]; then name="ArSonPlay-RC-$source_sha"; fi
           mkdir -p field
           cp app/build/outputs/apk/debug/app-debug.apk "field/$name.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "field/$name.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "field/$name.apk" > field/SIGNER.txt
           printf '%s\n' "$source_sha" > field/SOURCE_COMMIT.txt
           (cd field && sha256sum "$name.apk" > SHA256SUMS)
           echo "name=$name" >> "$GITHUB_OUTPUT"

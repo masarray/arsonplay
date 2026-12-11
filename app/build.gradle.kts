@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.1.21"
 }
 
+val rcPackage = providers.gradleProperty("arsonplayRc").orNull == "true"
 val browserSinkQualification = providers.gradleProperty("browserSinkQualification").orNull == "true"
 
 android {
@@ -11,11 +12,12 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "com.arsonplay.mixer"
+        applicationId = if (rcPackage) "com.arsonplay.mixer.rc" else "com.arsonplay.mixer"
+        manifestPlaceholders["appLabel"] = if (rcPackage) "ArSonPlay RC" else "ArSonPlay"
         minSdk = 28
         targetSdk = 35
-        versionCode = 23
-        versionName = "0.23-field"
+        versionCode = 24
+        versionName = "0.24-rc.1"
         if (browserSinkQualification) testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
