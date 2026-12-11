@@ -32,6 +32,11 @@ class WebAudioRoutingTest {
         params[ruby+2]=1f; params[ruby+3]=1f; params[main]=1f
         val peaks=FloatArray(28)
         val received=AtomicInteger()
+        val rejected=AtomicInteger()
+        val lostFrames=AtomicInteger()
+        val sequence=AtomicInteger(-1)
+        val sourceRate=AtomicInteger()
+        val sourcePeak=AtomicReference(0f)
         val error=AtomicReference<String?>(null)
         var view: WebView?=null
         fun until(label:String, test:()->Boolean) {
@@ -41,7 +46,7 @@ class WebAudioRoutingTest {
                 if(test()) return
                 SystemClock.sleep(80)
             }
-            fail(label+" blocks="+received.get())
+            fail(label+" blocks="+received.get()+" rejected="+rejected.get()+" workletLost="+lostFrames.get()+" rate="+sourceRate.get()+" sourcePeak="+sourcePeak.get())
         }
         fun peak():Float {
             NativeAudio.readPeaks(peaks,false)
@@ -74,27 +79,53 @@ class WebAudioRoutingTest {
                             return@addWebMessageListener
                         }
                         val bytes=msg.arrayBuffer
-                        if(bytes.size!=4+2048*8){error.set("Invalid PCM block");return@addWebMessageListener}
-                        val rate=ByteBuffer.wrap(bytes,0,4).order(ByteOrder.LITTLE_ENDIAN).int
-                        if(rate !in 8000..192000){error.set("Invalid PCM rate");return@addWebMessageListener}
-                        if(NativeAudio.pendingBrowserPcm()<=4096){
-                            scratch.clear()
-                            scratch.put(bytes,4,2048*8)
-                            val accepted=NativeAudio.pushBrowserPcm(scratch,2048,rate)
-                            if(accepted==2048)received.incrementAndGet()
-                            else if(accepted!=0)error.set("Unexpected partial browser packet")
+                        if(bytes.size!=12+2048*8){error.set("Invalid PCM block");return@addWebMessageListener}
+                        val header=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                        val rate=header.int
+                        val seq=header.int
+                        lostFrames.set(header.int)
+                        sourceRate.set(rate)
+                        if(rate !in 8000..192000 || seq!=sequence.incrementAndGet()){
+                            error.set("Invalid PCM rate/sequence");return@addWebMessageListener
                         }
+                        var blockPeak=0f
+                        while(header.remaining()>=4)blockPeak=max(blockPeak,kotlin.math.abs(header.float))
+                        sourcePeak.set(max(sourcePeak.get(),blockPeak))
+                        scratch.clear()
+                        scratch.put(bytes,12,2048*8)
+                        val accepted=NativeAudio.pushBrowserPcm(scratch,2048,rate)
+                        if(accepted==2048)received.incrementAndGet()
+                        else if(accepted==0)rejected.incrementAndGet()
+                        else error.set("Unexpected partial browser packet")
                         reply.postMessage("ack")
                     }
                     web.loadUrl("$origin/assets/routing.html")
                 }
             }
-            var base=0f
             until("HTML video did not feed native mixer") {
                 val p=peak()
-                base=max(base,p)
                 received.get()>8 && p>.02f && max(peaks[24],peaks[25])>.02f
             }
+            // Compare MAIN to the actual pre-MAIN channel peak in the same
+            // observation window, not to a single startup transient.
+            fun ratio(label:String):Float {
+                val ratios=ArrayList<Float>(12)
+                val deadline=SystemClock.elapsedRealtime()+2500
+                while(ratios.size<12 && SystemClock.elapsedRealtime()<deadline){
+                    error.get()?.let{fail(it)}
+                    SystemClock.sleep(80)
+                    val output=peak()
+                    val input=max(peaks[24],peaks[25])
+                    if(input>.02f)ratios.add(output/input)
+                }
+                assertEquals("$label active signal windows",12,ratios.size)
+                ratios.sort()
+                val median=ratios[ratios.size/2]
+                android.util.Log.i("ArSonPlayQualification","$label ratio=$median inputPeak=${sourcePeak.get()} rejected=${rejected.get()} lost=${lostFrames.get()} rate=${sourceRate.get()}")
+                return median
+            }
+            val base=ratio("flat")
+            assertTrue("Flat MAIN gain mismatch: $base",base in .85f..1.15f)
             // 1 kHz fixture: native parametric EQ cuts the tone by 12 dB.
             params[main+1]=1f
             for(i in 0..2){
@@ -104,10 +135,10 @@ class WebAudioRoutingTest {
             }
             NativeAudio.apply(params)
             SystemClock.sleep(400);peak()
-            until("Native PEQ cut not reflected in MAIN") {
-                val p=peak()
-                p>0.003f && p<base*.45f && max(peaks[24],peaks[25])>.02f
-            }
+            val cut=ratio("PEQ -12 dB")
+            assertTrue("Native PEQ cut not reflected in MAIN: $cut / $base",cut/base in .12f..0.45f)
+            assertEquals("Worklet dropped frames",0,lostFrames.get())
+            assertEquals("Native PCM packets rejected",0,rejected.get())
             params[main+1]=0f;params[main]=0f
             NativeAudio.apply(params)
             SystemClock.sleep(400);peak()

@@ -10,16 +10,16 @@
   source.connect(worklet);
   // The processor emits silence; destination keeps the render graph clocked.
   worklet.connect(ctx.destination);
-  let pending = null;
+  // At most four transferable blocks can exist. The pool absorbs IPC
+  // scheduling jitter without deliberately skipping each render quantum.
+  const pending = [];
   worklet.port.onmessage = ({data}) => {
-    if (pending) return;
-    pending = data;
+    pending.push(data);
     ArSonPCM.postMessage(data);
   };
   ArSonPCM.onmessage = () => {
-    if (!pending) return;
-    const buffer = pending;
-    pending = null;
+    if (!pending.length) return;
+    const buffer = pending.shift();
     worklet.port.postMessage(buffer,[buffer]);
   };
   // Load the small owned fixture, no external media request.
