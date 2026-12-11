@@ -1,17 +1,18 @@
 # ArSonPlay — Professional Android Digital Mixer
 
-**Status:** Android M1 FIELD candidate. Hardware and visual acceptance are pending.
+**Status:** Android 0.2 FIELD adds live input metering, the integrated browser, and an adaptive launcher icon. Hardware and visual acceptance are pending.
 
-ArSonPlay turns an Android phone and USB audio interface into a local digital mixing console with real-time vocal/instrument DSP, local PCM media, and an embedded YouTube player. Soundcraft Ui24R Phone is the interaction benchmark; ArSonMix is the hardware artwork source. Neither third-party branding nor remote-control hardware dependencies are required.
+ArSonPlay turns an Android phone and USB audio interface into a local digital mixing console with real-time vocal/instrument DSP, local file playback, and an integrated browser. Soundcraft Ui24R Phone is the interaction benchmark; ArSonMix is the hardware artwork source. Neither third-party branding nor remote-control hardware dependencies are required.
 
 ## Android FIELD
 
-The app requires Android 9 or newer. The [Android FIELD workflow](https://github.com/masarray/arsonplay/actions/workflows/android-field.yml) builds a debug-signed APK with the exact commit in the artifact name. Extract the Actions artifact ZIP, then open the APK on the phone.
+The app requires Android 9 or newer. The [Android FIELD workflow](https://github.com/masarray/arsonplay/actions/workflows/android-field.yml) builds a debug-signed APK with the exact commit in the artifact name. Extract the Actions artifact ZIP, then open the APK on the phone. Installing over another FIELD build requires the same debug certificate. Android rejects an in-place update when certificates differ.
 
-- **Visual and touch** — In landscape, test channel banking and MAIN access, drag faders and DSP handles, and check mute/solo, routing, snapshots, and session restoration after relaunch. DEMO SIGNALS can be disabled in I/O.
-- **Audio monitor** — Connect wired headphones or a USB interface, select the input and output in I/O, then enable MONITOR and grant mic access. Check L/R routing, gain, pan, mute/solo, MAIN, and the expander. Start with the MAIN fader down and raise it to a comfortable level. Test unplug/reconnect with the same route.
-- **Player** — Select a local audio file and try transport and level. LOCAL MEDIA uses direct volume control. YouTube opens externally.
-- **Current DSP scope** — Input monitor, channel gain/fader/pan, mute/solo, MAIN, and stereo expander process PCM. PEQ, compressor, AUX/FX and their pending DSP operations are editable previews. Meter DEMO, PEQ RTA DEMO, and compressor GR DEMO are synthesized. The expander PRE/POST and mixer meters read monitored PCM when LIVE.
+- **Visual and touch** — In landscape, test channel banking and MAIN access, drag faders and DSP handles, and check mute/solo, routing, snapshots, and session restoration after relaunch. Demo meters are off by default, including for existing 0.1 sessions.
+- **Live metering** — Tap ENABLE LIVE INPUT below the wordmark or in I/O, then grant microphone access. Built-in mic and supported USB input drive the meters with the monitor output closed. GAIN shows the input after trim and before fader, mute, and gate. MIX and MAIN show the processed mix.
+- **Audio monitor** — Connect wired headphones or a USB interface, select the input and output in I/O, then enable MONITOR. Check L/R routing, gain, pan, mute/solo, MAIN, and the expander. Start with the MAIN fader down and raise it to a comfortable level. Test unplug/reconnect with the same route.
+- **Player** — PLAYER opens the embedded browser alongside mixer controls in landscape. Use the address bar for HTTPS URLs or search, and the LOCAL tab for a file. Browser audio goes to the Android playback route. LOCAL MEDIA uses direct level control.
+- **Current DSP scope** — Input monitor, channel gain/fader/pan, mute/solo, MAIN, and stereo expander process PCM. PEQ, compressor, AUX/FX and their pending DSP operations are editable previews. Meter DEMO, PEQ RTA DEMO, and compressor GR DEMO are synthesized. The expander PRE/POST and mixer meters read captured PCM when LIVE. Browser output and local media have separate playback paths, with no PCM meter or DSP routing on those paths.
 
 The approved hardware PNGs are staged from the existing prototype asset library at build time. The bundled Inter is a variable-font subset under the SIL Open Font License.
 
