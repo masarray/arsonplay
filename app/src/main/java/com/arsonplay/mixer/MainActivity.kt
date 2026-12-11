@@ -62,9 +62,9 @@ class MainActivity : Activity() {
         private set
     @Volatile private var revision = 0
     private lateinit var player: LocalPcmPlayer
-    private enum class WebAudio { Silent, Device, UsbReturn }
-    private var webAudio = WebAudio.Silent
-    internal val browserAudio get() = webAudio == WebAudio.Device
+    private enum class WebAudio { Auto, Silent, UsbReturn }
+    private var webAudio = WebAudio.Auto
+    internal val browserAudio get() = webAudio == WebAudio.Auto
     internal val returnSelected get() = webAudio == WebAudio.UsbReturn
     internal val returnChannel get() = state.channels.firstOrNull { it.input == Channel.playerReturn }
     private var returnSignal = false
@@ -72,7 +72,7 @@ class MainActivity : Activity() {
     internal val returnReady get() = appliedRoute?.returnInput == true && capturing
     internal val webStatus get() = when (webAudio) {
         WebAudio.Silent -> "WEB MUTED"
-        WebAudio.Device -> "DEVICE PLAYBACK"
+        WebAudio.Auto -> "WEB AUDIO · ANDROID"
         WebAudio.UsbReturn -> when {
             !hasMicrophone() -> "USB RETURN · ALLOW INPUT"
             returnChannel == null -> "USB RETURN · ASSIGN CHANNEL"
@@ -454,9 +454,13 @@ class MainActivity : Activity() {
         return true
     }
 
+    internal fun switchToWeb() {
+        if (mediaPlaying) player.pause()
+    }
+
     internal fun chooseWebAudio() {
         AlertDialog.Builder(this).setTitle("Player audio source")
-            .setSingleChoiceItems(arrayOf("Silent web", "Device playback · outside mixer",
+            .setSingleChoiceItems(arrayOf("Auto · play web audio on Android", "Silent web",
                 "USB return · stereo from another player"), webAudio.ordinal) { dialog, index ->
                 dialog.dismiss()
                 val source = WebAudio.entries[index]

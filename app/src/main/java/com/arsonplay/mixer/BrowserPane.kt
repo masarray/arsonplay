@@ -117,7 +117,7 @@ internal class BrowserPane(context: Context, private val root: FrameLayout, audi
         currentAddress = url
         address.setText(url)
         if (!canMute && !audible) {
-            showError("Update Android System WebView for silent browsing, or choose Device playback under SOURCE")
+            showError("Update Android System WebView for silent browsing, or select Auto under SOURCE")
             return
         }
         failed = false
@@ -253,7 +253,7 @@ internal class BrowserPane(context: Context, private val root: FrameLayout, audi
             navigate(currentAddress)
         } else {
             release()
-            showError("Update Android System WebView for silent browsing, or choose Device playback under SOURCE")
+            showError("Update Android System WebView for silent browsing, or select Auto under SOURCE")
         }
     }
 

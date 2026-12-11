@@ -609,11 +609,14 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             if (selected) art.rect(c, x + 9f, 39f, x + widthPerKey - 9f, 41f, CYAN)
         }
         tab(0, "MIX") { show(Page.MIX) }
-        tab(1, "WEB", browserSelected) { browserSelected = true; refresh() }
+        tab(1, "WEB", browserSelected) {
+            if (!browserSelected) host.switchToWeb()
+            browserSelected = true
+            refresh()
+        }
         tab(2, "FILE", !browserSelected) { browserSelected = false; refresh() }
         if (browserSelected) {
-            tab(3, when { host.returnSelected -> "USB"; host.browserAudio -> "DEVICE"; else -> "SOURCE" },
-                host.returnSelected || host.browserAudio) { host.chooseWebAudio() }
+            tab(3, if (host.returnSelected) "USB" else "SOURCE", host.returnSelected) { host.chooseWebAudio() }
             if (canvasWidth >= 540f) tab(4, if (focusBrowser) "STRIPS" else "WIDE", focusBrowser) {
                 focusBrowser = !focusBrowser
                 refresh()
