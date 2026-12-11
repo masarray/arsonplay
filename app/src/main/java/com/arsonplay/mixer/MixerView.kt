@@ -11,6 +11,7 @@ import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 
 internal class MixerView(private val host: MainActivity, private val state: MixerState) : View(host) {
@@ -30,6 +31,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private var downX = 0f
     private var downY = 0f
     private var parentPage = Page.EDIT
+    private var showEqControls = false
     private var now = 0L
     private var frames = false
     private var faultCheck = 0L
@@ -119,6 +121,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
 
     private fun show(page: Page) {
         if (page in graphPages) parentPage = state.page
+        showEqControls = false
         state.page = page
         state.changed(false)
         graph.dirty()
@@ -401,7 +404,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         key(c, "SOURCE", left, 91f, column, 36f, style = "wide") { host.chooseInput(channel) }
         key(c, "NAME", left + width - column, 91f, column, 36f, style = "wide") { host.rename(channel); refresh() }
         art.text(c, sourceLabel(channel), left + width / 2, 139f, 10f, LABEL)
-        horizontal(c, "PAN", left + 9f, 157f, width - 18f, channel.pan, -1f, 1f, "%") { v ->
+        horizontal(c, "PAN", left + 9f, 157f, width - 18f, channel.pan, -1f, 1f, "${(channel.pan * 100f).toInt()}%") { v ->
             channel.pan = if (kotlin.math.abs(v) < .04f) 0f else v
             state.changed()
         }
@@ -484,8 +487,27 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 channel.deEsser = !channel.deEsser; state.changed(false); invalidate()
             }
             key(c, "PRESETS", x, 282f, w, 43f, style = "wide") { eqPresets(channel) }
-            horizontal(c, "Q", max(175f, area.right - 180f), 349f, min(165f, area.right - 174f), band.q, .2f, 12f, "") {
-                channel.bands[state.band].q = it; state.changed(false)
+            click(5f, 352f, min(204f, area.right - 12f), 41f) {
+                showEqControls = !showEqControls
+                refresh()
+            }
+            if (showEqControls) {
+                val left = if (canvasWidth < 510f) 112f else 205f
+                val step = (canvasWidth - left - 11f) / 3f
+                val sliderWidth = step - 5f
+                horizontal(c, "FREQ", left, 349f, sliderWidth, log10(band.hz), log10(20f), log10(20000f), "${band.hz.toInt()} Hz") {
+                    channel.bands[state.band].hz = 10f.pow(it)
+                    state.changed(false)
+                }
+                horizontal(c, "GAIN", left + step, 349f, sliderWidth, band.db, -18f, 18f, formatDb(band.db, false)) {
+                    channel.bands[state.band].db = it
+                    state.changed(false)
+                }
+                val qDisplay = String.format(java.util.Locale.US, "%.1f", band.q)
+                horizontal(c, "Q", left + 2 * step, 349f, sliderWidth, band.q, .2f, 12f, qDisplay) {
+                    channel.bands[state.band].q = it
+                    state.changed(false)
+                }
             }
         } else {
             val controls = if (page == Page.COMP) compressorControls else gateControls
