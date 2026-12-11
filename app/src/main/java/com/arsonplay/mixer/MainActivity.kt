@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private var inputEnabled = true
     private data class AudioRoute(val input: Int, val output: Int, val listenMic: Boolean)
     private var requestedRoute: AudioRoute? = null
+    private var appliedRoute: AudioRoute? = null
     internal val monitorArmed get() = wantMonitor
     internal val inputArmed get() = inputEnabled && hasMicrophone()
     internal var capturing = false
@@ -66,10 +67,17 @@ class MainActivity : Activity() {
     internal var mediaOutput = false
         private set
     internal val metersLive get() = capturing || mediaOutput
-    internal val mediaStatus get() = player.error ?: if (mediaPlaying && !mediaOutput) "Waiting for mixer output" else ""
+    internal val mediaStatus get() = when {
+        player.error != null -> player.error.orEmpty()
+        player.loading -> "Downloading audio"
+        mediaPlaying && !mediaOutput -> "Waiting for mixer output"
+        else -> ""
+    }
+    internal val mediaLoading get() = player.loading
     internal var mediaName: String = ""
         private set
     internal val mediaPlaying: Boolean get() = player.playing
+    private val wantsMediaOutput get() = mediaPlaying && !mediaLoading
     private var mediaUri: Uri? = null
 
     private val deviceChanges = object : AudioDeviceCallback() {
@@ -214,9 +222,9 @@ class MainActivity : Activity() {
     private fun reconcile(retry: Boolean = false) {
         val allowed = foreground && inputEnabled && hasMicrophone()
         val input = if (allowed) resolve(audioDevices(true), state.inputDevice, false) else null
-        val output = if (foreground && (mediaPlaying || (input != null && wantMonitor)))
+        val output = if (foreground && (wantsMediaOutput || (input != null && wantMonitor)))
             resolve(audioDevices(false), state.outputDevice, true) else null
-        val outputId = output?.id ?: if (foreground && mediaPlaying) 0 else -1
+        val outputId = output?.id ?: if (foreground && wantsMediaOutput && state.outputDevice.isEmpty()) 0 else -1
         val listenMic = input != null && wantMonitor && output != null
         val next = if (input != null || outputId >= 0) AudioRoute(input?.id ?: -1, outputId, listenMic) else null
         if (next == null) {
@@ -227,19 +235,19 @@ class MainActivity : Activity() {
             }
         }
         if (!retry && requestedRoute == next) {
-            if (!mediaPlaying) mediaOutput = false
-            else if (monitoring) mediaOutput = true
+            mediaOutput = wantsMediaOutput && (appliedRoute?.output ?: -1) >= 0
             console.refresh()
             return
         }
         requestedRoute = next
+        appliedRoute = null
         val ticket = ++revision
         capturing = false
         monitoring = false
         mediaOutput = false
         if (next != null) audioStatus = "OPENING AUDIO"
         console.refresh()
-        val fileRequested = mediaPlaying
+        val fileRequested = wantsMediaOutput
         worker.execute {
             if (ticket != revision) return@execute
             if (next == null) {
@@ -258,9 +266,10 @@ class MainActivity : Activity() {
             }
             handler.post {
                 if (ticket == revision) {
+                    appliedRoute = applied.takeIf { result == 0 }
                     capturing = result == 0 && applied.input >= 0
                     monitoring = capturing && applied.listenMic
-                    mediaOutput = result == 0 && applied.output >= 0 && mediaPlaying
+                    mediaOutput = result == 0 && applied.output >= 0 && wantsMediaOutput
                     audioStatus = when {
                         result != 0 -> "AUDIO ROUTE UNAVAILABLE ($result)"
                         monitoring -> "MONITOR · ${output?.productName}"
@@ -351,27 +360,57 @@ class MainActivity : Activity() {
         val uri = data?.data ?: return
         if (requestCode != 2 || resultCode != RESULT_OK) return
         runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        openMedia(uri, uri.lastPathSegment?.substringAfterLast('/') ?: "Local audio", remember = true)
+    }
+
+    internal fun chooseAudioLink() {
+        val input = EditText(this).apply {
+            setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            hint = "https://…/backing-track.mp3"
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Direct audio link")
+            .setMessage("Open a mono or stereo audio file over HTTPS.")
+            .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Open", null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val address = RemoteAudio.address(input.text.toString())
+            if (address == null) {
+                input.error = "Enter an HTTPS file URL"
+            } else {
+                val label = address.path.substringAfterLast('/').ifBlank { address.host }
+                openMedia(Uri.parse(address.toASCIIString()), label, remember = false)
+                dialog.dismiss()
+            }
+        }
+    }
+
+    private fun openMedia(uri: Uri, label: String, remember: Boolean) {
+        if (!selectMediaChannel()) return
         mediaUri = uri
-        mediaName = uri.lastPathSegment?.substringAfterLast('/') ?: "Local audio"
-        getPreferences(MODE_PRIVATE).edit().putString("media-uri", uri.toString()).putString("media-name", mediaName).apply()
-        selectMediaChannel()
+        mediaName = label
+        if (remember) {
+            getPreferences(MODE_PRIVATE).edit().putString("media-uri", uri.toString())
+                .putString("media-name", label).apply()
+        }
         player.play(uri, replace = true)
     }
 
     internal fun toggleMedia() {
         val uri = mediaUri ?: return chooseMedia()
-        if (mediaPlaying) player.pause() else {
-            selectMediaChannel()
-            player.play(uri)
-        }
+        if (mediaPlaying) player.pause() else if (selectMediaChannel()) player.play(uri)
     }
 
-    private fun selectMediaChannel() {
-        if (state.channels.none { it.input == "LOCAL MEDIA" }) {
-            val channel = state.channels.firstOrNull { it.input == "UNASSIGNED" } ?: state.channel
-            channel.input = "LOCAL MEDIA"
-            state.changed()
+    private fun selectMediaChannel(): Boolean {
+        if (state.channels.any { it.input == "LOCAL MEDIA" }) return true
+        val channel = state.channels.firstOrNull { it.input == "UNASSIGNED" }
+        if (channel == null) {
+            AlertDialog.Builder(this).setMessage("Assign a mixer channel to LOCAL MEDIA to play this source.")
+                .setPositiveButton("OK", null).show()
+            return false
         }
+        channel.input = "LOCAL MEDIA"
+        state.changed()
+        return true
     }
 
     internal fun toggleBrowserAudio() {

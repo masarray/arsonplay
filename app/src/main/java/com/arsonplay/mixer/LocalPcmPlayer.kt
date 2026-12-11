@@ -9,17 +9,21 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
 
 internal class LocalPcmPlayer(private val context: Context, private val onChange: () -> Unit) {
     private val worker = Executors.newSingleThreadExecutor()
+    private val network = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var generation = 0
     private var current: Uri? = null
     private var ready = false
     var playing = false
+        private set
+    var loading = false
         private set
     var error: String? = null
         private set
@@ -30,9 +34,11 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
         if (replace || current != uri) {
             current = uri
             ready = false
+            loading = uri.scheme.equals("https", true)
             NativeAudio.setMediaPlaying(false)
             val ticket = ++generation
-            worker.execute { decode(uri, ticket) }
+            if (loading) network.execute { stage(uri, ticket) }
+            else worker.execute { decode(uri, ticket) }
         } else {
             NativeAudio.setMediaPlaying(ready)
         }
@@ -41,6 +47,11 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
 
     fun pause() {
         if (!playing) return
+        if (loading) {
+            ++generation
+            current = null
+            loading = false
+        }
         playing = false
         NativeAudio.setMediaPlaying(false)
         onChange()
@@ -49,16 +60,36 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
     fun close() {
         ++generation
         NativeAudio.setMediaPlaying(false)
-        worker.shutdownNow()
+        network.shutdownNow()
+        worker.shutdown()
     }
 
-    private fun decode(uri: Uri, ticket: Int) {
+    private fun stage(uri: Uri, ticket: Int) {
         if (ticket != generation) return
+        val file = try {
+            val source = requireNotNull(RemoteAudio.address(uri.toString())) { "HTTPS audio link required" }
+            RemoteAudio.stage(source, context.cacheDir) { ticket == generation }
+        } catch (exception: Exception) {
+            finish(ticket, sourceError(exception))
+            return
+        }
+        main.post {
+            if (ticket == generation) worker.execute { decode(Uri.fromFile(file), ticket, file) }
+            else file.delete()
+        }
+    }
+
+    private fun decode(uri: Uri, ticket: Int, staged: File? = null) {
+        if (ticket != generation) {
+            staged?.delete()
+            return
+        }
         NativeAudio.resetMedia()
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
-            extractor.setDataSource(context, uri, null)
+            if (staged == null) extractor.setDataSource(context, uri, null)
+            else extractor.setDataSource(staged.absolutePath)
             val track = (0 until extractor.trackCount).firstOrNull {
                 extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
             } ?: error("No audio track")
@@ -135,11 +166,19 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
             while (ticket == generation && NativeAudio.pendingMedia() > 0) Thread.sleep(10)
             finish(ticket, null)
         } catch (exception: Exception) {
-            finish(ticket, if (exception is IllegalArgumentException) exception.message else "File playback unavailable")
+            finish(ticket, sourceError(exception))
         } finally {
             runCatching { codec?.release() }
             runCatching { extractor.release() }
+            staged?.delete()
         }
+    }
+
+    private fun sourceError(exception: Exception): String = when (exception) {
+        is RemoteAudio.SourceException -> exception.message.orEmpty()
+        is java.net.SocketTimeoutException -> "Audio server timed out"
+        is IllegalArgumentException -> exception.message ?: "Unsupported audio file"
+        else -> "Audio source unavailable"
     }
 
     private fun finish(ticket: Int, failure: String?) {
@@ -149,6 +188,7 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
             playing = false
             current = null
             ready = false
+            loading = false
             error = failure
             onChange()
         }
@@ -197,7 +237,9 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
                         main.post {
                             if (ticket == generation) {
                                 ready = true
+                                loading = false
                                 NativeAudio.setMediaPlaying(playing)
+                                onChange()
                             }
                         }
                     }
