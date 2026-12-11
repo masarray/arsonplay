@@ -15,6 +15,21 @@ class AudioRoutePolicyTest {
         assertEquals(tws, rankedOutputs(listOf(phone, tws), "usb").first())
         assertEquals(phone, rankedOutputs(listOf(phone), "").first())
     }
+    @Test fun autoFollowsAndroidMediaSelectionAcrossHotplugAndSameInventorySwitches() {
+        val connected = listOf(phone, usb, tws)
+        assertEquals(tws, rankedOutputs(connected, "", listOf(tws.id)).first())
+        assertEquals(usb, rankedOutputs(connected, "", listOf(usb.id)).first())
+        assertEquals(phone, rankedOutputs(listOf(phone), "", listOf(usb.id)).first())
+        assertEquals(usb, rankedOutputs(connected, "usb", listOf(tws.id)).first())
+    }
+
+    @Test fun autoTriesAndroidMediaRoutingBeforeAlternativePhysicalOutputs() {
+        val plans = routeAttempts(AudioRoute(10, tws.id, true), listOf(tws, usb, phone), null,
+            preferAndroidFallback = true)
+        assertEquals(listOf(tws.id, 0, usb.id, phone.id), plans.map { it.output }.filter { it >= 0 }.distinct())
+        assertTrue(plans.filter { it.output == 0 || it.output == phone.id }.none { it.listenMic })
+    }
+
     @Test fun preserveOutputIfInputFailsAndAvoidSpeakerFeedback() {
         val request = AudioRoute(10, 4, true)
         val plans = routeAttempts(request, listOf(usb, tws, phone), null)

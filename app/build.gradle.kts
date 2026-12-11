@@ -14,8 +14,8 @@ android {
         applicationId = "com.arsonplay.mixer"
         minSdk = 28
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.19-field"
+        versionCode = 21
+        versionName = "0.21-field"
         if (browserSinkQualification) testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }

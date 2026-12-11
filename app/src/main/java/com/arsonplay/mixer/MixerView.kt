@@ -21,6 +21,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private val emptyMeter = StereoMeter()
     private val meters = Array(state.channels.size + 1) { StereoMeter() }
     private val peak = FloatArray(meters.size * 2)
+    private val sendMeters = Array(8) { StereoMeter() }
+    private val sendPeak = FloatArray(16)
     private val mainDynamics = FloatArray(2)
     private val limiterControls = listOf(Control("CEILING", -24f, 0f, -1f, "amber_gold", "dB", .18f),
         Control("RELEASE", 10f, 1000f, 120f, "teal_cyan", "ms", .54f))
@@ -131,8 +133,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 } else if (rateChanged || meterMode != newMode) invalidate()
                 meterMode = newMode
             }
-            if (SystemClock.uptimeMillis() - faultCheck >= 500L) {
-                faultCheck = SystemClock.uptimeMillis()
+            if (host.needsFaultPolling && time - faultCheck >= 500L) {
+                faultCheck = time
                 host.checkFault()
             }
             postDelayed(this, if (active) 50 else 250)
@@ -384,7 +386,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     Page.FX -> channel.fx[bus] = v
                     else -> channel.level = v
                 }
-                state.changed(page == Page.GAIN || page == Page.MIX)
+                state.changed()
                 invalidate()
             }
             strip(c, x, channel, value, meters[index], page == Page.GAIN, width = stripWidth, set = write) {
@@ -396,11 +398,11 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val x = masterX
         if (send) {
             val levels = if (aux) state.auxBuses else state.fxBuses
-            strip(c, x, state.main, levels[bus], emptyMeter, false,
-                if (aux) "AUX ${bus + 1}" else "FX ${bus + 1}", "STEREO BUS",
+            strip(c, x, state.main, levels[bus], sendMeters[bus + if (aux) 0 else 4], false,
+                if (aux) "AUX ${bus + 1}" else "FX ${bus + 1}", if (aux) "AUX MASTER" else "FX RETURN",
                 if (aux) Tone.TEAL else Tone.PURPLE, keys = false, width = stripWidth, set = { v ->
                     levels[bus] = v
-                    state.changed(false)
+                    state.changed()
                     invalidate()
                 }) { show(Page.EDIT) }
             val width = min(106f, sendWidth() - 12f)
@@ -428,7 +430,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         AlertDialog.Builder(host).setTitle(if (aux) auxNames[bus] else fxNames[bus])
             .setSingleChoiceItems(arrayOf("Pre-fader", "Post-fader"), if (pre[bus]) 0 else 1) { dialog, index ->
                 pre[bus] = index == 0
-                state.changed(false)
+                state.changed()
                 dialog.dismiss()
             }.show()
     }
@@ -487,6 +489,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         else -> when (channel.input) {
             "UNASSIGNED" -> "ST · UNASSIGNED"
             "LOCAL MEDIA" -> if (channel === host.mediaChannel) "MEDIA · PCM" else "MEDIA · STANDBY"
+            "BROWSER PCM" -> if (channel === host.browserChannel) "BROWSER · PCM" else "BROWSER · STANDBY"
             else -> channel.input
         }
     }
@@ -793,7 +796,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             val x = 12f + (i + .5f) * step
             art.text(c, label, x, 62f, if (step >= 28f) 10f else 7f, weight = 700)
             art.text(c, if (i >= 22) label else "L R", x, 75f, 7f, LABEL)
-            val meter = if (i < state.channels.size) meters[i] else if (i >= 22) meters.last() else emptyMeter
+            val meter = if (i < state.channels.size) meters[i] else if (i in 16..19) sendMeters[i-12] else if (i in 20..21) sendMeters[i-20] else if (i >= 22) meters.last() else emptyMeter
             c.save()
             c.translate(x, 93f)
             c.scale(laneScale, 1f)
@@ -819,7 +822,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         } else "PLAYER / FILE ▾",
             if (browserSelected) host.webStatus else "PCM → MAIN")
         click(76f, 2f, min(250f, canvasWidth - 152f), 39f) { playerMenu() }
-        val channel = if (browserSelected && !host.browserOwnsMedia) host.returnChannel else host.mediaChannel
+        val channel = if (browserSelected) { if (host.browserOwnsMedia || host.mixerWebSelected || host.webPcmActive) host.browserChannel else host.returnChannel } else host.mediaChannel
         val layout = playerLayout()
         if (layout.strips) {
             if (layout.selected) {
@@ -836,17 +839,17 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     label = if (host.browserOwnsMedia && browserSelected) "BROWSER" else if (browserSelected) "YOUTUBE" else channel.name,
                     tone = if (browserSelected) Tone.RUBY else channel.tone,
                     source = if (browserSelected) {
-                        if (host.browserOwnsMedia) "PCM → MAIN" else if (host.returnReady) "USB PCM → MAIN" else "WAITING FOR USB"
+                        if (host.browserOwnsMedia || host.webPcmActive) "PCM → MIXER"
+                        else if (host.mixerWebSelected) "WAITING FOR PCM"
+                        else if (host.returnReady) "USB PCM → MAIN" else "WAITING FOR USB"
                     } else sourceLabel(channel),
                     set = { channel.level = it; state.changed(); invalidate() }) {
-                    if (browserSelected && host.browserOwnsMedia) {
+                    if (browserSelected && (host.browserOwnsMedia || host.mixerWebSelected || host.webPcmActive)) {
                         state.selected = state.channels.indexOf(channel); state.editingMain = false; show(Page.EDIT)
                     } else host.chooseInput(channel)
                 }
             } else if (browserSelected) {
-                strip(c, layout.sourceX, state.main, 0f, emptyMeter, false, label = "YOUTUBE",
-                    tone = Tone.RUBY, source = "SELECT SOURCE", keys = false, readout = "NO INPUT",
-                    faderEnabled = false, set = {}) { host.chooseWebAudio() }
+                drawWebVolume(c, layout.sourceX)
             }
             strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false,
                 source = if (browserSelected && host.directWebControls) "NATIVE PCM ONLY" else "STEREO BUS",
@@ -913,6 +916,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             set = {}) { host.showDeviceVolume() }
     }
 
+    fun showBrowser() { host.switchToWeb(); browserSelected=true; show(Page.PLAYER) }
+
     private fun drawIo(c: Canvas) {
         editorHeader(c, Page.IO.title, if (host.metersLive) "LIVE PCM" else "AUTO")
         val col = (canvasWidth - 24f) / 2
@@ -930,7 +935,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         art.text(c, host.audioStatus.take(46), x2, 194f, if (col < 210f) 8f else 11f, LABEL, Paint.Align.LEFT)
         key(c, if (host.monitorArmed) "STOP MONITOR" else "MONITOR", x1, 221f, min(col, 146f), 40f,
             host.monitoring, "wide") { host.toggleMonitor() }
-        art.text(c, "AUTO · USB / TWS / SPEAKER", x2, 241f, if (col < 210f) 8f else 10f, LABEL, Paint.Align.LEFT)
+        key(c, if(state.outputPatch==0) "OUT: MAIN" else "OUT: AUX ${state.outputPatch}", x2, 221f, min(col,146f),40f,style="wide") {
+            AlertDialog.Builder(host).setTitle("Stereo output patch").setSingleChoiceItems(arrayOf("MAIN","AUX 1","AUX 2","AUX 3","AUX 4"),state.outputPatch){ dialog,index -> state.outputPatch=index;state.changed();dialog.dismiss();refresh() }.show()
+        }
         key(c, "AUTO SETUP", x1, 270f, min(col, 146f), 34f, style = "wide") { host.autoSetup() }
         art.text(c, state.channel.name, x2, 289f, 11f, CYAN, Paint.Align.LEFT, 600)
         key(c, "CHANNEL SOURCE", x1, 314f, min(col, 146f), 40f, style = "wide") { host.chooseInput(state.channel) }
@@ -976,6 +983,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         }
         if (host.metersLive) { NativeAudio.readPeaks(peak, state.page == Page.GAIN); NativeAudio.readMainDynamics(mainDynamics) }
         else { mainDynamics[0] = 0f; mainDynamics[1] = 1f }
+        if (host.metersLive) NativeAudio.readSendPeaks(sendPeak)
+        for(i in sendMeters.indices) sendMeters[i].observe(if(host.metersLive) 20f*log10(sendPeak[i*2].coerceAtLeast(.000001f)) else -120f, if(host.metersLive) 20f*log10(sendPeak[i*2+1].coerceAtLeast(.000001f)) else -120f, now)
         for (i in meters.indices) {
             fun signal(side: Int): Float = if (host.metersLive)
                 20f * log10(peak[i * 2 + side].coerceAtLeast(.000001f)) else -120f
@@ -995,6 +1004,6 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val auxNames = arrayOf("AUX 1", "AUX 2", "AUX 3", "AUX 4")
         val fxNames = arrayOf("FX 1 REVERB", "FX 2 DELAY", "FX 3 ROOM", "FX 4 CHORUS")
         val vocalPreset = floatArrayOf(-2f, 2f, 1f)
-        val meterLabels = (1..12).map(Int::toString) + listOf("MEDIA", "14", "15", "16") + listOf("FX1", "FX2", "FX3", "FX4", "A1", "A2", "L", "R")
+        val meterLabels = (1..12).map(Int::toString) + listOf("MEDIA", "WEB", "15", "16") + listOf("FX1", "FX2", "FX3", "FX4", "A1", "A2", "L", "R")
     }
 }

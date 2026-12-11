@@ -5,66 +5,76 @@
 #include <atomic>
 #include <cmath>
 
-namespace arsonplay::media {
+namespace arsonplay {
 namespace {
-PcmSource queue;
-dsp::SonKuInsert spatial;
-std::atomic<bool> enabled{false};
-std::atomic<SpatialStatus> status{SpatialStatus::Waiting};
-static_assert(std::atomic<SpatialStatus>::is_always_lock_free);
-// Exclusive decoder-side state; never read or modified by audio callbacks.
-unsigned preparedRate = 0;
-bool prepared = false;
+class MediaLane {
+public:
+    PcmSource queue;
+    dsp::SonKuInsert spatial;
+    std::atomic<bool> enabled{false};
+    std::atomic<media::SpatialStatus> status{media::SpatialStatus::Waiting};
+    unsigned preparedRate=0;
+    bool prepared=false;
+    std::atomic<unsigned> liveTarget{0};
+    void reset() noexcept {
+        queue.reset();preparedRate=0;prepared=false;
+        liveTarget.store(0, std::memory_order_release);
+        status.store(media::SpatialStatus::Waiting,std::memory_order_release);
+    }
+    unsigned push(const float* stereo,unsigned frames,unsigned rate) noexcept {
+        constexpr unsigned block=256;
+        const auto count=std::min({frames,queue.writable(),block});
+        if(!count)return 0;
+        const bool requested=enabled.load(std::memory_order_acquire);
+        if(preparedRate!=rate){
+            preparedRate=0;prepared=false;
+            status.store(media::SpatialStatus::Waiting,std::memory_order_release);
+        }
+        if(requested&&preparedRate!=rate){
+            preparedRate=rate;prepared=spatial.prepare(rate);
+            status.store(prepared?media::SpatialStatus::Ready:media::SpatialStatus::UnsupportedRate,std::memory_order_release);
+        }
+        std::array<float,block> left{},right{};
+        std::array<float,block*2> clean{};
+        for(unsigned i=0;i<count;++i){
+            left[i]=std::isfinite(stereo[2*i])?stereo[2*i]:0.f;
+            right[i]=std::isfinite(stereo[2*i+1])?stereo[2*i+1]:0.f;
+        }
+        if(prepared)spatial.process(left.data(),right.data(),static_cast<int>(count),requested);
+        for(unsigned i=0;i<count;++i){clean[2*i]=left[i];clean[2*i+1]=right[i];}
+        return queue.push(clean.data(),count,rate);
+    }
+};
+static_assert(std::atomic<media::SpatialStatus>::is_always_lock_free);
+MediaLane playerLane,browserLane;
 }
-void resetDecoded() noexcept {
-    queue.reset();
-    preparedRate = 0;
-    prepared = false;
-    status.store(SpatialStatus::Waiting, std::memory_order_release);
+namespace media {
+void resetDecoded() noexcept {playerLane.reset();}
+void setPlaying(bool enabled) noexcept {playerLane.queue.playing(enabled);}
+unsigned pending() noexcept {return playerLane.queue.pending();}
+unsigned consumedFrames() noexcept {return playerLane.queue.consumedFrames();}
+void setSpatialEnabled(bool enabled) noexcept {playerLane.enabled.store(enabled,std::memory_order_release);}
+SpatialStatus spatialStatus() noexcept {return playerLane.status.load(std::memory_order_acquire);}
+unsigned pushDecoded(const float* pcm,unsigned n,unsigned rate) noexcept {return playerLane.push(pcm,n,rate);}
+void render(StereoFrame* out,unsigned n,unsigned rate) noexcept {playerLane.queue.render(out,n,rate);}
 }
-void setPlaying(bool value) noexcept { queue.playing(value); }
-unsigned pending() noexcept { return queue.pending(); }
-unsigned consumedFrames() noexcept { return queue.consumedFrames(); }
-void setSpatialEnabled(bool value) noexcept { enabled.store(value, std::memory_order_release); }
-SpatialStatus spatialStatus() noexcept { return status.load(std::memory_order_acquire); }
+namespace browser {
+bool pushLive(const float* pcm, unsigned frames, unsigned rate) noexcept {
+    // Bound live latency. File decoders may fill the deeper playback buffer.
+    // Only this lane's producer writes, so available room can't shrink here.
+    constexpr unsigned maxBufferedMs = 100;
+    const auto limit = rate * maxBufferedMs / 1000;
+    if (!pcm || !frames || browserLane.queue.pending() + frames > limit ||
+        browserLane.queue.writable() < frames) return false;
+    browserLane.liveTarget.store(rate * 40 / 1000, std::memory_order_release);
+    return browserLane.queue.push(pcm, frames, rate) == frames;
+}
 
-unsigned pushDecoded(const float* stereo, unsigned frames, unsigned rate) noexcept {
-    // Reserve only what the existing SPSC queue can accept. Its sole
-    // producer owns the write cursor; the consumer only frees capacity.
-    // No processing of samples that would be discarded/retried on full.
-    constexpr unsigned block = 256;
-    const auto count = std::min({frames, queue.writable(), block});
-    if (!count) return 0;
-    const bool requested = enabled.load(std::memory_order_acquire);
-    if (preparedRate != rate) {
-        preparedRate = 0;
-        prepared = false;
-        status.store(SpatialStatus::Waiting, std::memory_order_release);
-    }
-    if (requested && preparedRate != rate) {
-        preparedRate = rate;
-        prepared = spatial.prepare(rate);
-        status.store(prepared ? SpatialStatus::Ready : SpatialStatus::UnsupportedRate,
-                     std::memory_order_release);
-    }
-    if (!prepared) return queue.push(stereo, count, rate);
-
-    // Keep raw input intact. The existing playback queue is the only
-    // transport; no additional buffering or deadline coupling to live DSP.
-    std::array<float, block> left{}, right{};
-    std::array<float, block * 2> interleaved{};
-    for (unsigned i = 0; i < count; ++i) {
-        left[i] = std::isfinite(stereo[2*i]) ? stereo[2*i] : 0.f;
-        right[i] = std::isfinite(stereo[2*i+1]) ? stereo[2*i+1] : 0.f;
-    }
-    spatial.process(left.data(), right.data(), static_cast<int>(count), requested);
-    for (unsigned i = 0; i < count; ++i) {
-        interleaved[2*i] = left[i];
-        interleaved[2*i+1] = right[i];
-    }
-    return queue.push(interleaved.data(), count, rate);
-}
-void render(StereoFrame* output, unsigned count, unsigned rate) noexcept {
-    queue.render(output, count, rate);
+void resetDecoded() noexcept {browserLane.reset();}
+void setPlaying(bool enabled) noexcept {browserLane.queue.playing(enabled);}
+unsigned pending() noexcept {return browserLane.queue.pending();}
+void setSpatialEnabled(bool enabled) noexcept {browserLane.enabled.store(enabled,std::memory_order_release);}
+unsigned pushDecoded(const float* pcm,unsigned n,unsigned rate) noexcept {return browserLane.push(pcm,n,rate);}
+void render(StereoFrame* out,unsigned n,unsigned rate) noexcept {browserLane.queue.render(out,n,rate,browserLane.liveTarget.load(std::memory_order_acquire));}
 }
 }

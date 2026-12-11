@@ -46,5 +46,33 @@ int main() {
     assert(total==16384 && media::pending()==total);
     media::render(out.data(),n,48000);
     assert(media::pushDecoded(input.data(),n,48000)==n);
+    browser::setSpatialEnabled(false);browser::setPlaying(true);browser::resetDecoded();
+    std::array<float,n*2> other{};other.fill(.25f);
+    assert(browser::pushDecoded(other.data(),n,48000)==n);
+    const auto queued=media::pending();browser::render(out.data(),n,48000);
+    assert(out[0].left==.25f&&media::pending()==queued);
+    browser::resetDecoded();browser::setPlaying(false);assert(media::pending()==queued);
+    // The live lane primes separately and applies backpressure by packet.
+    constexpr unsigned packet = 1024;
+    std::array<float, packet * 2> live{};
+    for (unsigned i = 0; i < packet; ++i) {
+        live[2 * i] = .25f;
+        live[2 * i + 1] = -.5f;
+    }
+    browser::setPlaying(true);
+    browser::render(out.data(), n, 48000); // apply the previous reset
+    assert(browser::pushLive(live.data(), packet, 48000));
+    browser::render(out.data(), n, 48000);
+    assert(out[0].left == 0.f && browser::pending() == packet);
+    assert(browser::pushLive(live.data(), packet, 48000));
+    browser::render(out.data(), n, 48000);
+    assert(out[0].left == .25f && out[0].right == -.5f && media::pending() == queued);
+    assert(browser::pushLive(live.data(), packet, 48000));
+    assert(browser::pushLive(live.data(), packet, 48000));
+    const auto buffered = browser::pending();
+    assert(!browser::pushLive(live.data(), packet, 48000) && browser::pending() == buffered);
+    browser::resetDecoded();
+    browser::render(out.data(), n, 48000);
+    assert(out[0].left == 0.f && browser::pending() == 0 && media::pending() == queued);
     std::cout<<"Media-only SonKu ingress: PCM, bypass, rate fallback and bounded queue PASS\n";
 }

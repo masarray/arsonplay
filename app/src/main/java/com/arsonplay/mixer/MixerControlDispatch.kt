@@ -7,10 +7,13 @@ package com.arsonplay.mixer
 internal class MixerControlDispatch(size: Int) {
     companion object {
         const val STRIDE = 29
-        const val MAIN = 13 * STRIDE
-        const val SIZE = MAIN + 25
+        const val CHANNELS = 14
+        const val MAIN = CHANNELS * STRIDE
+        const val SENDS = MAIN + 26
+        const val BUSES = SENDS + CHANNELS * 8
+        const val SIZE = BUSES + 17
     }
-    val owners = intArrayOf(100, 0, 100)
+    val owners = intArrayOf(100, 0, 100, 102)
     private val parameters = FloatArray(size)
     private val last = FloatArray(size)
     private val delta = FloatArray(size * 2)
@@ -46,7 +49,7 @@ internal class MixerControlDispatch(size: Int) {
 
     /** UI model is an editable projection. Rejected audio intent is restored
      * from native accepted values before persistence, not silently kept as UI truth. */
-    fun publish(state: MixerState, returning: Boolean, capturing: Boolean, monitoring: Boolean, mediaPlaying: Boolean): Boolean {
+    fun publish(state: MixerState, returning: Boolean, capturing: Boolean, monitoring: Boolean, mediaPlaying: Boolean, browserPlaying: Boolean): Boolean {
         state.channels.forEachIndexed { index, channel ->
             val i = index * STRIDE
             parameters[i] = Channel.inputs.indexOf(channel.input).coerceAtLeast(0).toFloat()
@@ -67,6 +70,8 @@ internal class MixerControlDispatch(size: Int) {
             }
             parameters[i + 20] = if (channel.compOn) 1f else 0f
             channel.comp.copyInto(parameters, i + 21)
+            channel.aux.copyInto(parameters, SENDS + index * 8)
+            channel.fx.copyInto(parameters, SENDS + index * 8 + 4)
         }
         val base = MAIN
         val main = state.main
@@ -87,6 +92,11 @@ internal class MixerControlDispatch(size: Int) {
         parameters[base + 22] = if (monitoring) 1f else 0f
         parameters[base + 23] = if (mediaPlaying) 1f else 0f
         parameters[base + 24] = if (main.mute) 1f else 0f
+        parameters[base + 25] = if (browserPlaying) 1f else 0f
+        state.auxBuses.copyInto(parameters, BUSES)
+        state.fxBuses.copyInto(parameters, BUSES + 4)
+        for (i in 0..3) { parameters[BUSES + 8 + i] = if (state.auxPre[i]) 1f else 0f; parameters[BUSES + 12 + i] = if (state.fxPre[i]) 1f else 0f }
+        parameters[BUSES + 16] = state.outputPatch.toFloat()
         val accepted = publish(parameters)
         if (!accepted && hasAccepted) restore(state)
         return accepted
@@ -110,6 +120,8 @@ internal class MixerControlDispatch(size: Int) {
             last.copyInto(channel.comp, 0, i + 21, i + 26)
             channel.mute = last[i + 27] > .5f
             channel.solo = last[i + 28] > .5f
+            last.copyInto(channel.aux,0,SENDS + index*8,SENDS + index*8+4)
+            last.copyInto(channel.fx,0,SENDS + index*8+4,SENDS + index*8+8)
         }
         val main = state.main
         main.level = last[MAIN]
@@ -124,5 +136,9 @@ internal class MixerControlDispatch(size: Int) {
         state.limiterCeiling = last[MAIN + 18]
         state.limiterRelease = last[MAIN + 19]
         main.mute = last[MAIN + 24] > .5f
+        last.copyInto(state.auxBuses,0,BUSES,BUSES+4)
+        last.copyInto(state.fxBuses,0,BUSES+4,BUSES+8)
+        for(i in 0..3){state.auxPre[i]=last[BUSES+8+i]>.5f;state.fxPre[i]=last[BUSES+12+i]>.5f}
+        state.outputPatch=last[BUSES+16].toInt()
     }
 }
