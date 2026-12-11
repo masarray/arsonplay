@@ -2,7 +2,7 @@ name: Android FIELD APK
 
 on:
   push:
-    branches: [main, "m1/android-native-field"]
+    branches: [main]
     paths: [app/**, native/**, gradle/**, "gradlew*", "*.gradle.kts", .github/workflows/android-field.yml]
   pull_request:
     branches: [main]
@@ -29,8 +29,12 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Install pinned Android build components
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - name: Install Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: "11076708"
+          log-accepted-android-sdk-licenses: false
+          packages: platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1
       - name: Verify expander and build APK
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic native/tests/DownwardExpanderTest.cpp -o "$RUNNER_TEMP/arsonplay-expander-test"
