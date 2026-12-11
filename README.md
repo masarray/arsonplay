@@ -1,6 +1,6 @@
 # ArSonPlay — Professional Android Digital Mixer
 
-**Status:** Android 0.3 FIELD expands the Player viewport and routes local file PCM through the native mixer.
+**Status:** Android 0.4 FIELD adds direct HTTPS audio files to the native mixer.
 
 ArSonPlay turns an Android phone and USB audio interface into a local digital mixing console with real-time vocal/instrument DSP, local file playback, and an integrated browser. Soundcraft Ui24R Phone is the interaction benchmark; ArSonMix is the hardware artwork source. Neither third-party branding nor remote-control hardware dependencies are required.
 
@@ -13,6 +13,7 @@ The app requires Android 9 or newer. The [Android FIELD workflow](https://github
 - **Audio monitor** — Connect wired headphones or a USB interface, select the input and output in I/O, then enable MONITOR. Check L/R routing, gain, pan, mute/solo, MAIN, and the expander. Start with the MAIN fader down and raise it to a comfortable level. Test unplug/reconnect with the same route.
 - **Player** — WEB and FILE share the header. WIDE hides the side strips. The browser uses Android playback only after you select DEVICE ON. WebView providers with native muting can browse with DEVICE OFF. Older providers need explicit DEVICE ON to open the page.
 - **Local PCM** — Open a mono or stereo audio file in PLAYER → FILE. The selected LOCAL MEDIA strip drives the real channel and MAIN meters and responds to gain, fader, pan, mute, solo and expander. MAIN controls the Android, wired, or USB output. Mic monitoring still requires wired headphones or a USB output.
+- **Online PCM** — Open a direct HTTPS audio-file link under PLAYER → FILE → OPEN LINK. ArSonPlay stages up to 64 MiB before decoding into the same mixer channel. Cancel is available during staging. A selected wired or USB output that disconnects waits for reconnection instead of falling back to the speaker. YouTube pages and live playlists stay in WEB.
 - **Current DSP scope** — PEQ, compressor and AUX/FX remain editable previews. Browser audio uses the Android playback route. Playback Capture provides a copy of eligible Android audio, so enabling it would leave the original playback route active.
 
 The approved hardware PNGs are staged from the existing prototype asset library at build time. The bundled Inter is a variable-font subset under the SIL Open Font License.

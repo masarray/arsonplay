@@ -1,4 +1,4 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/arsonplay_launcher_background" />
+    <background android:drawable="@drawable/ic_arsonplay_background" />
     <foreground android:drawable="@drawable/ic_arsonplay_foreground" />
 </adaptive-icon>
