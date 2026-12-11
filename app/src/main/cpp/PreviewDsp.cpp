@@ -12,6 +12,7 @@
 #include "MainBusEffects.h"
 #include "RtaTap.h"
 #include "BrowserPcmIngress.h"
+#include "../../../../native/core/AcceptedControls.h"
 
 namespace {
 constexpr int channelCount = 13;
@@ -44,11 +45,10 @@ struct Channel {
 
 class Monitor {
 public:
-    void publish(const float* values) noexcept {
-        version.fetch_add(1);
-        for (int i = 0; i < parameterCount; ++i) parameters[i].store(values[i]);
-        version.fetch_add(1);
-    }
+    using Controls = arsonplay::core::AcceptedControls<parameterCount>;
+    bool publish(const Controls::Snapshot& values) noexcept { return accepted.replace(values); }
+    bool patch(const Controls::Change* values, unsigned count) noexcept { return accepted.patch(values,count); }
+    void readAccepted(Controls::Snapshot& values) const noexcept { accepted.readAccepted(values); }
 
     int start(int inputId, int outputId, bool monitorMic, bool returnInput) {
         const bool sameOutput = output && outputRequest == outputId && !(faults.load() & 2);
@@ -164,8 +164,8 @@ private:
     std::atomic<unsigned> inputEpoch{0};
     unsigned seenInputEpoch = 0;
     std::array<Frame, ringSize> ring{};
-    std::atomic<unsigned> read{0}, write{0}, version{0};
-    std::array<std::atomic<float>, parameterCount> parameters{};
+    std::atomic<unsigned> read{0}, write{0};
+    Controls accepted;
     std::array<Channel, channelCount> channels{};
     unsigned seenVersion = ~0u;
     arsonplay::dsp::MainBusEffects mainBus;
@@ -309,12 +309,8 @@ private:
     }
 
     void readControls() noexcept {
-        const auto before = version.load();
-        if ((before & 1u) != 0 || before == seenVersion) return;
-        std::array<float, parameterCount> snapshot;
-        for (unsigned i = 0; i < snapshot.size(); ++i) snapshot[i] = parameters[i].load();
-        if (version.load() != before) return;
-        seenVersion = before;
+        Controls::Snapshot snapshot{};
+        if (!accepted.readChanged(snapshot,seenVersion)) return;
         for (int i = 0; i < channelCount; ++i) {
             auto& channel = channels[i];
             const auto* next = snapshot.data() + i * controls;
@@ -460,10 +456,30 @@ extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_inputDevi
 extern "C" JNIEXPORT jboolean JNICALL Java_com_arsonplay_mixer_NativeAudio_returnActive(JNIEnv*, jobject) {
     return monitor.returning();
 }
-extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_apply(JNIEnv* env, jobject, jfloatArray array) {
-    std::array<float, parameterCount> copy{};
+extern "C" JNIEXPORT jboolean JNICALL Java_com_arsonplay_mixer_NativeAudio_apply(JNIEnv* env, jobject, jfloatArray array) {
+    Monitor::Controls::Snapshot copy{};
+    if (!array || env->GetArrayLength(array)!=parameterCount) return JNI_FALSE;
     env->GetFloatArrayRegion(array, 0, static_cast<jsize>(copy.size()), copy.data());
-    if (!env->ExceptionCheck()) monitor.publish(copy.data());
+    return !env->ExceptionCheck() && monitor.publish(copy);
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_com_arsonplay_mixer_NativeAudio_applyChanges(JNIEnv* env,jobject,jfloatArray array,jint count) {
+    if (!array || count<0 || count>parameterCount || env->GetArrayLength(array)<count*2) return JNI_FALSE;
+    std::array<float,parameterCount*2> raw{};
+    std::array<Monitor::Controls::Change,parameterCount> changes{};
+    env->GetFloatArrayRegion(array,0,count*2,raw.data());
+    if(env->ExceptionCheck())return JNI_FALSE;
+    for(int i=0;i<count;++i){
+        const auto index=raw[i*2];
+        if(!std::isfinite(index)||index<0||index>=parameterCount||std::floor(index)!=index)return JNI_FALSE;
+        changes[i]={static_cast<unsigned>(index),raw[i*2+1]};
+    }
+    return monitor.patch(changes.data(),static_cast<unsigned>(count));
+}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readAcceptedControls(JNIEnv* env,jobject,jfloatArray array) {
+    if(!array||env->GetArrayLength(array)!=parameterCount)return;
+    Monitor::Controls::Snapshot copy{};
+    monitor.readAccepted(copy);
+    env->SetFloatArrayRegion(array,0,parameterCount,copy.data());
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readMainDynamics(JNIEnv* env,jobject,jfloatArray array) {
     const float values[]={monitor.mainCompGr.load(std::memory_order_relaxed),monitor.mainLimiterGain.load(std::memory_order_relaxed)};
