@@ -6,6 +6,15 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BrowserAddressTest {
+    @Test fun routesOnlyExplicitAudioFileLinks() {
+        for (url in listOf("https://example.com/song.MP3", "https://example.com/a.wav?token=abc", "https://example.com/track.flac#play"))
+            org.junit.Assert.assertTrue(BrowserAddress.isDirectAudio(url))
+        for (url in listOf("https://m.youtube.com/watch?v=123", "https://youtube.com/audio.mp3",
+            "https://r1.googlevideo.com/audio.m4a", "https://example.com/video.mp4", "https://example.com/live.m3u8",
+            "https://example.com/?name=song.mp3", "https://user@example.com/a.mp3", "http://example.com/a.mp3"))
+            assertFalse(BrowserAddress.isDirectAudio(url))
+    }
+
     @Test
     fun resolvesWebAddressesAndSearches() {
         assertEquals(BrowserAddress.home, BrowserAddress.resolve(" "))

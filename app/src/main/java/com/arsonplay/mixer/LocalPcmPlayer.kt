@@ -21,6 +21,7 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
     @Volatile private var generation = 0
     private var current: Uri? = null
     private var ready = false
+    private var currentAudioOnly = false
     var playing = false
         private set
     var loading = false
@@ -28,17 +29,18 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
     var error: String? = null
         private set
 
-    fun play(uri: Uri, replace: Boolean = false) {
+    fun play(uri: Uri, replace: Boolean = false, audioOnly: Boolean = false) {
         error = null
         playing = true
-        if (replace || current != uri) {
+        if (replace || current != uri || currentAudioOnly != audioOnly) {
             current = uri
+            currentAudioOnly = audioOnly
             ready = false
             loading = uri.scheme.equals("https", true)
             NativeAudio.setMediaPlaying(false)
             val ticket = ++generation
-            if (loading) network.execute { stage(uri, ticket) }
-            else worker.execute { decode(uri, ticket) }
+            if (loading) network.execute { stage(uri, ticket, audioOnly) }
+            else worker.execute { decode(uri, ticket, audioOnly = audioOnly) }
         } else {
             NativeAudio.setMediaPlaying(ready)
         }
@@ -57,6 +59,17 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
         onChange()
     }
 
+    fun stop() {
+        ++generation
+        NativeAudio.setMediaPlaying(false)
+        current = null
+        ready = false
+        playing = false
+        loading = false
+        error = null
+        onChange()
+    }
+
     fun close() {
         ++generation
         NativeAudio.setMediaPlaying(false)
@@ -64,22 +77,22 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
         worker.shutdown()
     }
 
-    private fun stage(uri: Uri, ticket: Int) {
+    private fun stage(uri: Uri, ticket: Int, audioOnly: Boolean) {
         if (ticket != generation) return
         val file = try {
             val source = requireNotNull(RemoteAudio.address(uri.toString())) { "HTTPS audio link required" }
-            RemoteAudio.stage(source, context.cacheDir) { ticket == generation }
+            RemoteAudio.stage(source, context.cacheDir, audioOnly) { ticket == generation }
         } catch (exception: Exception) {
             finish(ticket, sourceError(exception))
             return
         }
         main.post {
-            if (ticket == generation) worker.execute { decode(Uri.fromFile(file), ticket, file) }
+            if (ticket == generation) worker.execute { decode(Uri.fromFile(file), ticket, file, audioOnly) }
             else file.delete()
         }
     }
 
-    private fun decode(uri: Uri, ticket: Int, staged: File? = null) {
+    private fun decode(uri: Uri, ticket: Int, staged: File? = null, audioOnly: Boolean = false) {
         if (ticket != generation) {
             staged?.delete()
             return
@@ -90,6 +103,9 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
         try {
             if (staged == null) extractor.setDataSource(context, uri, null)
             else extractor.setDataSource(staged.absolutePath)
+            if (audioOnly) require((0 until extractor.trackCount).none {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+            }) { "Browser mixer supports audio files only" }
             val track = (0 until extractor.trackCount).firstOrNull {
                 extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
             } ?: error("No audio track")

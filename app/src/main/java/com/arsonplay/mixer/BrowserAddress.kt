@@ -25,6 +25,19 @@ internal object BrowserAddress {
         return "https://www.google.com/search?q=" + URLEncoder.encode(value, "UTF-8")
     }
 
+    // Only explicit, ordinary audio-file navigation. Never inspect media
+    // manifests, page internals, protected tracks or video-service streams.
+    fun isDirectAudio(value: String): Boolean {
+        if (!isPage(value)) return false
+        val uri = URI(value)
+        val host = uri.host.lowercase().trimEnd('.')
+        if (listOf("youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com")
+                .any { host == it || host.endsWith(".$it") }) return false
+        val extension = uri.path.substringAfterLast('/').substringAfterLast('.', "").lowercase()
+        return extension in audioExtensions
+    }
+
+    private val audioExtensions = setOf("mp3", "wav", "flac", "aac", "m4a", "ogg", "opus", "oga", "aiff")
     private val scheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
     private val hostWithPort = Regex("^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}:\\d+(?:[/?#].*)?$")
 }

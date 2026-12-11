@@ -16,7 +16,7 @@ internal object RemoteAudio {
         return uri.takeIf { it.scheme.equals("https", true) && it.host != null && it.userInfo == null }
     }
 
-    fun stage(source: URI, cache: File, active: () -> Boolean): File {
+    fun stage(source: URI, cache: File, audioOnly: Boolean = false, active: () -> Boolean): File {
         val file = File.createTempFile("online-audio-", ".pcm-source", cache)
         try {
             var url = source
@@ -27,7 +27,7 @@ internal object RemoteAudio {
                     link.instanceFollowRedirects = false
                     link.connectTimeout = 8000
                     link.readTimeout = 5000
-                    link.setRequestProperty("Accept", "audio/*, application/octet-stream, video/mp4")
+                    link.setRequestProperty("Accept", if (audioOnly) "audio/*, application/octet-stream" else "audio/*, application/octet-stream, video/mp4")
                     val status = link.responseCode
                     if (status in redirects && attempt < 5) {
                         val location = link.getHeaderField("Location") ?: throw SourceException("Invalid audio redirect")
@@ -35,6 +35,8 @@ internal object RemoteAudio {
                     } else {
                         if (status != 200) throw SourceException("Audio server returned HTTP $status")
                         val contentType = link.contentType.orEmpty().substringBefore(';').lowercase()
+                        if (audioOnly && contentType.isNotBlank() && !contentType.startsWith("audio/") && contentType != "application/octet-stream")
+                            throw SourceException("Browser mixer requires a direct audio file")
                         if (contentType.startsWith("text/") || contentType.endsWith("/json") ||
                             contentType.endsWith("/mpegurl") || contentType.endsWith("/vnd.apple.mpegurl")) {
                             throw SourceException("Use a direct audio file link")

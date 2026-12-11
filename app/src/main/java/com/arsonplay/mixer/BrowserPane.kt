@@ -24,7 +24,12 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlin.math.roundToInt
 
-internal class BrowserPane(context: Context, private val root: FrameLayout, audible: Boolean) : LinearLayout(context) {
+internal class BrowserPane(
+    context: Context, private val root: FrameLayout, audible: Boolean,
+    private val onMediaOpen: (String) -> Unit,
+    private val onMediaLeave: () -> Unit,
+    private val onMediaToggle: () -> Unit
+) : LinearLayout(context) {
     private val history = context.getSharedPreferences("player-browser", Context.MODE_PRIVATE)
     private val frame = FrameLayout(context)
     private val address = EditText(context)
@@ -37,6 +42,7 @@ internal class BrowserPane(context: Context, private val root: FrameLayout, audi
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var currentAddress = history.getString("last-page", null)
         ?.takeIf(BrowserAddress::isPage) ?: BrowserAddress.home
+    private var ownedAddress: String? = null
     private var failed = false
     private var audible = audible
     private val canMute = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO) }
@@ -51,6 +57,7 @@ internal class BrowserPane(context: Context, private val root: FrameLayout, audi
         }
         previous = control("❮", "Back") { back() }
         reload = control("↻", "Reload") {
+            ownedAddress?.let { onMediaOpen(it); return@control }
             if (failed || web == null) navigate(currentAddress) else web?.reload()
         }
         toolbar.addView(previous, LayoutParams(dp(39), -1))
@@ -83,7 +90,7 @@ internal class BrowserPane(context: Context, private val root: FrameLayout, audi
             setTextColor(Color.WHITE)
             setBackgroundColor(0xff10181c.toInt())
             visibility = View.GONE
-            setOnClickListener { navigate(currentAddress) }
+            setOnClickListener { if (ownedAddress != null) onMediaToggle() else navigate(currentAddress) }
         }
         frame.addView(message, FrameLayout.LayoutParams(-1, -1))
         isFocusableInTouchMode = true
@@ -114,6 +121,23 @@ internal class BrowserPane(context: Context, private val root: FrameLayout, audi
     }
 
     private fun navigate(url: String) {
+        if (BrowserAddress.isDirectAudio(url)) {
+            // Stop and destroy the old renderer BEFORE native playback is
+            // requested. No simultaneous WebView AudioTrack is retained.
+            release()
+            ownedAddress = url
+            failed = false
+            address.setText(url)
+            previous.isEnabled = true
+            previous.alpha = 1f
+            updateMediaStatus("Preparing mixer audio", false)
+            onMediaOpen(url)
+            return
+        }
+        if (ownedAddress != null) {
+            ownedAddress = null
+            onMediaLeave()
+        }
         currentAddress = url
         address.setText(url)
         if (!canMute && !audible) {
@@ -170,8 +194,17 @@ internal class BrowserPane(context: Context, private val root: FrameLayout, audi
                 }
             }
             webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-                    request.isForMainFrame && !BrowserAddress.isPage(request.url.toString())
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    if (!request.isForMainFrame) return false
+                    val url = request.url.toString()
+                    if (!BrowserAddress.isPage(url)) return true
+                    if (request.hasGesture() && request.method == "GET" && BrowserAddress.isDirectAudio(url)) {
+                        // Defer destruction until the WebView navigation callback returns.
+                        post { if (web === view) navigate(url) }
+                        return true
+                    }
+                    return false
+                }
 
                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                     failed = false
@@ -227,6 +260,7 @@ internal class BrowserPane(context: Context, private val root: FrameLayout, audi
 
     fun back(): Boolean {
         if (hideFullscreen()) return true
+        if (ownedAddress != null) { navigate(currentAddress); return true }
         val view = web ?: return false
         if (!view.canGoBack()) return false
         view.goBack()
@@ -243,9 +277,22 @@ internal class BrowserPane(context: Context, private val root: FrameLayout, audi
         return true
     }
 
+    fun updateMediaStatus(status: String, playing: Boolean) {
+        if (ownedAddress == null) return
+        val caption = if (playing) "Tap to pause / cancel" else "Tap to play"
+        message.text = "BROWSER AUDIO → MIXER\n\n$status\n\n$caption"
+        message.visibility = View.VISIBLE
+        loadingBar.visibility = View.INVISIBLE
+    }
+
+    fun leaveMedia() {
+        if (ownedAddress != null) navigate(currentAddress)
+    }
+
     fun deviceAudio(enabled: Boolean) {
         if (audible == enabled) return
         audible = enabled
+        if (ownedAddress != null) return
         val view = web
         if (canMute && view != null) {
             WebViewCompat.setAudioMuted(view, !enabled)
