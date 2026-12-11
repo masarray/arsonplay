@@ -38,19 +38,22 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private var showEqControls = false
     private var browserSelected = true
     private var focusBrowser = false
-    private val analysisWorker = Executors.newSingleThreadExecutor()
     private val analysisResult = FloatArray(96)
     private var analysisBusy = false
     private var disposed = false
     private var analysisTarget = -1
     private var analysisToken = 0
     private var analysisTime = 0L
+    private var analysisRate = 0
     private var channelGr = 0f
 
-    private fun setAnalysisTarget(target: Int) {
-        if (analysisTarget == target) return
+    private fun setAnalysisTarget(target: Int, rate: Int = 0) {
+        if (analysisTarget == target && analysisRate == rate) return
         analysisTarget = target
-        analysisToken = ((analysisToken + 256) and 0x7fffff00) or (target + 1)
+        analysisRate = rate
+        // UI-thread only, process-wide generation; never reuse a prior Activity's token.
+        analysisSequence = (analysisSequence + 256) and 0x7fffff00
+        analysisToken = analysisSequence or (target + 1)
         NativeAudio.setRtaTarget(analysisToken)
         graph.clearSpectrum()
     }
@@ -59,15 +62,18 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val target = if (state.page == Page.EQ && state.channel.rta && host.metersLive) {
             if (state.editingMain) state.channels.size else state.selected
         } else -1
-        setAnalysisTarget(target)
+        setAnalysisTarget(target, if (target >= 0) NativeAudio.renderRate() else 0)
         if (target < 0 || analysisBusy || disposed || time - analysisTime < 100L) return
         analysisTime = time
         val token = analysisToken
+        val rate = analysisRate
         analysisBusy = true
         analysisWorker.execute {
             val ready = NativeAudio.readRta(token, analysisResult)
-            post {
-                if (!disposed && frames && token == analysisToken && ready) {
+            // Main looper, not a detached View's deferred post queue.
+            analysisHandler.post {
+                if (!disposed && frames && token == analysisToken &&
+                    rate == NativeAudio.renderRate() && ready) {
                     graph.setSpectrum(analysisResult)
                     invalidate()
                 }
@@ -79,15 +85,15 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     fun dispose() {
         stopFrames()
         disposed = true
-        analysisWorker.shutdown()
     }
     private val browserLayout = Runnable {
-        val bounds = if (state.page == Page.PLAYER && browserSelected && width > 0 && height > 0) Rect(
-            (originX + browserLeft() * scale).roundToInt(),
-            (originY + 49f * scale).roundToInt(),
-            (originX + browserRight() * scale).roundToInt(),
-            (originY + 313f * scale).roundToInt()
-        ) else null
+        val bounds = if (state.page == Page.PLAYER && browserSelected && width > 0 && height > 0) {
+            val layout = playerLayout()
+            Rect((originX + layout.left * scale).roundToInt(),
+                (originY + PlayerLayout.top * scale).roundToInt(),
+                (originX + layout.right * scale).roundToInt(),
+                (originY + PlayerLayout.bottom * scale).roundToInt())
+        } else null
         host.placeBrowser(bounds)
     }
     private var now = 0L
@@ -805,18 +811,15 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         }
     }
 
-    private fun playerHasStrips(): Boolean = canvasWidth >= 540f && (!browserSelected || !focusBrowser)
-    private fun playerHasSelected(): Boolean = playerHasStrips() && canvasWidth >= 740f
-    private fun playerSourceX(): Float = if (playerHasSelected()) 122f else 0f
-    private fun browserLeft(): Float = if (playerHasStrips()) playerSourceX() + 124f else 5f
-    private fun browserRight(): Float = canvasWidth - if (playerHasStrips()) 126f else 5f
+    private fun playerLayout() = PlayerLayout.resolve(canvasWidth, browserSelected && focusBrowser)
 
     private fun drawPlayer(c: Canvas) {
         editorHeader(c, if (browserSelected) "PLAYER / YOUTUBE" else "PLAYER / FILE",
             if (browserSelected) host.webStatus else "PCM → MAIN")
         val channel = if (browserSelected) host.returnChannel else host.mediaChannel
-        if (playerHasStrips()) {
-            if (playerHasSelected()) {
+        val layout = playerLayout()
+        if (layout.strips) {
+            if (layout.selected) {
                 val selected = state.channels[state.selected].takeUnless { it === channel }
                     ?: state.channels.first { it !== channel }
                 strip(c, 0f, selected, selected.level, meters[state.channels.indexOf(selected)], false,
@@ -824,9 +827,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     state.selected = state.channels.indexOf(selected); state.editingMain = false; show(Page.EDIT)
                 }
             }
-            if (browserSelected && !host.returnSelected) drawWebVolume(c, playerSourceX())
+            if (browserSelected && !host.returnSelected) drawWebVolume(c, layout.sourceX)
             else if (channel != null) {
-                strip(c, playerSourceX(), channel, channel.level, meters[state.channels.indexOf(channel)], false,
+                strip(c, layout.sourceX, channel, channel.level, meters[state.channels.indexOf(channel)], false,
                     label = if (browserSelected) "YOUTUBE" else channel.name,
                     tone = if (browserSelected) Tone.RUBY else channel.tone,
                     source = if (browserSelected) {
@@ -834,7 +837,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     } else sourceLabel(channel),
                     set = { channel.level = it; state.changed(); invalidate() }) { host.chooseInput(channel) }
             } else if (browserSelected) {
-                strip(c, playerSourceX(), state.main, 0f, emptyMeter, false, label = "YOUTUBE",
+                strip(c, layout.sourceX, state.main, 0f, emptyMeter, false, label = "YOUTUBE",
                     tone = Tone.RUBY, source = "SELECT SOURCE", keys = false, readout = "NO INPUT",
                     faderEnabled = false, set = {}) { host.chooseWebAudio() }
             }
@@ -842,10 +845,10 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 source = if (browserSelected && !host.returnSelected) "NATIVE PCM ONLY" else "STEREO BUS",
                 set = { state.main.level = it; state.changed(); invalidate() }) { showMain() }
         }
-        val left = browserLeft()
-        val right = browserRight()
+        val left = layout.left
+        val right = layout.right
         val width = right - left
-        art.rounded(c, left, 49f, right, 313f, 4f, 0xff0a1013.toInt())
+        art.rounded(c, left, PlayerLayout.top, right, PlayerLayout.bottom, 4f, 0xff0a1013.toInt())
         if (!browserSelected) {
             art.text(c, host.mediaName.ifBlank { "Choose a file or audio link" }.take(44),
                 (left + right) * .5f, 111f, 14f, CYAN)
@@ -967,6 +970,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private companion object {
+        val analysisWorker = Executors.newSingleThreadExecutor()
+        val analysisHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        var analysisSequence = 0
         val ticks = floatArrayOf(0f, .23f, .46f, .61f, .73f, .86f, 1f)
         val deckPages = setOf(Page.MIX, Page.GAIN, Page.AUX, Page.FX)
         val sendPages = setOf(Page.AUX, Page.FX)

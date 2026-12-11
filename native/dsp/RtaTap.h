@@ -29,11 +29,13 @@ public:
         if(used==size){used=0;ready.store(true,std::memory_order_release);}
     }
     bool take(int token,Snapshot& out) noexcept {
-        if(!ready.load(std::memory_order_acquire))return false;
+        // A queued obsolete consumer must not drain the new request's frame.
+        if(requested.load(std::memory_order_acquire)!=token ||
+            !ready.load(std::memory_order_acquire))return false;
         const bool match=frame.token==token;
         if(match)out=frame;
         ready.store(false,std::memory_order_release);
-        return match;
+        return match && requested.load(std::memory_order_acquire)==token;
     }
 private:
     std::atomic<int> requested{0};

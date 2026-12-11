@@ -10,3 +10,18 @@ internal fun visibleChannels(consoleWidth: Float, selectorWidth: Float, channelC
 
 internal fun mixerStripWidth(deckWidth: Float, start: Float, inputCount: Int): Float =
     ((deckWidth - start - 6f * inputCount) / (inputCount + 1)).coerceAtMost(138f)
+
+/** Canonical PLAYER geometry, shared by Canvas and embedded browser bounds. */
+internal data class PlayerLayout(val strips: Boolean, val selected: Boolean, val sourceX: Float, val left: Float, val right: Float) {
+    companion object {
+        const val top = 49f
+        const val bottom = 313f
+        fun resolve(width: Float, wide: Boolean): PlayerLayout {
+            val strips = width >= 540f && !wide
+            val selected = strips && width >= 740f
+            val source = if (selected) 122f else 0f
+            return PlayerLayout(strips, selected, source, if (strips) source+124f else 5f,
+                width-if (strips) 126f else 5f)
+        }
+    }
+}
