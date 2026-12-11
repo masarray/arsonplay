@@ -10,6 +10,7 @@
 #include "MediaPlaybackIngress.h"
 #include "ChannelEffects.h"
 #include "MainBusEffects.h"
+#include "RtaTap.h"
 
 namespace {
 constexpr int channelCount = 13;
@@ -132,12 +133,16 @@ public:
         for (auto& value : peaks) value.store(0.f);
         for (auto& value : inputPeaks) value.store(0.f);
         for (auto& value : gateActivity) value.store(0.f);
+        for (auto& value : compGr) value.store(0.f);
         mainCompGr.store(0.f); mainLimiterGain.store(1.f);
     }
 
     std::array<std::atomic<float>, (channelCount + 1) * 2> peaks{};
     std::array<std::atomic<float>, channelCount * 2> inputPeaks{};
     std::array<std::atomic<float>, channelCount * 2> gateActivity{};
+    std::array<std::atomic<float>, channelCount> compGr{};
+    arsonplay::dsp::RtaTap rta;
+    std::atomic<unsigned> actualRate{48000};
     std::atomic<unsigned> faults{0};
     std::atomic<float> mainCompGr{0.f}, mainLimiterGain{1.f};
     int outputDeviceId() const noexcept { return output ? AAudioStream_getDeviceId(output) : -1; }
@@ -179,6 +184,7 @@ private:
     void prepareRender(unsigned rate) {
         if (prepared && streamRate == rate) return;
         streamRate = rate;
+        actualRate.store(rate,std::memory_order_relaxed);
         for (auto& channel : channels) {
             channel = Channel{};
             channel.gate.prepare(streamRate);
@@ -340,6 +346,8 @@ private:
         std::array<float, channelCount * 2> activity{};
         std::array<Frame, chunkSize> source{}, file{};
         std::array<float, chunkSize> sumL{}, sumR{}, l{}, r{};
+        const int spectrumChannel = rta.target();
+        std::array<float,channelCount> reduction{};
         const float nextMaster = master;
         const float smooth = .006f;
         for (int offset = 0; offset < frames; offset += chunkSize) {
@@ -358,7 +366,10 @@ private:
                 auto& ch = channels[c];
                 const auto& p = ch.applied;
                 const int route = static_cast<int>(p[0]);
-                if (route == 0 || (route == 5 && !returning) || (route < 4 && returning)) continue;
+                if (route == 0 || (route == 5 && !returning) || (route < 4 && returning)) {
+                    if (c == spectrumChannel) rta.push(c,streamRate,nullptr,nullptr,count);
+                    continue;
+                }
                 for (int i = 0; i < count; ++i) {
                     ch.trim += (p[1] - ch.trim) * smooth;
                     auto frame = route == 4 ? file[i] : source[i];
@@ -374,8 +385,10 @@ private:
                 for (int i = 0; i < count; ++i) {
                     activity[c * 2 + 1] = std::max({activity[c * 2 + 1], std::abs(l[i]), std::abs(r[i])});
                 }
+                if (c == spectrumChannel) rta.push(c,streamRate,l.data(),r.data(),count);
                 ch.eq.process(l.data(), r.data(), count);
                 ch.comp.process(l.data(), r.data(), count);
+                reduction[c]=ch.comp.reductionDb();
                 for (int i = 0; i < count; ++i) {
                     ch.leftGain += (p[2] - ch.leftGain) * smooth;
                     ch.rightGain += (p[3] - ch.rightGain) * smooth;
@@ -389,6 +402,7 @@ private:
                     }
                 }
             }
+            if (spectrumChannel == channelCount) rta.push(channelCount,streamRate,sumL.data(),sumR.data(),count);
             mainBus.processPreFader(sumL.data(),sumR.data(),count);
             for (int i = 0; i < count; ++i) {
                 masterGain += (nextMaster - masterGain) * smooth;
@@ -403,6 +417,7 @@ private:
                 }
             }
         }
+        for(int c=0;c<channelCount;++c)compGr[c].store(reduction[c],std::memory_order_relaxed);
         mainCompGr.store(mainBus.compressorReductionDb(),std::memory_order_relaxed);
         mainLimiterGain.store(mainBus.limiterGain(),std::memory_order_relaxed);
         if (!inputData) read.store(tail, std::memory_order_release);
@@ -463,6 +478,25 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readPeaks
     env->SetFloatArrayRegion(array, 0, static_cast<jsize>(copy.size()), copy.data());
 }
 
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setRtaTarget(JNIEnv*,jobject,jint token) {
+    monitor.rta.request(token);
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_com_arsonplay_mixer_NativeAudio_readRta(JNIEnv* env,jobject,jint token,jfloatArray values) {
+    // Called only by analysis worker, not from render.
+    thread_local arsonplay::dsp::RtaTap::Snapshot snapshot;
+    if(!monitor.rta.take(token,snapshot))return JNI_FALSE;
+    thread_local arsonplay::dsp::RtaAnalyzer analyzer;
+    std::array<float,arsonplay::dsp::RtaTap::bins> result{};
+    analyzer.analyze(snapshot,result.data());
+    env->SetFloatArrayRegion(values,0,result.size(),result.data());
+    return JNI_TRUE;
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_renderRate(JNIEnv*,jobject) {
+    return monitor.actualRate.load(std::memory_order_relaxed);
+}
+extern "C" JNIEXPORT jfloat JNICALL Java_com_arsonplay_mixer_NativeAudio_channelReduction(JNIEnv*,jobject,jint channel) {
+    return channel>=0&&channel<channelCount?monitor.compGr[channel].load(std::memory_order_relaxed):0.f;
+}
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readGateActivity(JNIEnv* env, jobject, jint channel, jfloatArray array) {
     if (channel < 0 || channel >= channelCount) return;
     const int index = channel * 2;
