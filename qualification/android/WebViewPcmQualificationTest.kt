@@ -1,6 +1,9 @@
 package com.arsonplay.mixer
 
 import android.os.SystemClock
+import android.util.Log
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -17,7 +20,7 @@ import kotlin.math.max
 
 @RunWith(AndroidJUnit4::class)
 class WebViewPcmQualificationTest {
-    @Test fun browserCaptureContinuesAfterWebViewMuteAndMainControlsNativeOutput() {
+    @Test fun browserCaptureWithWorkletBlockedContinuesAfterWebViewMute() {
         val inst = InstrumentationRegistry.getInstrumentation()
         val origin = "https://appassets.androidplatform.net"
         val admitted = AtomicInteger()
@@ -32,6 +35,7 @@ class WebViewPcmQualificationTest {
                 else -> (channel + 1).toFloat()
             }
         }
+        params[12 * MixerControlDispatch.STRIDE] = 4f // required Local Media reserve
         params[ruby] = 6f
         params[master + 25] = 1f
         params.fill(-60f, MixerControlDispatch.SENDS, MixerControlDispatch.BUSES)
@@ -55,7 +59,7 @@ class WebViewPcmQualificationTest {
             NativeAudio.setMediaPlaying(false)
             NativeAudio.setSonKuEnabled(false)
             assertEquals("Output-only native route", 0, NativeAudio.open(-1, 0, false, false))
-            assertTrue(dispatch.publish(params))
+            assertTrue("Native session must accept both reserved source patches", dispatch.publish(params))
             inst.runOnMainSync {
                 player.resetWebPlayback(true)
                 val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/",
@@ -69,12 +73,20 @@ class WebViewPcmQualificationTest {
                 view = WebView(inst.targetContext).also { web ->
                     web.settings.javaScriptEnabled = true
                     web.settings.mediaPlaybackRequiresUserGesture = false
+                    web.webChromeClient = object : WebChromeClient() {
+                        override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                            Log.i("ArSonPlayQualification", message.message())
+                            return true
+                        }
+                    }
                     bridge.install(web)
                     web.webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                             if (request.url.toString() == "$origin/qualification.html") {
                                 val html = """<!doctype html><video playsinline></video>"""
-                                return WebResourceResponse("text/html", "UTF-8", html.byteInputStream())
+                                return WebResourceResponse("text/html", "UTF-8", 200, "OK",
+                                    mapOf("Content-Security-Policy" to "script-src 'none'; connect-src 'self'; media-src blob:"),
+                                    html.byteInputStream())
                             }
                             return bridge.intercept(request.url) ?: loader.shouldInterceptRequest(request.url)
                         }
@@ -87,7 +99,7 @@ class WebViewPcmQualificationTest {
                                     const video = document.querySelector('video');
                                     video.src = URL.createObjectURL(new Blob([await response.arrayBuffer()], {type: 'video/mp4'}));
                                     await video.play();
-                                })()
+                                })().catch(error => console.error(error.message))
                             """.trimIndent(), null)
                         }
                     }

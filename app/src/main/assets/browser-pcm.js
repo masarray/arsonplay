@@ -1,20 +1,66 @@
 (() => {
-    if (window !== window.top || !window.ArSonPlayPcm || !window.AudioWorkletNode) return;
+    if (window !== window.top || !window.ArSonPlayPcm || !window.AudioContext) return;
 
     const bridge = window.ArSonPlayPcm;
     let enabled = false;
     let current = null;
     let context = null;
     let module = null;
-    // Four worklet buffers per capture. Acknowledge each to its original worklet
-    // even when navigation or seeking has already replaced that graph.
+    // Four credits per capture. A late acknowledgement cannot recycle a
+    // buffer into a different media element's graph.
     const replies = [];
 
     bridge.onmessage = ({data}) => {
         if (data !== 'ack') return;
         const reply = replies.shift();
-        if (reply && reply.capture === current) reply.capture.node.port.postMessage(reply.buffer, [reply.buffer]);
+        if (reply && reply.capture === current) reply.capture.recycle(reply.buffer);
     };
+
+    function send(capture, buffer) {
+        if (current !== capture) return;
+        if (replies.length >= 4) {
+            capture.recycle(buffer);
+            return;
+        }
+        replies.push({capture, buffer});
+        bridge.postMessage(buffer);
+    }
+
+    function connect(capture, worklet) {
+        let node;
+        if (worklet) {
+            node = new AudioWorkletNode(context, 'arsonplay-browser-pcm', {
+                numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1]
+            });
+            capture.recycle = buffer => node.port.postMessage(buffer, [buffer]);
+            node.port.onmessage = ({data}) => send(capture, data);
+            node.onprocessorerror = () => { if (current === capture) stop(); };
+        } else {
+            // Some pages forbid fetching a worklet module. This built-in
+            // Web Audio node can still process the track permitted by WebView.
+            const frames = 1024;
+            const free = Array.from({length: 4}, () => new ArrayBuffer(4 + frames * 8));
+            node = context.createScriptProcessor(frames, 2, 1);
+            capture.recycle = buffer => free.push(buffer);
+            node.onaudioprocess = event => {
+                event.outputBuffer.getChannelData(0).fill(0);
+                if (current !== capture || !free.length) return;
+                const buffer = free.pop();
+                const data = new DataView(buffer);
+                const left = event.inputBuffer.getChannelData(0);
+                const right = event.inputBuffer.getChannelData(1);
+                data.setUint32(0, context.sampleRate, true);
+                for (let frame = 0; frame < frames; frame++) {
+                    const offset = 4 + frame * 8;
+                    data.setFloat32(offset, left[frame], true);
+                    data.setFloat32(offset + 4, right[frame], true);
+                }
+                send(capture, buffer);
+            };
+        }
+        capture.node = node;
+        capture.source.connect(node).connect(context.destination);
+    }
 
     function stop() {
         const capture = current;
@@ -22,7 +68,7 @@
         current = null;
         capture.source?.disconnect();
         capture.node?.disconnect();
-        capture.node?.port.close();
+        capture.node?.port?.close();
         capture.stream?.getTracks().forEach(track => track.stop());
         bridge.postMessage('idle');
     }
@@ -38,8 +84,9 @@
         try {
             context ??= new AudioContext({latencyHint: 'interactive'});
             const resumed = context.resume();
-            module ??= context.audioWorklet.addModule('/.arsonplay/browser-pcm-worklet.js');
-            await Promise.all([resumed, module]);
+            module ??= context.audioWorklet?.addModule('/.arsonplay/browser-pcm-worklet.js')
+                .then(() => true, () => false) ?? Promise.resolve(false);
+            const [, worklet] = await Promise.all([resumed, module]);
             if (current !== capture) return;
 
             // Let the browser enforce origin and encrypted-media restrictions.
@@ -68,21 +115,7 @@
                 if (current === capture) stop();
             });
             capture.source = context.createMediaStreamSource(capture.stream);
-            const node = new AudioWorkletNode(context, 'arsonplay-browser-pcm', {
-                numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1]
-            });
-            capture.node = node;
-            node.port.onmessage = ({data}) => {
-                if (current !== capture) return;
-                if (replies.length >= 4) {
-                    node.port.postMessage(data, [data]);
-                    return;
-                }
-                replies.push({capture, buffer: data});
-                bridge.postMessage(data);
-            };
-            node.onprocessorerror = () => { if (current === capture) stop(); };
-            capture.source.connect(node).connect(context.destination);
+            connect(capture, worklet);
         } catch (_) {
             if (current === capture) stop();
         }
@@ -95,7 +128,7 @@
         document.addEventListener(event, e => { if (current?.media === e.target) stop(); }, true);
     }
     // Resume Web Audio inside the real user gesture where required by WebView.
-    document.addEventListener('pointerdown', e => {
+    document.addEventListener('click', e => {
         if (enabled && e.isTrusted) {
             context ??= new AudioContext({latencyHint: 'interactive'});
             context.resume().catch(() => {});
