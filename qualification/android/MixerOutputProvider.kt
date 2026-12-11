@@ -18,7 +18,7 @@ import java.nio.ByteOrder
  */
 @UnstableApi
 internal class MixerOutputProvider : AudioOutputProvider {
-    var creations = 0
+    @Volatile var creations = 0
         private set
     private var active = false
 
