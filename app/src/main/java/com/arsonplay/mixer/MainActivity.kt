@@ -43,6 +43,9 @@ class MainActivity : Activity() {
     private lateinit var devices: AudioManager
     private lateinit var content: FrameLayout
     private var browser: BrowserPane? = null
+    private var webPlaybackSelected = true
+    internal var deviceVolume = DeviceVolume(0, 0, 0, false)
+        private set
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private val parameters = FloatArray(121)
@@ -72,7 +75,7 @@ class MainActivity : Activity() {
     internal val returnReady get() = appliedRoute?.returnInput == true && capturing
     internal val webStatus get() = when (webAudio) {
         WebAudio.Silent -> "WEB MUTED"
-        WebAudio.Auto -> "WEB AUDIO · ANDROID"
+        WebAudio.Auto -> if (deviceVolume.percent == 0) "MEDIA VOLUME 0%" else "ANDROID MEDIA VOLUME"
         WebAudio.UsbReturn -> when {
             !hasMicrophone() -> "USB RETURN · ALLOW INPUT"
             returnChannel == null -> "USB RETURN · ASSIGN CHANNEL"
@@ -111,6 +114,8 @@ class MainActivity : Activity() {
         }
         state = MixerState(this)
         devices = getSystemService(AudioManager::class.java)
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        readDeviceVolume()
         console = MixerView(this, state)
         player = LocalPcmPlayer(this) {
             reconcile()
@@ -140,7 +145,10 @@ class MainActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) immerse()
+        if (hasFocus) {
+            immerse()
+            if (::console.isInitialized && readDeviceVolume()) console.invalidate()
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -164,6 +172,8 @@ class MainActivity : Activity() {
         devices.registerAudioDeviceCallback(deviceChanges, handler)
         reconcile()
         browser?.resume()
+        syncBrowserAudio()
+        readDeviceVolume()
         console.startFrames()
     }
 
@@ -456,6 +466,56 @@ class MainActivity : Activity() {
 
     internal fun switchToWeb() {
         if (mediaPlaying) player.pause()
+        webPlaybackSelected = true
+        syncBrowserAudio()
+    }
+
+    internal fun switchToFile() {
+        webPlaybackSelected = false
+        syncBrowserAudio()
+    }
+
+    internal fun readDeviceVolume(): Boolean {
+        val stream = AudioManager.STREAM_MUSIC
+        val next = DeviceVolume(devices.getStreamVolume(stream), devices.getStreamMinVolume(stream),
+            devices.getStreamMaxVolume(stream), devices.isVolumeFixed)
+        if (next == deviceVolume) return false
+        deviceVolume = next
+        return true
+    }
+
+    internal fun setDeviceVolume(fraction: Float) {
+        val volume = deviceVolume
+        val target = volume.at(fraction)
+        if (volume.fixed || target == volume.index) return
+        runCatching { devices.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0) }
+        if (readDeviceVolume()) console.invalidate()
+    }
+
+    internal fun showDeviceVolume() {
+        readDeviceVolume()
+        val volume = deviceVolume
+        val seek = android.widget.SeekBar(this).apply {
+            max = volume.maximum - volume.minimum
+            progress = volume.index - volume.minimum
+            isEnabled = !volume.fixed
+            contentDescription = "Android media volume"
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar) = Unit
+                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar) = Unit
+                override fun onProgressChanged(seekBar: android.widget.SeekBar, progress: Int, fromUser: Boolean) {
+                    if (fromUser && max > 0) setDeviceVolume(progress.toFloat() / max)
+                }
+            })
+        }
+        AlertDialog.Builder(this).setTitle("YouTube / Web volume")
+            .setMessage(if (volume.fixed) "Volume is controlled by the connected device."
+                else "Adjusts Android media volume.")
+            .setView(seek).setPositiveButton("Done", null).show()
+    }
+
+    private fun syncBrowserAudio() {
+        browser?.deviceAudio(foreground && webPlaybackSelected && browserAudio)
     }
 
     internal fun chooseWebAudio() {
@@ -484,7 +544,7 @@ class MainActivity : Activity() {
 
     private fun selectWebAudio(source: WebAudio) {
         webAudio = source
-        browser?.takeIf { it.visibility == View.VISIBLE }?.deviceAudio(browserAudio)
+        syncBrowserAudio()
         if (returnSelected) {
             setInputEnabled(true)
             if (!hasMicrophone()) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 4)
@@ -496,11 +556,11 @@ class MainActivity : Activity() {
     internal fun placeBrowser(bounds: android.graphics.Rect?) {
         if (bounds == null) {
             browser?.hideFullscreen()
-            browser?.deviceAudio(false)
             browser?.visibility = View.GONE
             return
         }
-        val pane = browser ?: BrowserPane(this, content, browserAudio).also {
+        if (!foreground) return
+        val pane = browser ?: BrowserPane(this, content, webPlaybackSelected && browserAudio).also {
             content.addView(it, FrameLayout.LayoutParams(1, 1))
             browser = it
         }
@@ -514,7 +574,7 @@ class MainActivity : Activity() {
             pane.layoutParams = layout
         }
         pane.visibility = View.VISIBLE
-        pane.deviceAudio(browserAudio)
+        syncBrowserAudio()
     }
 
     private fun applyState() {
