@@ -250,7 +250,7 @@ internal class BrowserPane(
                     if (web !== view) return true
                     hideFullscreen()
                     web = null
-                    pcmBridge.detachDocument()
+                    pcmBridge.detach(view)
                     onPcmIdle()
                     frame.removeView(view)
                     view.destroy()
@@ -339,9 +339,9 @@ internal class BrowserPane(
         hideFullscreen()
         val old = web
         web = null
-        pcmBridge.detachDocument()
-        if (old != null) onPcmIdle()
         old?.let {
+            pcmBridge.detach(it)
+            onPcmIdle()
             if (canMute) runCatching { WebViewCompat.setAudioMuted(it, true) }
             frame.removeView(it)
             it.stopLoading()

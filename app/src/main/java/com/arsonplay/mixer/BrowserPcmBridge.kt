@@ -24,6 +24,7 @@ internal class BrowserPcmBridge(
     private val assets = context.assets
     private var inFlight = 0
     @Volatile private var installed = false
+    private var installedView: WebView? = null
     private var enabled = false
 
     fun install(web: WebView) {
@@ -32,7 +33,7 @@ internal class BrowserPcmBridge(
         if (!features.all(WebViewFeature::isFeatureSupported)) return
         val script = assets.open("browser-pcm.js").bufferedReader().use { it.readText() }
         WebViewCompat.addWebMessageListener(web, "ArSonPlayPcm", origins) { view, message, origin, top, reply ->
-            if (view !== web || !top || origin.toString() !in origins) return@addWebMessageListener
+            if (view !== installedView || !top || origin.toString() !in origins) return@addWebMessageListener
             if (message.type == WebMessageCompat.TYPE_STRING) {
                 if (enabled && message.data == "idle") idle()
                 return@addWebMessageListener
@@ -48,17 +49,25 @@ internal class BrowserPcmBridge(
             packet(bytes) { inFlight--; acknowledge() }
         }
         WebViewCompat.addDocumentStartJavaScript(web, script, origins)
+        installedView = web
         installed = true
+    }
+
+    fun detach(web: WebView) {
+        if (installedView !== web) return
+        installedView = null
+        installed = false
+        enabled = false
     }
 
     fun detachDocument() { enabled = false }
 
     fun enable(web: WebView, value: Boolean) {
-        enabled = installed && value && web.url?.let { address ->
+        enabled = installedView === web && value && web.url?.let { address ->
             val uri = Uri.parse(address)
             "${uri.scheme}://${uri.authority}" in origins
         } == true
-        if (installed) web.evaluateJavascript("window.ArSonPlaySetPcmEnabled?.($enabled)", null)
+        if (installedView === web) web.evaluateJavascript("window.ArSonPlaySetPcmEnabled?.($enabled)", null)
     }
 
     fun intercept(url: Uri): WebResourceResponse? {

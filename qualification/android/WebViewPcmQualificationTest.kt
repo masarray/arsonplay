@@ -48,6 +48,7 @@ class WebViewPcmQualificationTest {
         val host = inst.startActivitySync(Intent(inst.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         var view: WebView? = null
+        var pcm: BrowserPcmBridge? = null
 
         fun waitFor(label: String, predicate: () -> Boolean) {
             val deadline = SystemClock.elapsedRealtime() + 12000
@@ -81,6 +82,7 @@ class WebViewPcmQualificationTest {
                         ack()
                     }
                 }, {}, setOf(origin))
+                pcm = bridge
                 view = WebView(host).also { web ->
                     host.addContentView(web, ViewGroup.LayoutParams(-1, -1))
                     web.settings.javaScriptEnabled = true
@@ -144,13 +146,18 @@ class WebViewPcmQualificationTest {
             waitFor("Browser fader must control both channel and MAIN") {
                 sourcePeak() < .001f && mainPeak() < .001f && admitted.get() > beforeMute + 16
             }
+            Log.i("ArSonPlayQualification", "PASS WebView stereo PCM, both native meters, WebView output mute, MAIN mute and browser fader")
         } finally {
             inst.runOnMainSync {
                 view?.let { web ->
+                    pcm?.detach(web)
                     (web.parent as? ViewGroup)?.removeView(web)
                     web.destroy()
                 }
                 player.close()
+                player.offerWebPacket(ByteArray(BrowserPcmBridge.packetBytes), true) { _, accepted ->
+                    assertFalse("Late WebView packet must be rejected after shutdown", accepted)
+                }
                 host.finish()
             }
             NativeAudio.close()

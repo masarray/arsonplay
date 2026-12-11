@@ -23,6 +23,7 @@ internal class LocalPcmPlayer(private val context: Context, private val browser:
     private val network = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var generation = 0
+    private var closed = false
     private var current: Uri? = null
     private val livePcm by lazy {
         ByteBuffer.allocateDirect(BrowserPcmBridge.frames * 8).order(ByteOrder.nativeOrder())
@@ -32,6 +33,10 @@ internal class LocalPcmPlayer(private val context: Context, private val browser:
     // the Browser queue concurrently. Skipped work still returns the IPC credit.
     fun offerWebPacket(bytes: ByteArray, feedMixer: Boolean, complete: (Float, Boolean) -> Unit) {
         check(browser)
+        if (closed) {
+            complete(0f, false)
+            return
+        }
         val ticket = generation
         worker.execute {
             var peak = 0f
@@ -58,6 +63,7 @@ internal class LocalPcmPlayer(private val context: Context, private val browser:
 
     fun resetWebPlayback(enabled: Boolean) {
         check(browser)
+        if (closed) return
         setPlaying(false)
         val ticket = ++generation
         worker.execute {
@@ -78,6 +84,7 @@ internal class LocalPcmPlayer(private val context: Context, private val browser:
         private set
 
     fun play(uri: Uri, replace: Boolean = false, audioOnly: Boolean = false) {
+        if (closed) return
         error = null
         playing = true
         if (replace || current != uri || currentAudioOnly != audioOnly) {
@@ -119,6 +126,8 @@ internal class LocalPcmPlayer(private val context: Context, private val browser:
     }
 
     fun close() {
+        if (closed) return
+        closed = true
         ++generation
         setPlaying(false)
         network.shutdownNow()
