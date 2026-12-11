@@ -1,7 +1,9 @@
 package com.arsonplay.mixer
 
+import android.content.Intent
 import android.os.SystemClock
 import android.util.Log
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -24,6 +26,8 @@ class WebViewPcmQualificationTest {
         val inst = InstrumentationRegistry.getInstrumentation()
         val origin = "https://appassets.androidplatform.net"
         val admitted = AtomicInteger()
+        val packets = AtomicInteger()
+        val nonzero = AtomicInteger()
         val params = FloatArray(MixerControlDispatch.SIZE)
         val dispatch = MixerControlDispatch(params.size)
         val ruby = 13 * MixerControlDispatch.STRIDE
@@ -41,6 +45,8 @@ class WebViewPcmQualificationTest {
         params.fill(-60f, MixerControlDispatch.SENDS, MixerControlDispatch.BUSES)
         val peaks = FloatArray(30)
         val player = LocalPcmPlayer(inst.targetContext, browser = true) {}
+        val host = inst.startActivitySync(Intent(inst.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         var view: WebView? = null
 
         fun waitFor(label: String, predicate: () -> Boolean) {
@@ -50,7 +56,8 @@ class WebViewPcmQualificationTest {
                 NativeAudio.readPeaks(peaks, false)
                 if (predicate()) return
             }
-            fail("$label. Accepted packets with signal: ${admitted.get()}")
+            fail("$label. WebView packets=${packets.get()}, with PCM=${nonzero.get()}, " +
+                "admitted=${admitted.get()}, source=${peaks[26]}, MAIN=${peaks[28]}")
         }
 
         fun sourcePeak() = max(peaks[26], peaks[27])
@@ -64,13 +71,18 @@ class WebViewPcmQualificationTest {
                 player.resetWebPlayback(true)
                 val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/",
                     WebViewAssetLoader.AssetsPathHandler(inst.context)).build()
-                val bridge = BrowserPcmBridge(inst.targetContext, { bytes, ack ->
+                val bridge = BrowserPcmBridge(host, { bytes, ack ->
+                    packets.incrementAndGet()
                     player.offerWebPacket(bytes, true) { peak, accepted ->
-                        if (accepted && peak > .01f) admitted.incrementAndGet()
+                        if (peak > .01f) {
+                            nonzero.incrementAndGet()
+                            if (accepted) admitted.incrementAndGet()
+                        }
                         ack()
                     }
                 }, {}, setOf(origin))
-                view = WebView(inst.targetContext).also { web ->
+                view = WebView(host).also { web ->
+                    host.addContentView(web, ViewGroup.LayoutParams(-1, -1))
                     web.settings.javaScriptEnabled = true
                     web.settings.mediaPlaybackRequiresUserGesture = false
                     web.webChromeClient = object : WebChromeClient() {
@@ -95,10 +107,14 @@ class WebViewPcmQualificationTest {
                             bridge.enable(view, true)
                             view.evaluateJavascript("""
                                 (async () => {
+                                    window.ArSonPlaySetPcmEnabled(true, true);
                                     const response = await fetch('/assets/owned-av.mp4');
                                     const video = document.querySelector('video');
                                     video.src = URL.createObjectURL(new Blob([await response.arrayBuffer()], {type: 'video/mp4'}));
                                     await video.play();
+                                    console.debug("Fixture playback started. Current time=" + video.currentTime);
+                                    setTimeout(() => console.debug("Fixture playback after one second: " +
+                                        video.currentTime + " readyState=" + video.readyState), 1000);
                                 })().catch(error => console.error(error.message))
                             """.trimIndent(), null)
                         }
@@ -129,7 +145,14 @@ class WebViewPcmQualificationTest {
                 sourcePeak() < .001f && mainPeak() < .001f && admitted.get() > beforeMute + 16
             }
         } finally {
-            inst.runOnMainSync { view?.destroy(); player.close() }
+            inst.runOnMainSync {
+                view?.let { web ->
+                    (web.parent as? ViewGroup)?.removeView(web)
+                    web.destroy()
+                }
+                player.close()
+                host.finish()
+            }
             NativeAudio.close()
         }
     }

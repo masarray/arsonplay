@@ -3,6 +3,8 @@
 
     const bridge = window.ArSonPlayPcm;
     let enabled = false;
+    let diagnostics = false;
+    const trace = message => { if (diagnostics) console.debug('ArSonPlay PCM: ' + message); };
     let current = null;
     let context = null;
     let module = null;
@@ -28,6 +30,7 @@
 
     function connect(capture, worklet) {
         let node;
+        trace(worklet ? "AudioWorklet" : "ScriptProcessor");
         if (worklet) {
             node = new AudioWorkletNode(context, 'arsonplay-browser-pcm', {
                 numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1]
@@ -88,10 +91,12 @@
                 .then(() => true, () => false) ?? Promise.resolve(false);
             const [, worklet] = await Promise.all([resumed, module]);
             if (current !== capture) return;
+            trace(`context=${context.state} rate=${context.sampleRate}`);
 
             // Let the browser enforce origin and encrypted-media restrictions.
             // The element keeps its original playback path during the PCM probe.
             capture.stream = media.captureStream();
+            trace(`captured audioTracks=${capture.stream.getAudioTracks().length}`);
             capture.stream.getVideoTracks().forEach(track => track.stop());
             if (!capture.stream.getAudioTracks().length) {
                 // Chromium may publish tracks asynchronously after captureStream().
@@ -114,9 +119,11 @@
             capture.stream.addEventListener('removetrack', () => {
                 if (current === capture) stop();
             });
+            trace(`audioMuted=${capture.stream.getAudioTracks()[0].muted}`);
             capture.source = context.createMediaStreamSource(capture.stream);
             connect(capture, worklet);
-        } catch (_) {
+        } catch (error) {
+            trace(`capture failed: ${error.name}: ${error.message}`);
             if (current === capture) stop();
         }
     }
@@ -135,7 +142,8 @@
         }
     }, true);
     window.addEventListener('pagehide', stop);
-    window.ArSonPlaySetPcmEnabled = on => {
+    window.ArSonPlaySetPcmEnabled = (on, logDiagnostics = false) => {
+        diagnostics = logDiagnostics;
         enabled = on;
         if (on) {
             const video = [...document.querySelectorAll('video')].find(element => !element.paused);
