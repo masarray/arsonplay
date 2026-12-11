@@ -121,7 +121,7 @@ internal class MixerState(context: Context) {
     var band = 0
     var auxBus = 0
     var fxBus = 0
-    var demo = true
+    var demo = false
     var inputDevice = ""
     var outputDevice = ""
     val channel: Channel get() = channels[selected]
@@ -159,7 +159,7 @@ internal class MixerState(context: Context) {
 
     private fun capture() = JSONObject().put("schema", 1).put("channels", JSONArray(all.map { it.encode() }))
         .put("page", page.name).put("bank", bank).put("selected", selected).put("band", band)
-        .put("auxBus", auxBus).put("fxBus", fxBus).put("demo", demo)
+        .put("auxBus", auxBus).put("fxBus", fxBus).put("explicitDemo", demo)
         .put("inputDevice", inputDevice).put("outputDevice", outputDevice)
         .put("auxBuses", JSONArray(auxBuses.toList())).put("fxBuses", JSONArray(fxBuses.toList()))
         .put("auxPre", JSONArray(auxPre.toList())).put("fxPre", JSONArray(fxPre.toList()))
@@ -175,7 +175,7 @@ internal class MixerState(context: Context) {
         band = data.optInt("band").coerceIn(0, 2)
         auxBus = data.optInt("auxBus").coerceIn(0, 3)
         fxBus = data.optInt("fxBus").coerceIn(0, 3)
-        demo = data.optBoolean("demo", true)
+        if (restorePage) demo = data.optBoolean("explicitDemo", false)
         if (restorePage) {
             page = Page.entries.find { it.name == data.optString("page") } ?: Page.MIX
             inputDevice = data.optString("inputDevice")

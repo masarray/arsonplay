@@ -22,6 +22,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import java.util.concurrent.Executors
 import kotlin.math.pow
 
@@ -30,7 +31,7 @@ internal object NativeAudio {
     external fun open(input: Int, output: Int): Int
     external fun close()
     external fun apply(parameters: FloatArray)
-    external fun readPeaks(peaks: FloatArray)
+    external fun readPeaks(peaks: FloatArray, preFader: Boolean)
     external fun readGateActivity(channel: Int, peaks: FloatArray)
     external fun fault(): Int
 }
@@ -39,14 +40,23 @@ class MainActivity : Activity() {
     private lateinit var state: MixerState
     private lateinit var console: MixerView
     private lateinit var devices: AudioManager
+    private lateinit var content: FrameLayout
+    private var browser: BrowserPane? = null
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private val parameters = FloatArray(121)
     private var foreground = false
     private var wantMonitor = false
+    private var inputEnabled = true
+    private data class AudioRoute(val input: Int, val output: Int = -1)
+    private var requestedRoute: AudioRoute? = null
+    internal val monitorArmed get() = wantMonitor
+    internal val inputArmed get() = inputEnabled && hasMicrophone()
+    internal var capturing = false
+        private set
     internal var monitoring = false
         private set
-    internal var audioStatus = "MONITOR OFF"
+    internal var audioStatus = "INPUT OFF"
         private set
     @Volatile private var revision = 0
     private var player: MediaPlayer? = null
@@ -71,8 +81,11 @@ class MainActivity : Activity() {
         state = MixerState(this)
         devices = getSystemService(AudioManager::class.java)
         console = MixerView(this, state)
-        setContentView(console)
-        console.setOnApplyWindowInsetsListener { _, insets ->
+        inputEnabled = getPreferences(MODE_PRIVATE).getBoolean("input-enabled", true)
+        content = FrameLayout(this)
+        content.addView(console)
+        setContentView(content)
+        content.setOnApplyWindowInsetsListener { _, insets ->
             val cutout = insets.displayCutout
             console.setSafeArea(cutout?.safeInsetLeft ?: 0, cutout?.safeInsetTop ?: 0,
                 cutout?.safeInsetRight ?: 0, cutout?.safeInsetBottom ?: 0)
@@ -111,7 +124,8 @@ class MainActivity : Activity() {
         super.onStart()
         foreground = true
         devices.registerAudioDeviceCallback(deviceChanges, handler)
-        if (wantMonitor) reconcile()
+        reconcile()
+        browser?.resume()
         console.startFrames()
     }
 
@@ -119,6 +133,7 @@ class MainActivity : Activity() {
         foreground = false
         devices.unregisterAudioDeviceCallback(deviceChanges)
         console.stopFrames()
+        browser?.pause()
         reconcile()
         if (mediaPlaying) player?.pause()
         state.flush()
@@ -128,6 +143,8 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         player?.release()
         player = null
+        browser?.release()
+        browser = null
         worker.shutdown()
         super.onDestroy()
     }
@@ -135,61 +152,101 @@ class MainActivity : Activity() {
     @Deprecated("Activity callback")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        if (state.page == Page.PLAYER && browser?.takeIf { it.visibility == View.VISIBLE }?.back() == true) return
         if (state.page == Page.MIX) super.onBackPressed() else console.back()
     }
 
-    internal fun toggleMonitor() {
-        if (!wantMonitor && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+    internal fun toggleInput() {
+        if (!hasMicrophone()) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             return
         }
+        setInputEnabled(!inputArmed)
+        if (!inputEnabled) wantMonitor = false
+        reconcile(retry = true)
+    }
+
+    internal fun toggleMonitor() {
+        if (!hasMicrophone()) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 3)
+            return
+        }
         wantMonitor = !wantMonitor
-        reconcile()
+        if (wantMonitor) setInputEnabled(true)
+        reconcile(retry = true)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != 1) return
-        wantMonitor = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
-        if (wantMonitor) reconcile() else {
-            audioStatus = "MIC PERMISSION REQUIRED"
-            console.invalidate()
+        if (requestCode != 1 && requestCode != 3) return
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            setInputEnabled(true)
+            wantMonitor = requestCode == 3
         }
+        reconcile(retry = true)
+    }
+
+    private fun hasMicrophone() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun setInputEnabled(enabled: Boolean) {
+        inputEnabled = enabled
+        getPreferences(MODE_PRIVATE).edit().putBoolean("input-enabled", enabled).apply()
     }
 
     private fun devicesChanged() {
-        if (wantMonitor) reconcile() else console.invalidate()
+        reconcile()
+        console.invalidate()
     }
 
     internal fun checkFault() {
-        if (monitoring && NativeAudio.fault() != 0) reconcile()
+        if (capturing && NativeAudio.fault() != 0) reconcile(retry = true)
     }
 
-    private fun reconcile() {
-        val ticket = ++revision
-        monitoring = false
-        val start = foreground && wantMonitor
-        val inputs = audioDevices(true)
-        val outputs = audioDevices(false)
-        val input = resolve(inputs, state.inputDevice, false)
-        val output = resolve(outputs, state.outputDevice, true)
-        val available = input != null && output != null
-        audioStatus = when {
-            !start -> "MONITOR OFF"
-            output == null -> "CONNECT HEADPHONES OR USB OUTPUT"
-            input == null -> "WAITING FOR SELECTED INPUT"
-            else -> "OPENING AUDIO"
+    private fun reconcile(retry: Boolean = false) {
+        val allowed = foreground && inputEnabled && hasMicrophone()
+        val input = if (allowed) resolve(audioDevices(true), state.inputDevice, false) else null
+        val output = if (input != null && wantMonitor) resolve(audioDevices(false), state.outputDevice, true) else null
+        val next = input?.let { AudioRoute(it.id, output?.id ?: -1) }
+        if (next == null) {
+            audioStatus = when {
+                foreground && inputEnabled && !hasMicrophone() -> "TAP ENABLE LIVE INPUT"
+                allowed -> "WAITING FOR SELECTED INPUT"
+                else -> "INPUT OFF"
+            }
         }
-        console.invalidate()
+        if (!retry && requestedRoute == next) {
+            console.refresh()
+            return
+        }
+        requestedRoute = next
+        val ticket = ++revision
+        capturing = false
+        monitoring = false
+        if (next != null) audioStatus = "OPENING INPUT"
+        console.refresh()
         worker.execute {
             if (ticket != revision) return@execute
-            NativeAudio.close()
-            val result = if (start && available) NativeAudio.open(input!!.id, output!!.id) else null
+            if (next == null) {
+                NativeAudio.close()
+                return@execute
+            }
+            var result = NativeAudio.open(next.input, next.output)
+            var usingMonitor = next.output >= 0 && result == 0
+            if (result != 0 && next.output >= 0 && ticket == revision) {
+                result = NativeAudio.open(next.input, -1)
+                usingMonitor = false
+            }
             handler.post {
-                if (ticket == revision && result != null) {
-                    monitoring = result == 0
-                    audioStatus = if (monitoring) "LIVE INPUT · ${output!!.productName}" else "AUDIO ROUTE UNAVAILABLE ($result)"
-                    console.invalidate()
+                if (ticket == revision) {
+                    capturing = result == 0
+                    monitoring = capturing && usingMonitor
+                    audioStatus = when {
+                        !capturing -> "INPUT UNAVAILABLE ($result)"
+                        monitoring -> "MONITOR · ${output?.productName}"
+                        wantMonitor -> "LIVE METERS · CHECK WIRED / USB OUTPUT"
+                        else -> "LIVE METERS · ${input?.productName}"
+                    }
+                    console.refresh()
                 }
             }
         }
@@ -227,7 +284,7 @@ class MainActivity : Activity() {
                 val id = if (index == 0) "" else deviceKey(options[index - 1])
                 if (input) state.inputDevice = id else state.outputDevice = id
                 state.changed(false)
-                if (wantMonitor) reconcile()
+                reconcile(retry = true)
                 console.invalidate()
             }.show()
     }
@@ -293,8 +350,26 @@ class MainActivity : Activity() {
         }
     }
 
-    internal fun openYouTube() {
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/"))) }
+    internal fun placeBrowser(bounds: android.graphics.Rect?) {
+        if (bounds == null) {
+            browser?.hideFullscreen()
+            browser?.visibility = View.GONE
+            return
+        }
+        val pane = browser ?: BrowserPane(this, content).also {
+            content.addView(it, FrameLayout.LayoutParams(1, 1))
+            browser = it
+        }
+        val layout = pane.layoutParams as FrameLayout.LayoutParams
+        if (layout.width != bounds.width() || layout.height != bounds.height() ||
+            layout.leftMargin != bounds.left || layout.topMargin != bounds.top) {
+            layout.width = bounds.width()
+            layout.height = bounds.height()
+            layout.leftMargin = bounds.left
+            layout.topMargin = bounds.top
+            pane.layoutParams = layout
+        }
+        pane.visibility = View.VISIBLE
     }
 
     private fun loadMedia(uri: Uri) {

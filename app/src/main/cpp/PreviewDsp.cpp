@@ -14,6 +14,14 @@ constexpr int chunkSize = 64;
 static_assert(std::atomic<float>::is_always_lock_free);
 static_assert(std::atomic<unsigned>::is_always_lock_free);
 
+// Each lane has one callback producer and one UI consumer.
+void publishPeak(std::atomic<float>& meter, float peak) noexcept {
+    auto previous = meter.load(std::memory_order_relaxed);
+    if (peak > previous && !meter.compare_exchange_strong(previous, peak, std::memory_order_relaxed)) {
+        meter.store(peak, std::memory_order_relaxed);
+    }
+}
+
 struct Frame { float left = 0, right = 0; };
 struct Channel {
     arsonplay::dsp::DownwardExpander gate;
@@ -33,18 +41,24 @@ public:
     int start(int inputId, int outputId) {
         stop();
         error.store(AAUDIO_OK);
-        auto result = open(&output, false, outputId, 0, outputCallback);
-        if (result != AAUDIO_OK) return result;
-        const auto rate = AAudioStream_getSampleRate(output);
-        const auto burst = AAudioStream_getFramesPerBurst(output);
-        if (burst > 0) AAudioStream_setBufferSizeInFrames(output, burst * 2);
+        int rate = 0;
+        aaudio_result_t result;
+        if (outputId >= 0) {
+            result = open(&output, false, outputId, 0, outputCallback);
+            if (result != AAUDIO_OK) return result;
+            rate = AAudioStream_getSampleRate(output);
+            const auto burst = AAudioStream_getFramesPerBurst(output);
+            if (burst > 0) AAudioStream_setBufferSizeInFrames(output, burst * 2);
+        }
         result = open(&input, true, inputId, rate, inputCallback);
         if (result != AAUDIO_OK) return failed(result);
-        if (AAudioStream_getSampleRate(input) != rate) return failed(AAUDIO_ERROR_INVALID_RATE);
+        if (output && AAudioStream_getSampleRate(input) != rate) return failed(AAUDIO_ERROR_INVALID_RATE);
         if ((inputId > 0 && AAudioStream_getDeviceId(input) != inputId)
-            || (outputId > 0 && AAudioStream_getDeviceId(output) != outputId)) {
+            || (output && outputId > 0 && AAudioStream_getDeviceId(output) != outputId)) {
             return failed(AAUDIO_ERROR_UNAVAILABLE);
         }
+        captureOnly = output == nullptr;
+        rate = AAudioStream_getSampleRate(input);
         inputChannels = AAudioStream_getChannelCount(input);
         for (auto& channel : channels) {
             channel = Channel{};
@@ -56,8 +70,10 @@ public:
         write.store(0);
         result = AAudioStream_requestStart(input);
         if (result != AAUDIO_OK) return failed(result);
-        result = AAudioStream_requestStart(output);
-        if (result != AAUDIO_OK) return failed(result);
+        if (output) {
+            result = AAudioStream_requestStart(output);
+            if (result != AAUDIO_OK) return failed(result);
+        }
         return AAUDIO_OK;
     }
 
@@ -65,10 +81,12 @@ public:
         close(output);
         close(input);
         for (auto& value : peaks) value.store(0.f);
+        for (auto& value : inputPeaks) value.store(0.f);
         for (auto& value : gateActivity) value.store(0.f);
     }
 
     std::array<std::atomic<float>, (channelCount + 1) * 2> peaks{};
+    std::array<std::atomic<float>, channelCount * 2> inputPeaks{};
     std::array<std::atomic<float>, channelCount * 2> gateActivity{};
     std::atomic<int> error{AAUDIO_OK};
 
@@ -76,6 +94,7 @@ private:
     AAudioStream* input = nullptr;
     AAudioStream* output = nullptr;
     int inputChannels = 2;
+    bool captureOnly = false;
     std::array<Frame, ringSize> ring{};
     std::atomic<unsigned> read{0}, write{0}, version{0};
     std::array<std::atomic<float>, channelCount * controls + 1> parameters{};
@@ -128,6 +147,10 @@ private:
     static aaudio_data_callback_result_t inputCallback(AAudioStream*, void* user, void* buffer, int32_t frames) {
         auto& self = *static_cast<Monitor*>(user);
         const auto* samples = static_cast<const float*>(buffer);
+        if (self.captureOnly) {
+            self.render(nullptr, frames, samples);
+            return AAUDIO_CALLBACK_RESULT_CONTINUE;
+        }
         const auto head = self.write.load(std::memory_order_relaxed);
         const auto tail = self.read.load(std::memory_order_acquire);
         const auto count = std::min(static_cast<unsigned>(frames), ringSize - (head - tail));
@@ -164,12 +187,13 @@ private:
         master = snapshot.back();
     }
 
-    void render(float* outputData, int frames) noexcept {
+    void render(float* outputData, int frames, const float* inputData = nullptr) noexcept {
         readControls();
         auto tail = read.load(std::memory_order_relaxed);
         const auto head = write.load(std::memory_order_acquire);
         if (head - tail > static_cast<unsigned>(frames) * 3u) tail = head - static_cast<unsigned>(frames);
         std::array<float, (channelCount + 1) * 2> peak{};
+        std::array<float, channelCount * 2> inputPeak{};
         std::array<float, channelCount * 2> activity{};
         std::array<Frame, chunkSize> source{};
         std::array<float, chunkSize> sumL{}, sumR{}, l{}, r{};
@@ -178,7 +202,12 @@ private:
         for (int offset = 0; offset < frames; offset += chunkSize) {
             const int count = std::min(chunkSize, frames - offset);
             for (int i = 0; i < count; ++i) {
-                source[i] = tail != head ? ring[tail++ % ringSize] : Frame{};
+                if (inputData) {
+                    const auto* frame = inputData + (offset + i) * inputChannels;
+                    source[i] = {frame[0], frame[inputChannels > 1 ? 1 : 0]};
+                } else {
+                    source[i] = tail != head ? ring[tail++ % ringSize] : Frame{};
+                }
                 sumL[i] = sumR[i] = 0.f;
             }
             for (int c = 0; c < channelCount; ++c) {
@@ -193,7 +222,9 @@ private:
                     if (!std::isfinite(frame.right)) frame.right = 0.f;
                     l[i] = (route == 2 ? frame.right : frame.left) * ch.trim;
                     r[i] = (route == 1 ? frame.left : frame.right) * ch.trim;
-                    activity[c * 2] = std::max({activity[c * 2], std::abs(l[i]), std::abs(r[i])});
+                    inputPeak[c * 2] = std::max(inputPeak[c * 2], std::abs(l[i]));
+                    inputPeak[c * 2 + 1] = std::max(inputPeak[c * 2 + 1], std::abs(r[i]));
+                    activity[c * 2] = std::max(inputPeak[c * 2], inputPeak[c * 2 + 1]);
                 }
                 if (p[4] > .5f) ch.gate.process(l.data(), r.data(), static_cast<unsigned>(count));
                 for (int i = 0; i < count; ++i) {
@@ -214,12 +245,15 @@ private:
                 const float right = sumR[i] * masterGain;
                 peak[channelCount * 2] = std::max(peak[channelCount * 2], std::abs(left));
                 peak[channelCount * 2 + 1] = std::max(peak[channelCount * 2 + 1], std::abs(right));
-                outputData[2 * (offset + i)] = std::clamp(left, -1.f, 1.f);
-                outputData[2 * (offset + i) + 1] = std::clamp(right, -1.f, 1.f);
+                if (outputData) {
+                    outputData[2 * (offset + i)] = std::clamp(left, -1.f, 1.f);
+                    outputData[2 * (offset + i) + 1] = std::clamp(right, -1.f, 1.f);
+                }
             }
         }
-        read.store(tail, std::memory_order_release);
-        for (unsigned i = 0; i < peak.size(); ++i) peaks[i].store(peak[i], std::memory_order_relaxed);
+        if (!inputData) read.store(tail, std::memory_order_release);
+        for (unsigned i = 0; i < peak.size(); ++i) publishPeak(peaks[i], peak[i]);
+        for (unsigned i = 0; i < inputPeak.size(); ++i) publishPeak(inputPeaks[i], inputPeak[i]);
         for (unsigned i = 0; i < activity.size(); ++i) gateActivity[i].store(activity[i], std::memory_order_relaxed);
     }
 };
@@ -241,9 +275,17 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_apply(JNI
     env->GetFloatArrayRegion(array, 0, static_cast<jsize>(copy.size()), copy.data());
     if (!env->ExceptionCheck()) monitor.publish(copy.data());
 }
-extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readPeaks(JNIEnv* env, jobject, jfloatArray array) {
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readPeaks(JNIEnv* env, jobject, jfloatArray array, jboolean preFader) {
     std::array<float, (channelCount + 1) * 2> copy{};
-    for (unsigned i = 0; i < copy.size(); ++i) copy[i] = monitor.peaks[i].load(std::memory_order_relaxed);
+    for (unsigned i = 0; i < copy.size(); ++i) {
+        const auto output = monitor.peaks[i].exchange(0.f, std::memory_order_relaxed);
+        if (i >= monitor.inputPeaks.size()) {
+            copy[i] = output;
+        } else {
+            const auto input = monitor.inputPeaks[i].exchange(0.f, std::memory_order_relaxed);
+            copy[i] = preFader ? input : output;
+        }
+    }
     env->SetFloatArrayRegion(array, 0, static_cast<jsize>(copy.size()), copy.data());
 }
 
