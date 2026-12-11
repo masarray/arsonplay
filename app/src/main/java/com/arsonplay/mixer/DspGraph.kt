@@ -25,6 +25,13 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
     private val previews = Array(2) { Path() }
     private var previewsDirty = true
     private val previewScreenPath = Path()
+    private val previewWetArea = Path()
+    private val previewWetScreenArea = Path()
+    private val previewCompShade = LinearGradient(0f, 194f, 0f, 306f, 0x694693b0, 0x14173440, Shader.TileMode.CLAMP)
+    private val previewSurfaces = arrayOf(
+        LinearGradient(0f, 49f, 0f, 179f, 0xff202c32.toInt(), 0xff0e1519.toInt(), Shader.TileMode.CLAMP),
+        LinearGradient(0f, 188f, 0f, 318f, 0xff202c32.toInt(), 0xff0e1519.toInt(), Shader.TileMode.CLAMP)
+    )
     private val previewTransform = android.graphics.Matrix()
     private val area = Path()
     private val bands = Array(3) { Path() }
@@ -225,6 +232,10 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
                     threshold + (input - threshold) / channel.comp[1] else input
                 point(previews[1], i, x, (-output / 90f).coerceIn(0f, 1f))
             }
+            previewWetArea.set(previews[1])
+            previewWetArea.lineTo(1f, 1f)
+            previewWetArea.lineTo(0f, 1f)
+            previewWetArea.close()
             previewsDirty = false
         }
         val h = hardware
@@ -233,7 +244,17 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         val plotTop = top + 6f
         val height = if (eq) 106f else 112f
         val bottom = plotTop + height
-        h.rect(c, left, top, left + width, top + 130f, 0xff11191d.toInt())
+        h.paint.color = 0xffffffff.toInt()
+        h.paint.shader = previewSurfaces[if (eq) 0 else 1]
+        c.drawRect(left, top, left + width, top + 130f, h.paint)
+        h.paint.shader = null
+        h.line(c, left, top, left + width, top, 0xff3b494e.toInt(), .75f)
+        previewTransform.setScale(end - start, height)
+        previewTransform.postTranslate(start, plotTop)
+        if (!eq && state.channel.compOn) {
+            previewWetArea.transform(previewTransform, previewWetScreenArea)
+            fill(c, previewWetScreenArea, previewCompShade)
+        }
         for (i in 0..6) {
             val y = plotTop + height * i / 6f
             h.line(c, start, y, end, y, if (i == 3) 0xff48585e.toInt() else 0xff2b383e.toInt(), .7f)
@@ -252,9 +273,6 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             }
         }
         // Transform the normalized path without stretching the line width.
-        previewScreenPath.rewind()
-        previewTransform.setScale(end - start, height)
-        previewTransform.postTranslate(start, plotTop)
         previews[if (eq) 0 else 1].transform(previewTransform, previewScreenPath)
         stroke(c, previewScreenPath, if (eq) INK else CYAN, 1.3f)
     }

@@ -607,9 +607,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val rate = if (host.metersLive) NativeAudio.renderRate() else 48000
         graph.setRate(rate.takeIf { it > 0 } ?: 48000)
         graph.drawPreview(c, true, left, 49f, width)
-        graph.drawPreview(c, false, left, 199f, width)
+        graph.drawPreview(c, false, left, 188f, width)
         click(left, 49f, width, 130f) { show(Page.EQ) }
-        click(left, 199f, width, 130f) { show(Page.COMP) }
+        click(left, 188f, width, 130f) { show(Page.COMP) }
 
         key(c, "ROUTING", railX, 48f, rail, 42f, style = "wide") { host.chooseInput(channel) }
         key(c, "PEQ", railX, 98f, rail, 42f, channel.eqOn, "wide") { show(Page.EQ) }
@@ -619,34 +619,71 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         key(c, "FX SENDS", railX, 298f, rail, 42f, style = "wide") { show(Page.CHANNEL_FX) }
 
         val controlsLeft = if (width >= 330f) {
-            art.image(c, "hardware-stereo/mute-${if (channel.mute) "on" else "off"}.png", left, 354f, 42f, 27.75f)
-            art.image(c, "hardware-stereo/solo-${if (channel.solo) "on" else "off"}.png", left + 47f, 354f, 42f, 27.75f)
-            click(left, 349f, 44f, 40f) { channel.mute = !channel.mute; state.changed(); invalidate() }
-            click(left + 46f, 349f, 44f, 40f) { channel.solo = !channel.solo; state.changed(); invalidate() }
+            art.image(c, "hardware-stereo/mute-${if (channel.mute) "on" else "off"}.png", left, 331f, 42f, 27.75f)
+            art.image(c, "hardware-stereo/solo-${if (channel.solo) "on" else "off"}.png", left + 47f, 331f, 42f, 27.75f)
+            click(left, 323f, 44f, 41f) { channel.mute = !channel.mute; state.changed(); invalidate() }
+            click(left + 46f, 323f, 44f, 41f) { channel.solo = !channel.solo; state.changed(); invalidate() }
             left + 108f
         } else left
         val controlWidth = (left + width - controlsLeft) / 2f
-        art.text(c, "TRIM  ${formatDb(channel.trim, true)}", controlsLeft + controlWidth * .5f, 369f,
+        art.text(c, "TRIM  ${formatDb(channel.trim, true)}", controlsLeft + controlWidth * .5f, 346f,
             if (controlWidth < 85f) 8f else 11f, INK)
-        click(controlsLeft, 349f, controlWidth, 40f) { editTrim(channel) }
+        click(controlsLeft, 324f, controlWidth, 40f) { editTrim(channel) }
         val pan = (channel.pan * 100f).roundToInt()
         val balance = when { pan < 0 -> "L${-pan}"; pan > 0 -> "R$pan"; else -> "C" }
-        art.text(c, "PAN  $balance", controlsLeft + controlWidth * 1.5f, 369f, 11f, CYAN)
-        drag(controlsLeft + controlWidth, 349f, controlWidth, 40f) { x, _ ->
-            val panValue = 2f * ((x - controlsLeft - controlWidth) / controlWidth).coerceIn(0f, 1f) - 1f
+        art.text(c, "PAN  $balance", controlsLeft + controlWidth * 1.5f, 337f, 10f, CYAN)
+        val panCenter = controlsLeft + controlWidth * 1.5f
+        val panRadius = min(52f, controlWidth * .42f)
+        val panMark = panCenter + channel.pan * panRadius
+        art.rounded(c, panCenter - panRadius, 352f, panCenter + panRadius, 355f, 1.5f, 0xff34444b.toInt())
+        art.line(c, panCenter, 349f, panCenter, 357f, 0xff65747a.toInt())
+        art.rounded(c, panMark - 2f, 349f, panMark + 2f, 358f, 1.5f, CYAN)
+        drag(controlsLeft + controlWidth, 324f, controlWidth, 40f) { x, _ ->
+            val panValue = ((x - panCenter) / panRadius).coerceIn(-1f, 1f)
             channel.pan = if (kotlin.math.abs(panValue) < .04f) 0f else panValue
             state.changed(); invalidate()
         }
-        if (!paired) key(c, "MAIN", railX, 350f, rail, 39f) { showMain() }
+        if (!paired) key(c, "MAIN", railX, 330f, rail, 34f) { showMain() }
+        drawChannelSelector(c, left)
+    }
+
+    private fun drawChannelSelector(c: Canvas, left: Float) {
+        val width = canvasWidth - left
+        val count = ((width - 52f) / 65f).toInt().coerceIn(2, state.channels.size)
+        val first = state.selected / count * count
+        val last = min(first + count, state.channels.size)
+        val previous = first > 0
+        val next = last < state.channels.size
+        val widthPerTab = (width - if (previous && next) 52f else if (previous || next) 26f else 0f) / count
+        var x = left
+        art.rect(c, left, 365f, canvasWidth, 393f, 0xff0b1013.toInt())
+        fun tab(label: String, size: Float, tone: Tone, active: Boolean, index: Int) {
+            art.rounded(c, x + 1f, 367f, x + size - 1f, 391f, 2f, 0xff172025.toInt())
+            if (active) art.rounded(c, x + 1f, 367f, x + size - 1f, 391f, 2f, art.tint(tone.color, 45))
+            art.line(c, x + 2f, 368f, x + size - 2f, 368f, art.tint(tone.color, if (active) 255 else 115), 1.4f)
+            art.text(c, label, x + size * .5f, 380f, if (size < 60f) 8f else 9f, if (active) INK else LABEL)
+            click(x, 365f, size, 28f) { selectEditChannel(index) }
+            x += size
+        }
+        if (previous) tab("‹", 26f, Tone.GRAPHITE, false, first - 1)
+        for (index in first until last) {
+            val channel = state.channels[index]
+            tab(channel.name.take(if (widthPerTab < 60f) 7 else 10), widthPerTab, channel.tone, index == state.selected, index)
+        }
+        if (next) tab("›", 26f, Tone.GRAPHITE, false, last)
+    }
+
+    private fun selectEditChannel(index: Int) {
+        state.selected = index
+        graph.dirty()
+        state.changed(false)
+        refresh()
     }
 
     private fun chooseEditChannel() {
         AlertDialog.Builder(host).setTitle("Channel Edit")
             .setSingleChoiceItems(state.channels.map { it.name }.toTypedArray(), state.selected) { dialog, index ->
-                state.selected = index
-                graph.dirty()
-                state.changed(false)
-                refresh()
+                selectEditChannel(index)
                 dialog.dismiss()
             }.show()
     }

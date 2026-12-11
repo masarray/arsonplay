@@ -65,6 +65,13 @@ class ChannelEditQualificationTest {
                     tap(833f, 88f)
                     assertTrue(channel.sendMute[4])
                     assertTrue(!channel.mute)
+                    tap(837f, 22f)
+                    assertEquals(Page.EDIT, state.page)
+                    tap(360f, 380f)
+                    assertEquals("ch2", state.channel.id)
+                    tap(480f, 115f)
+                    assertEquals(Page.EQ, state.page)
+                    assertEquals("ch2", state.channel.id)
                 } finally {
                     view.dispose()
                 }
