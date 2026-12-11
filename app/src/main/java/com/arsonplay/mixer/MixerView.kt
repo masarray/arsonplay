@@ -398,7 +398,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         state.main -> "STEREO BUS"
         else -> when (channel.input) {
             "UNASSIGNED" -> "ST · UNASSIGNED"
-            "LOCAL MEDIA" -> "FILE · PCM"
+            "LOCAL MEDIA" -> "MEDIA · PCM"
             else -> channel.input
         }
     }
@@ -617,7 +617,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             if (canvasWidth >= 590f) art.text(c, if (host.browserAudio) "DEVICE AUDIO · OUTSIDE MIXER" else "DEVICE AUDIO MUTED", canvasWidth - 10f, 22f,
                 10f, DIM, Paint.Align.RIGHT)
         } else if (canvasWidth >= 440f) {
-            art.text(c, "FILE → CHANNEL → MAIN", canvasWidth - 10f, 22f, 10f, CYAN, Paint.Align.RIGHT)
+            art.text(c, "AUDIO → CHANNEL → MAIN", canvasWidth - 10f, 22f, 10f, CYAN, Paint.Align.RIGHT)
         }
         val channel = if (browserSelected) state.channel
             else state.channels.firstOrNull { it.input == "LOCAL MEDIA" } ?: state.channel
@@ -633,13 +633,18 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val width = right - left
         art.rounded(c, left, 45f, right, 391f, 4f, 0xff0a1013.toInt())
         if (!browserSelected) {
-            art.text(c, host.mediaName.ifBlank { "Choose a local audio file" }.take(44),
+            art.text(c, host.mediaName.ifBlank { "Choose a file or audio link" }.take(44),
                 (left + right) * .5f, 151f, 14f, CYAN)
             art.text(c, host.mediaStatus.ifBlank { "${channel.name} · PCM TO MAIN" },
                 (left + right) * .5f, 180f, 10f, LABEL)
-            val buttonWidth = min(132f, width * .42f)
-            key(c, "OPEN FILE", left + width * .5f - buttonWidth - 4f, 202f, buttonWidth, 42f, style = "wide") { host.chooseMedia() }
-            key(c, if (host.mediaPlaying) "PAUSE" else "PLAY", left + width * .5f + 4f, 202f, buttonWidth, 42f,
+            val buttonWidth = min(120f, (width - 24f) / 3f)
+            val first = (left + right - 3f * buttonWidth - 12f) * .5f
+            key(c, "OPEN FILE", first, 202f, buttonWidth, 42f, style = "wide") { host.chooseMedia() }
+            key(c, "OPEN LINK", first + buttonWidth + 6f, 202f, buttonWidth, 42f, style = "wide") {
+                host.chooseAudioLink()
+            }
+            val transport = if (host.mediaLoading) "CANCEL" else if (host.mediaPlaying) "PAUSE" else "PLAY"
+            key(c, transport, first + 2f * (buttonWidth + 6f), 202f, buttonWidth, 42f,
                 host.mediaPlaying, "wide") { host.toggleMedia() }
         }
     }
