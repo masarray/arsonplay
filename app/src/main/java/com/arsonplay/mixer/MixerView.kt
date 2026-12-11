@@ -433,9 +433,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun horizontal(c: Canvas, label: String, x: Float, y: Float, width: Float, value: Float,
-        min: Float, max: Float, unit: String, set: (Float) -> Unit) {
-        val displayValue = if (unit == "%") (value * 100).toInt() else value.toInt()
-        art.text(c, "$label   $displayValue$unit", x + width * .5f, y + 7f, 10f, LABEL)
+        min: Float, max: Float, display: String, set: (Float) -> Unit) {
+        val labelSize = if (width < 90f) 7f else 10f
+        art.text(c, "$label  $display", x + width * .5f, y + 7f, labelSize, LABEL)
         val start = x + 9f
         val end = x + width - 9f
         val center = start + (end - start) * ((value - min) / (max - min)).coerceIn(0f, 1f)
