@@ -35,6 +35,10 @@ internal object NativeAudio {
     external fun readPeaks(peaks: FloatArray, preFader: Boolean)
     external fun readMainDynamics(values: FloatArray)
     external fun readGateActivity(channel: Int, peaks: FloatArray)
+    external fun setRtaTarget(token: Int)
+    external fun readRta(token: Int, values: FloatArray): Boolean
+    external fun renderRate(): Int
+    external fun channelReduction(channel: Int): Float
     external fun fault(): Int
     external fun outputDeviceId(): Int
     external fun inputDeviceId(): Int
@@ -220,6 +224,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        console.dispose()
         player.close()
         browser?.release()
         browser = null

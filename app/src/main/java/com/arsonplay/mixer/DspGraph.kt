@@ -9,7 +9,6 @@ import android.graphics.Shader
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.log10
@@ -49,6 +48,28 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
     private val gatePost = FloatArray(100)
     private var gateWrite = 0
     private var gateChannel = -1
+    private var rate = 48000
+    private val spectrum = FloatArray(96) { -120f }
+    private var spectrumReady = false
+    private val reduction = FloatArray(100)
+    private var reductionWrite = 0
+
+    fun setRate(value: Int): Boolean {
+        val next = value.coerceIn(8000,384000)
+        if (rate == next) return false
+        rate = next; dirty(); clearSpectrum(); return true
+    }
+    fun clearSpectrum() { spectrumReady = false; spectrum.fill(-120f) }
+    fun setSpectrum(values: FloatArray) {
+        for(i in spectrum.indices) spectrum[i] = if (spectrumReady) max(values[i],spectrum[i]-4f) else values[i]
+        spectrumReady = true
+    }
+    fun resetHistory() { gateChannel = -1; gatePre.fill(0f); gatePost.fill(0f); reduction.fill(0f); reductionWrite = 0 }
+    fun sampleReduction(live: Boolean, db: Float) {
+        if (!live) { reduction.fill(0f); reductionWrite = 0; return }
+        reduction[reductionWrite] = db.coerceIn(0f,24f)
+        reductionWrite = (reductionWrite+1)%reduction.size
+    }
 
     fun sampleGate(live: Boolean) {
         if (!live || gateChannel != state.selected) {
@@ -120,7 +141,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         return true
     }
 
-    fun draw(c: Canvas, width: Float, page: Page, time: Long, demo: Boolean, live: Boolean, mainGr: Float = 0f) {
+    fun draw(c: Canvas, width: Float, page: Page, live: Boolean, gr: Float = 0f) {
         val eq = page == Page.EQ
         val isGate = page == Page.GATE
         if (width != lastWidth || page != lastPage) {
@@ -148,20 +169,20 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         h.rounded(c, touchBounds.left, touchBounds.top, touchBounds.right, touchBounds.bottom, 2f, 0xff36474f.toInt())
         h.rounded(c, touchBounds.left + .8f, touchBounds.top + .8f, touchBounds.right - .8f,
             touchBounds.bottom - .8f, 1.6f, 0xff111a1e.toInt())
-        h.text(c, if (eq) (if (demo && state.channel.rta) "RTA PRE · DEMO" else "PEQ · RESPONSE")
+        h.text(c, if (eq) (if (state.channel.rta && live && spectrumReady) "RTA PRE · LIVE" else "PEQ · RESPONSE")
             else "OUT dBFS", if (eq) 36f else 10f, 57f, 7.6f, DIM, Paint.Align.LEFT)
         c.save()
         c.clipRect(plot.left - .5f, plot.top - .5f, plot.right + .5f, plot.bottom + .5f)
         if (eq) {
-            if (demo && state.channel.rta) drawSpectrum(c, time)
+            if (live && state.channel.rta && spectrumReady) drawSpectrum(c)
             for (i in 0..2) {
                 fill(c, bands[i], shade[i])
                 stroke(c, bands[i], h.tint(state.channel.bands[i].tone.color, 110), .65f)
             }
         } else {
             fill(c, area, shade[0])
-            if (isGate && (demo || live)) drawGateHistory(c, time, live)
-            if (!isGate && demo) drawGainHistory(c, time)
+            if (isGate && live) drawGateHistory(c)
+            if (!isGate && live) drawGainHistory(c)
         }
         drawGrid(c, eq, isGate)
         if (!eq) {
@@ -179,7 +200,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             val label = if (eq) bandLabels[i] else if (i == 0) "T" else if (isGate) "D" else "R"
             h.handle(c, handleX[i], handleY[i], color, label, active || i == dragIndex, i == dragIndex)
         }
-        drawLabels(c, eq, isGate, demo, live, mainGr)
+        drawLabels(c, eq, isGate, live, gr)
     }
 
     private fun updateEq() {
@@ -192,7 +213,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             val x = toX(xPositions[i])
             var total = 0f
             for (j in 0..2) {
-                val amplitude = if (channel.eqOn) coefficients[j].dbAt(frequencies[i]) else 0f
+                val amplitude = if (channel.eqOn) coefficients[j].dbAt(frequencies[i],rate) else 0f
                 val y = toY(amplitude, -18f, 18f)
                 point(bands[j], i, x, y)
                 total += amplitude
@@ -264,12 +285,15 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         }
     }
 
-    private fun drawLabels(c: Canvas, eq: Boolean, gate: Boolean, demo: Boolean, live: Boolean, mainGr: Float) {
+    private fun drawLabels(c: Canvas, eq: Boolean, gate: Boolean, live: Boolean, gr: Float) {
         val h = hardware
         if (eq) {
             for (i in freqTicks.indices) h.text(c, freqLabels[i], frequencyX(freqTicks[i]), 339f, 7.5f, LABEL)
             for (i in eqTicks.indices) h.text(c, eqTicks[i], 20f, plot.top + plot.height() * i / 6f,
                 8f, LABEL, Paint.Align.RIGHT)
+            if (live && state.channel.rta && spectrumReady) {
+                for (i in 0..3) h.text(c, rtaLabels[i], plot.right + 4f, plot.top + plot.height()*i/3f, 7f, DIM, Paint.Align.LEFT)
+            }
             val band = state.channel.bands[state.band]
             h.text(c, "BAND ${state.band + 1}   ${band.hz.toInt()} Hz    ${"%.1f".format(java.util.Locale.US, band.db)} dB    Q ${"%.1f".format(java.util.Locale.US, band.q)}",
                 15f, 370f, if (touchBounds.width() < 300) 7f else 12f, CYAN, Paint.Align.LEFT)
@@ -284,57 +308,43 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             val ratio = state.channel.comp[1]
             val name = if (gate) "EXPANDER · 3:1" else "TRANSFER · ${"%.1f".format(java.util.Locale.US, ratio)}:1 · PRE MAKEUP"
             h.text(c, name, 88f, 61f, if (plot.width() < 250) 6.8f else 9f, LABEL, Paint.Align.LEFT, 600)
-            val status = if (demo) if (gate) "PRE / POST · DEMO" else "GR · DEMO 6s"
-                else if (gate && live) "PRE / POST · LIVE" else if (state.editingMain) "GR ${"%.1f".format(java.util.Locale.US, mainGr)} dB" else "TRANSFER"
+            val status = if (gate && live) "PRE / POST · LIVE" else if (!gate && live) "GR ${"%.1f".format(java.util.Locale.US, gr)} dB" else "TRANSFER"
             h.text(c, status, touchBounds.right - 10f, 61f, if (plot.width() < 250) 6.8f else 9f,
                 if (gate) Tone.GREEN.color else Tone.GOLD.color, Paint.Align.RIGHT)
         }
     }
 
-    private fun drawSpectrum(c: Canvas, time: Long) {
+    private fun drawSpectrum(c: Canvas) {
         telemetry.rewind()
-        val phase = time / 1750.0
-        for (i in 0 until 96) {
-            val k = i / 95.0
-            val hill = exp(-((k - .41) * 3.9).pow(2.0))
-            val ripple = sin(k * 67 + phase) * .05 + cos(k * 143 - phase * 1.3) * .027
-            val y = plot.bottom - plot.height() * (.18 + hill * .31 + ripple).toFloat()
-            point(telemetry, i, toX(k.toFloat()), y)
+        for (i in spectrum.indices) {
+            val y = plot.bottom - plot.height() * ((spectrum[i]+90f)/90f).coerceIn(0f,1f)
+            point(telemetry,i,toX(i.toFloat()/spectrum.lastIndex),y)
         }
         secondary.set(telemetry)
-        secondary.lineTo(plot.right, plot.bottom)
-        secondary.lineTo(plot.left, plot.bottom)
-        secondary.close()
-        fill(c, secondary, telemetryShade)
-        stroke(c, telemetry, 0x81538a9d.toInt(), .8f)
+        secondary.lineTo(plot.right,plot.bottom); secondary.lineTo(plot.left,plot.bottom); secondary.close()
+        fill(c,secondary,telemetryShade); stroke(c,telemetry,0xff538a9d.toInt(),.8f)
     }
 
-    private fun drawGateHistory(c: Canvas, time: Long, live: Boolean) {
+    private fun drawGateHistory(c: Canvas) {
         val extent = min(58f, plot.height() * .21f)
-        telemetry.rewind()
-        secondary.rewind()
-        val step = plot.width() / 100f
-        for (i in 0 until 100) {
-            val index = (gateWrite + i) % gatePre.size
-            val phase = (time / 50.0 - (99 - i)) * .071
-            val pre = extent * if (live) gatePre[index] else abs(sin(phase) * cos(phase * 2.49)).toFloat()
-            val post = if (live) extent * gatePost[index] else pre * if (pre / extent > .5f) .84f else .28f
-            val x = plot.left + i * step
-            telemetry.addRect(x, plot.bottom - pre, x + step * .8f, plot.bottom, Path.Direction.CW)
-            secondary.addRect(x, plot.bottom - post, x + step * .62f, plot.bottom, Path.Direction.CW)
+        telemetry.rewind(); secondary.rewind()
+        val step = plot.width() / gatePre.size
+        for(i in gatePre.indices) {
+            val index = (gateWrite+i)%gatePre.size
+            val x = plot.left+i*step
+            telemetry.addRect(x,plot.bottom-extent*gatePre[index],x+step*.8f,plot.bottom,Path.Direction.CW)
+            secondary.addRect(x,plot.bottom-extent*gatePost[index],x+step*.62f,plot.bottom,Path.Direction.CW)
         }
-        fill(c, telemetry, preShade)
-        fill(c, secondary, postShade)
+        fill(c,telemetry,preShade);fill(c,secondary,postShade)
     }
 
-    private fun drawGainHistory(c: Canvas, time: Long) {
+    private fun drawGainHistory(c: Canvas) {
         telemetry.rewind()
-        for (i in 0 until 180) {
-            val phase = (time / 33.0 - (179 - i)) * .098
-            val amount = max(0.0, sin(phase) + .27 * sin(phase * 1.7)) * .56
-            point(telemetry, i, toX(i / 179f), plot.top + plot.height() * amount.toFloat())
+        for(i in reduction.indices) {
+            val db = reduction[(reductionWrite+i)%reduction.size]
+            point(telemetry,i,toX(i.toFloat()/reduction.lastIndex),plot.top+min(58f,plot.height()*.21f)*db/24f)
         }
-        stroke(c, telemetry, 0x887c544d.toInt(), 1f)
+        stroke(c,telemetry,0xffd28b60.toInt(),1f)
     }
 
     private fun point(path: Path, index: Int, x: Float, y: Float) {
@@ -364,8 +374,8 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         plot.bottom - plot.height() * ((value - low) / (high - low)).coerceIn(0f, 1f)
 
     private data class Peaking(val b0: Double, val b1: Double, val b2: Double, val a0: Double, val a1: Double, val a2: Double) {
-        fun dbAt(hz: Double): Float {
-            val w = 2 * PI * hz / 48000
+        fun dbAt(hz: Double, rate: Int): Float {
+            val w = 2 * PI * min(hz,rate*.475) / rate
             val nReal = b0 + b1 * cos(w) + b2 * cos(2 * w)
             val nImag = -b1 * sin(w) - b2 * sin(2 * w)
             val dReal = a0 + a1 * cos(w) + a2 * cos(2 * w)
@@ -376,7 +386,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
 
     private fun coefficients(hz: Double, gain: Double, q: Double): Peaking {
         val a = 10.0.pow(gain / 40)
-        val w = 2 * PI * hz / 48000
+        val w = 2 * PI * min(hz,rate*.475) / rate
         val alpha = sin(w) / (2 * q)
         val b = -2 * cos(w)
         return Peaking(1 + alpha * a, b, 1 - alpha * a, 1 + alpha / a, b, 1 - alpha / a)
@@ -388,6 +398,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         val bandLabels = arrayOf("1", "2", "3")
         val freqTicks = floatArrayOf(20f, 50f, 100f, 200f, 500f, 1000f, 2000f, 5000f, 10000f, 20000f)
         val freqLabels = arrayOf("20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k")
+        val rtaLabels = arrayOf("0","−30","−60","−90")
         val eqTicks = arrayOf("18", "12", "6", "0", "−6", "−12", "−18")
         val gateTicks = arrayOf("−100", "−80", "−60", "−40", "−20", "0")
         val compTicks = arrayOf("−90", "−75", "−60", "−45", "−30", "−15", "0")

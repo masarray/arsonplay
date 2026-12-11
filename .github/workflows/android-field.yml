@@ -53,6 +53,8 @@ jobs:
           ! grep -E 'SonKuInsert|SonKuSpatialCore|sonKu\.process|sonKu\.prepare' app/src/main/cpp/PreviewDsp.cpp
           g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic native/tests/MainBusEffectsTest.cpp -o "$RUNNER_TEMP/arsonplay-main-bus-test"
           "$RUNNER_TEMP/arsonplay-main-bus-test"
+          g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic native/tests/RtaTapTest.cpp -o "$RUNNER_TEMP/arsonplay-rta-test"
+          "$RUNNER_TEMP/arsonplay-rta-test"
           ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - name: Stage signed exact-source artifact
         id: field
