@@ -32,6 +32,11 @@ internal fun defaultBands() = arrayOf(
 )
 
 internal class Channel(val id: String, val originalName: String, val tone: Tone, val initialLevel: Float, val defaultInput: String) {
+    val nativeId: Int = when (id) {
+        "media-reserve" -> 100
+        "main" -> 101
+        else -> id.removePrefix("ch").toInt()
+    }
     var name = originalName
     var input = defaultInput
     var level = initialLevel

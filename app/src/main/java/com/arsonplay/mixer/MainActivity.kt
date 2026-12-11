@@ -35,6 +35,10 @@ internal object NativeAudio {
     external fun apply(parameters: FloatArray): Boolean
     external fun applyChanges(changes: FloatArray, count: Int): Boolean
     external fun readAcceptedControls(parameters: FloatArray)
+    external fun submitSession(values: FloatArray): Boolean
+    external fun submitSessionChanges(changes: FloatArray, count: Int): Boolean
+    external fun readSession(values: FloatArray)
+    external fun readSessionOwners(ids: IntArray)
     external fun readPeaks(peaks: FloatArray, preFader: Boolean)
     external fun readMainDynamics(values: FloatArray)
     external fun readGateActivity(channel: Int, peaks: FloatArray)
@@ -61,7 +65,8 @@ class MainActivity : Activity() {
         private set
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
-    private val parameters = FloatArray(13 * 26 + 20)
+    private val parameters = FloatArray(MixerControlDispatch.SIZE)
+    private val sourceOwners = intArrayOf(100, 0, 100)
     private val controlDispatch = MixerControlDispatch(parameters.size)
     private var foreground = false
     private var wantMonitor = false
@@ -95,9 +100,9 @@ class MainActivity : Activity() {
         if (!webMuteAvailable || returnSelected) return
         selectWebAudio(if (browserAudio) WebAudio.Silent else WebAudio.Auto)
     }
-    internal val mediaChannel get() = state.channels.dropLast(1).firstOrNull { it.input == "LOCAL MEDIA" } ?: state.mediaReserve
+    internal val mediaChannel get() = state.channels.firstOrNull { it.nativeId == sourceOwners[0] } ?: state.mediaReserve
     internal val returnSelected get() = webAudio == WebAudio.UsbReturn
-    internal val returnChannel get() = state.channels.firstOrNull { it.input == Channel.playerReturn }
+    internal val returnChannel get() = state.channels.firstOrNull { it.nativeId == sourceOwners[1] }
     private var returnSignal = false
     private var returnAssigned = false
     internal val returnReady get() = appliedRoute?.returnInput == true && capturing
@@ -177,8 +182,8 @@ class MainActivity : Activity() {
             insets
         }
         state.onChange = {
-            if (returnSelected && (returnChannel != null) != returnAssigned) reconcile()
             applyState()
+            if (returnSelected && (returnChannel != null) != returnAssigned) reconcile()
         }
         applyState()
         getPreferences(MODE_PRIVATE).getString("media-uri", null)?.let {
@@ -581,9 +586,8 @@ class MainActivity : Activity() {
     private fun selectMediaChannel(): Boolean {
         // Use existing explicit assignment, otherwise a free ordinary channel.
         // Reserved MEDIA remains available when all 12 are occupied.
-        val slot = mediaSlot(state.channels.map { it.input },
-            state.channels.map { !it.mute && it.level > -60f }, state.channels.lastIndex)
-        val channel = state.channels[slot]
+        applyState()
+        val channel = state.channels.firstOrNull { it.nativeId == sourceOwners[2] } ?: state.mediaReserve
         if (channel !== state.mediaReserve && channel.input == "UNASSIGNED") {
             channel.input = "LOCAL MEDIA"
             state.changed()
@@ -742,25 +746,15 @@ class MainActivity : Activity() {
     }
 
     private fun applyState() {
-        val selectedReturn = if (returnSignal) returnChannel else null
-        val selectedMedia = mediaChannel
-        fun route(channel: Channel): Int = if (channel.input == "LOCAL MEDIA" && channel !== selectedMedia) 0
-            else playerRoute(Channel.inputs.indexOf(channel.input), selectedReturn != null, channel === selectedReturn)
-        val soloed = state.channels.any { channel ->
-            channel.solo && when (route(channel)) {
-                4 -> mediaPlaying
-                5 -> returnReady
-                in 1..3 -> capturing && (monitoring || !mediaPlaying)
-                else -> false
-            }
-        }
         state.channels.forEachIndexed { index, channel ->
-            val i = index * 26
-            parameters[i] = route(channel).toFloat()
-            parameters[i + 1] = 10f.pow(channel.trim / 20f)
-            val gain = if (channel.mute || (soloed && !channel.solo)) 0f else amplitude(channel.level)
-            parameters[i + 2] = gain * (1f - channel.pan.coerceAtLeast(0f))
-            parameters[i + 3] = gain * (1f + channel.pan.coerceAtMost(0f))
+            val i = index * MixerControlDispatch.STRIDE
+            parameters[i] = Channel.inputs.indexOf(channel.input).coerceAtLeast(0).toFloat()
+            parameters[i + 1] = channel.trim
+            parameters[i + 2] = channel.level
+            parameters[i + 3] = channel.pan
+            parameters[i + 26] = channel.nativeId.toFloat()
+            parameters[i + 27] = if (channel.mute) 1f else 0f
+            parameters[i + 28] = if (channel.solo) 1f else 0f
             parameters[i + 4] = if (channel.gateOn) 1f else 0f
             channel.gate.copyInto(parameters, i + 5)
             parameters[i + 10] = if (channel.eqOn) 1f else 0f
@@ -773,9 +767,9 @@ class MainActivity : Activity() {
             parameters[i + 20] = if (channel.compOn) 1f else 0f
             channel.comp.copyInto(parameters, i + 21)
         }
-        val base = 13 * 26
+        val base = MixerControlDispatch.MAIN
         val main = state.main
-        parameters[base] = if (main.mute) 0f else amplitude(main.level)
+        parameters[base] = main.level
         parameters[base + 1] = if (main.eqOn) 1f else 0f
         main.bands.forEachIndexed { i, b ->
             parameters[base + 2 + i * 3] = b.hz
@@ -787,9 +781,13 @@ class MainActivity : Activity() {
         parameters[base + 17] = if (state.limiterOn) 1f else 0f
         parameters[base + 18] = state.limiterCeiling
         parameters[base + 19] = state.limiterRelease
-        controlDispatch.publish(parameters)
+        parameters[base + 20] = if (returnSignal) 1f else 0f
+        parameters[base + 21] = if (capturing) 1f else 0f
+        parameters[base + 22] = if (monitoring) 1f else 0f
+        parameters[base + 23] = if (mediaPlaying) 1f else 0f
+        parameters[base + 24] = if (main.mute) 1f else 0f
+        if (controlDispatch.publish(parameters)) NativeAudio.readSessionOwners(sourceOwners)
         NativeAudio.setSonKuEnabled(state.sonKuOn)
     }
 
-    private fun amplitude(db: Float) = if (db <= -60f) 0f else 10f.pow(db / 20f)
 }

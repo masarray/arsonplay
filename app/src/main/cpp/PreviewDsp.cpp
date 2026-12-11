@@ -11,7 +11,7 @@
 #include "ChannelEffects.h"
 #include "MainBusEffects.h"
 #include "RtaTap.h"
-#include "../../../../native/core/AcceptedControls.h"
+#include "../../../../native/core/MixerSession.h"
 
 namespace {
 constexpr int channelCount = 13;
@@ -44,8 +44,12 @@ struct Channel {
 class Monitor {
 public:
     using Controls = arsonplay::core::AcceptedControls<parameterCount>;
-    bool publish(const Controls::Snapshot& values) noexcept { return accepted.replace(values); }
-    bool patch(const Controls::Change* values, unsigned count) noexcept { return accepted.patch(values,count); }
+    using Session = arsonplay::core::MixerSession;
+    bool publish(const Controls::Snapshot& values) noexcept { if(!accepted.replace(values))return false;session.invalidateProjection();return true; }
+    bool patch(const Controls::Change* values, unsigned count) noexcept { if(!accepted.patch(values,count))return false;session.invalidateProjection();return true; }
+    bool submit(const Session::Intent& values) noexcept {return session.replace(values);}
+    bool submitChanges(const Session::Change* values,unsigned count) noexcept {return session.patch(values,count);}
+    const Session& acceptedSession() const noexcept {return session;}
     void readAccepted(Controls::Snapshot& values) const noexcept { accepted.readAccepted(values); }
 
     int start(int inputId, int outputId, bool monitorMic, bool returnInput) {
@@ -164,6 +168,7 @@ private:
     std::array<Frame, ringSize> ring{};
     std::atomic<unsigned> read{0}, write{0};
     Controls accepted;
+    Session session{accepted};
     std::array<Channel, channelCount> channels{};
     unsigned seenVersion = ~0u;
     arsonplay::dsp::MainBusEffects mainBus;
@@ -476,6 +481,36 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readAccep
     monitor.readAccepted(copy);
     env->SetFloatArrayRegion(array,0,parameterCount,copy.data());
 }
+extern "C" JNIEXPORT jboolean JNICALL Java_com_arsonplay_mixer_NativeAudio_submitSession(JNIEnv* env,jobject,jfloatArray array) {
+    Monitor::Session::Intent in{};
+    if(!array||env->GetArrayLength(array)!=static_cast<jsize>(in.size()))return JNI_FALSE;
+    env->GetFloatArrayRegion(array,0,in.size(),in.data());
+    return !env->ExceptionCheck()&&monitor.submit(in);
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_com_arsonplay_mixer_NativeAudio_submitSessionChanges(JNIEnv* env,jobject,jfloatArray array,jint count) {
+    constexpr auto size=Monitor::Session::count;
+    if(!array||count<0||static_cast<unsigned>(count)>size||env->GetArrayLength(array)<count*2)return JNI_FALSE;
+    std::array<float,size*2> raw{};
+    std::array<Monitor::Session::Change,size> changes{};
+    env->GetFloatArrayRegion(array,0,count*2,raw.data());
+    if(env->ExceptionCheck())return JNI_FALSE;
+    for(int i=0;i<count;++i){
+        const float index=raw[i*2];
+        if(!std::isfinite(index)||index<0||index>=size||std::floor(index)!=index)return JNI_FALSE;
+        changes[i]={static_cast<unsigned>(index),raw[i*2+1]};
+    }
+    return monitor.submitChanges(changes.data(),static_cast<unsigned>(count));
+}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readSession(JNIEnv* env,jobject,jfloatArray array) {
+    const auto& in=monitor.acceptedSession().accepted();
+    if(array&&env->GetArrayLength(array)==static_cast<jsize>(in.size()))env->SetFloatArrayRegion(array,0,in.size(),in.data());
+}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readSessionOwners(JNIEnv* env,jobject,jintArray array) {
+    const auto& graph=monitor.acceptedSession().graph();
+    const jint ids[]={static_cast<jint>(graph.player),static_cast<jint>(graph.usbReturn),static_cast<jint>(graph.firstSound)};
+    if(array&&env->GetArrayLength(array)==3)env->SetIntArrayRegion(array,0,3,ids);
+}
+
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readMainDynamics(JNIEnv* env,jobject,jfloatArray array) {
     const float values[]={monitor.mainCompGr.load(std::memory_order_relaxed),monitor.mainLimiterGain.load(std::memory_order_relaxed)};
     env->SetFloatArrayRegion(array,0,2,values);
