@@ -28,6 +28,11 @@ internal object NativeAudio {
     external fun setMediaPlaying(enabled: Boolean)
     external fun resetMedia()
     external fun pendingMedia(): Int
+    external fun setBrowserPlaying(enabled:Boolean)
+    external fun resetBrowser()
+    external fun pendingBrowser():Int
+    external fun pushBrowser(buffer:java.nio.ByteBuffer,offset:Int,frames:Int,rate:Int):Int
+    external fun readSendPeaks(values:FloatArray)
     external fun consumedMediaFrames(): Long
     external fun pushMedia(buffer: java.nio.ByteBuffer, offset: Int, frames: Int, rate: Int): Int
     external fun close()
@@ -87,6 +92,9 @@ class MainActivity : Activity() {
         private set
     @Volatile private var revision = 0
     private lateinit var player: LocalPcmPlayer
+    private lateinit var browserPlayer: LocalPcmPlayer
+    internal val browserChannel get() = state.channels.firstOrNull { it.nativeId == sourceOwners[3] } ?: state.browserReserve
+    private val browserPlaying get() = browserPlayer.playing
     private enum class WebAudio { Auto, Silent, UsbReturn }
     private var webAudio = WebAudio.Auto
     internal val browserAudio get() = WebPlaybackPolicy.directAudible(webAudio == WebAudio.Silent, returnReady)
@@ -106,8 +114,8 @@ class MainActivity : Activity() {
     private var returnAssigned = false
     internal val returnReady get() = WebPlaybackPolicy.returnReady(appliedRoute?.returnInput == true, capturing, actualOutputId)
     internal val webStatus get() = if (browserOwnsMedia) {
-        if (player.error != null) "BROWSER AUDIO · ERROR" else if (mediaLoading) "BROWSER AUDIO · LOADING"
-        else if (mediaPlaying && !mediaOutput) "BROWSER AUDIO · WAITING OUTPUT"
+        if (browserPlayer.error != null) "BROWSER AUDIO · ERROR" else if (browserPlayer.loading) "BROWSER AUDIO · LOADING"
+        else if (browserPlaying && !mediaOutput) "BROWSER AUDIO · WAITING OUTPUT"
         else "BROWSER PCM → MAIN"
     } else when (webAudio) {
         WebAudio.Silent -> "WEB MUTED"
@@ -145,7 +153,7 @@ class MainActivity : Activity() {
     internal val mediaPlaying: Boolean get() = player.playing
     // Keep a render consumer available during source replacement/download so
     // a previously full playback queue can acknowledge its decoder-side reset.
-    private val wantsMediaOutput get() = mediaPlaying
+    private val wantsMediaOutput get() = mediaPlaying || browserPlaying
     private var mediaUri: Uri? = null
     private var browserMediaUri: Uri? = null
     private var browserMediaName = ""
@@ -168,11 +176,8 @@ class MainActivity : Activity() {
         volumeControlStream = AudioManager.STREAM_MUSIC
         readDeviceVolume()
         console = MixerView(this, state)
-        player = LocalPcmPlayer(this) {
-            updateBrowserMediaStatus()
-            reconcile()
-            console.refresh()
-        }
+        player = LocalPcmPlayer(this) { reconcile(); console.refresh() }
+        browserPlayer = LocalPcmPlayer(this, browser = true) { updateBrowserMediaStatus(); reconcile(); console.refresh() }
         inputEnabled = getPreferences(MODE_PRIVATE).getBoolean("input-enabled", true)
         content = FrameLayout(this)
         content.addView(console)
@@ -237,6 +242,7 @@ class MainActivity : Activity() {
         console.stopFrames()
         browser?.pause()
         player.pause()
+        browserPlayer.pause()
         reconcile()
         state.flush()
         super.onStop()
@@ -245,6 +251,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         console.dispose()
         player.close()
+        browserPlayer.close()
         browser?.release()
         browser = null
         worker.shutdown()
@@ -482,6 +489,7 @@ class MainActivity : Activity() {
     }
 
     internal fun chooseInput(channel: Channel) {
+        if (channel === state.browserReserve) { console.showBrowser(); return }
         if (channel === state.mediaReserve) {
             AlertDialog.Builder(this).setTitle("MEDIA reserve")
                 .setItems(arrayOf("Open audio file", "Open audio link")) { _, i ->
@@ -494,7 +502,7 @@ class MainActivity : Activity() {
                 dialog.dismiss()
                 val source = Channel.inputs[index]
                 val previous = when(source) {
-                    "LOCAL MEDIA", Channel.playerReturn -> state.channels.dropLast(1).filter { it !== channel && it.input == source }
+                    "LOCAL MEDIA", Channel.playerReturn, "BROWSER PCM" -> state.channels.take(12).filter { it !== channel && it.input == source }
                     else -> emptyList()
                 }
                 fun assign() {
@@ -565,11 +573,6 @@ class MainActivity : Activity() {
     }
 
     private fun openMedia(uri: Uri, label: String, remember: Boolean) {
-        if (browserOwnsMedia) {
-            webPlaybackSelected = false
-            syncBrowserAudio()
-            browser?.leaveMedia()
-        }
         if (!selectMediaChannel()) return
         mediaUri = uri
         mediaName = label
@@ -599,7 +602,6 @@ class MainActivity : Activity() {
     }
 
     internal fun switchToWeb() {
-        if (mediaPlaying) player.pause()
         webPlaybackSelected = true
         syncBrowserAudio()
     }
@@ -607,39 +609,37 @@ class MainActivity : Activity() {
     internal fun switchToFile() {
         webPlaybackSelected = false
         syncBrowserAudio()
-        browser?.leaveMedia()
     }
 
     private fun openBrowserMedia(url: String) {
         if (!BrowserAddress.isDirectAudio(url)) return
-        // BrowserPane already released the renderer. The existing single
-        // media decoder/queue is reused, not a second audio output.
+        // Independent browser decoder/queue, same MAIN render owner.
         browserMediaUri = Uri.parse(url)
         browserMediaName = browserMediaUri?.lastPathSegment.orEmpty().take(100)
         webPlaybackSelected = true
         webAudio = WebAudio.Auto
-        selectMediaChannel()
-        player.play(requireNotNull(browserMediaUri), replace = true, audioOnly = true)
+        applyState()
+        browserPlayer.play(requireNotNull(browserMediaUri), replace = true, audioOnly = true)
     }
 
     private fun leaveBrowserMedia() {
         browserMediaUri = null
         browserMediaName = ""
-        player.stop()
+        browserPlayer.stop()
         syncBrowserAudio()
         reconcile()
     }
 
     private fun toggleBrowserMedia() {
         val uri = browserMediaUri ?: return
-        if (mediaPlaying) player.pause()
-        else player.play(uri, audioOnly = true)
+        if (browserPlaying) browserPlayer.pause()
+        else browserPlayer.play(uri, audioOnly = true)
     }
 
     private fun updateBrowserMediaStatus() {
         if (!browserOwnsMedia) return
-        browser?.updateMediaStatus(player.error ?: if (mediaLoading) "Downloading $browserMediaName"
-            else browserMediaName, mediaPlaying)
+        browser?.updateMediaStatus(browserPlayer.error ?: if (browserPlayer.loading) "Downloading $browserMediaName"
+            else browserMediaName, browserPlaying)
     }
 
     internal fun readDeviceVolume(): Boolean {
@@ -693,10 +693,10 @@ class MainActivity : Activity() {
                 dialog.dismiss()
                 val source = WebAudio.entries[index]
                 if (source == WebAudio.UsbReturn && returnChannel == null) {
-                    val free = state.channels.dropLast(1).firstOrNull { it.input == "UNASSIGNED" }
+                    val free = state.channels.take(12).firstOrNull { it.input == "UNASSIGNED" }
                     if (free == null) {
                         AlertDialog.Builder(this).setTitle("Assign Player Return")
-                            .setItems(state.channels.dropLast(1).map { it.name }.toTypedArray()) { _, selected ->
+                            .setItems(state.channels.take(12).map { it.name }.toTypedArray()) { _, selected ->
                                 state.channels[selected].input = Channel.playerReturn
                                 state.changed()
                                 selectWebAudio(source)
@@ -748,7 +748,7 @@ class MainActivity : Activity() {
         // Request WebView mute before admitting the active return graph.
         // Restore direct playback after native route publication on loss.
         if (!browserAudio) syncBrowserAudio()
-        controlDispatch.publish(state, returnSignal, capturing, monitoring, mediaPlaying)
+        controlDispatch.publish(state, returnSignal, capturing, monitoring, mediaPlaying, browserPlaying)
         NativeAudio.setSonKuEnabled(state.sonKuOn)
         if (browserAudio) syncBrowserAudio()
     }

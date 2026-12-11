@@ -34,6 +34,7 @@ internal fun defaultBands() = arrayOf(
 internal class Channel(val id: String, val originalName: String, val tone: Tone, val initialLevel: Float, val defaultInput: String) {
     val nativeId: Int = when (id) {
         "media-reserve" -> 100
+        "browser-reserve" -> 102
         "main" -> 101
         else -> id.removePrefix("ch").toInt()
     }
@@ -95,7 +96,7 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
 
     companion object {
         const val playerReturn = "PLAYER RETURN"
-        val inputs = listOf("UNASSIGNED", "INPUT L → L/R", "INPUT R → L/R", "INPUT L/R", "LOCAL MEDIA", playerReturn)
+        val inputs = listOf("UNASSIGNED", "INPUT L → L/R", "INPUT R → L/R", "INPUT L/R", "LOCAL MEDIA", playerReturn, "BROWSER PCM")
     }
 }
 
@@ -113,9 +114,12 @@ internal class MixerState(context: Context) {
         Channel("ch10", "CH 10", Tone.GRAPHITE, -28f, Channel.inputs[0]),
         Channel("ch11", "CH 11", Tone.SILVER, -60f, Channel.inputs[0]),
         Channel("ch12", "CH 12", Tone.SILVER, -60f, Channel.inputs[0]),
-        Channel("media-reserve", "MEDIA", Tone.BLUE, 0f, "LOCAL MEDIA")
+        Channel("media-reserve", "MEDIA", Tone.BLUE, 0f, "LOCAL MEDIA"),
+        Channel("browser-reserve", "BROWSER", Tone.RUBY, 0f, "BROWSER PCM")
     )
-    val mediaReserve get() = channels.last()
+    val mediaReserve get() = channels[12]
+    val browserReserve get() = channels[13]
+    var outputPatch = 0
     val main = Channel("main", "MAIN", Tone.COPPER, 0f, Channel.inputs[0])
     private val all = channels + main
     val auxBuses = FloatArray(4)
@@ -169,10 +173,10 @@ internal class MixerState(context: Context) {
         changed()
     }
 
-    private fun capture() = JSONObject().put("schema", 3).put("channels", JSONArray(all.map { it.encode() }))
+    private fun capture() = JSONObject().put("schema", 4).put("channels", JSONArray(all.map { it.encode() }))
         .put("page", page.name).put("bank", bank).put("selected", selected).put("band", band)
         .put("auxBus", auxBus).put("fxBus", fxBus).put("explicitDemo", demo)
-        .put("inputDevice", inputDevice).put("outputDevice", outputDevice)
+        .put("inputDevice", inputDevice).put("outputDevice", outputDevice).put("outputPatch", outputPatch)
         .put("sonKuOn", sonKuOn)
         .put("editingMain", editingMain).put("limiterOn", limiterOn)
         .put("limiterCeiling", limiterCeiling).put("limiterRelease", limiterRelease)
@@ -182,7 +186,7 @@ internal class MixerState(context: Context) {
     private fun load(raw: String?, restorePage: Boolean) {
         val data = raw?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
         val schema = data.optInt("schema")
-        if (schema !in 1..3) return
+        if (schema !in 1..4) return
         val saved = data.optJSONArray("channels") ?: return
         val byId = (0 until saved.length()).mapNotNull { saved.optJSONObject(it) }.associateBy { it.optString("id") }
         all.forEach { channel ->
@@ -192,6 +196,8 @@ internal class MixerState(context: Context) {
             if (schema == 1 || (schema < 3 && channel === main)) { channel.eqOn = false; channel.compOn = false }
         }
         mediaReserve.input = "LOCAL MEDIA"
+        browserReserve.input = "BROWSER PCM"
+        outputPatch = data.optInt("outputPatch", 0).coerceIn(0,4)
         sonKuOn = data.optBoolean("sonKuOn", false)
         limiterOn = data.optBoolean("limiterOn", false)
         limiterCeiling = data.number("limiterCeiling", -1f, -24f, 0f)

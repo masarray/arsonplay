@@ -11,13 +11,14 @@
 #include "ChannelEffects.h"
 #include "MainBusEffects.h"
 #include "RtaTap.h"
+#include "ConsoleSends.h"
 #include "../../../../native/core/MixerSession.h"
 
 namespace {
-constexpr int channelCount = 13;
+constexpr int channelCount = arsonplay::core::MixerSession::channels;
 constexpr int controls = 26;
 constexpr int mainOffset = channelCount * controls;
-constexpr int parameterCount = mainOffset + arsonplay::dsp::MainBusEffects::controls;
+constexpr int parameterCount = arsonplay::core::MixerSession::renderCount;
 constexpr unsigned ringSize = 4096;
 constexpr int chunkSize = 64;
 static_assert(std::atomic<float>::is_always_lock_free);
@@ -143,6 +144,7 @@ public:
 
     std::array<std::atomic<float>, (channelCount + 1) * 2> peaks{};
     std::array<std::atomic<float>, channelCount * 2> inputPeaks{};
+    std::array<std::atomic<float>,16> sendPeaks{};
     std::array<std::atomic<float>, channelCount * 2> gateActivity{};
     std::array<std::atomic<float>, channelCount> compGr{};
     arsonplay::dsp::RtaTap rta;
@@ -172,6 +174,10 @@ private:
     std::array<Channel, channelCount> channels{};
     unsigned seenVersion = ~0u;
     arsonplay::dsp::MainBusEffects mainBus;
+    arsonplay::dsp::ConsoleSends sendEngine;
+    std::array<float,channelCount*16> sendGain{},sendTarget{};
+    std::array<float,8> busTargets{};
+    unsigned outputPatch=0;
     float master = 0;
     float masterGain = 0;
 
@@ -197,6 +203,7 @@ private:
             channel.comp.prepare(streamRate);
         }
         mainBus.prepare(streamRate);
+        sendEngine.prepare(streamRate);sendGain.fill(0.f);
         seenVersion = ~0u;
         masterGain = 0.f;
         prepared = true;
@@ -331,6 +338,9 @@ private:
         }
         master = snapshot[mainOffset];
         mainBus.set(snapshot.data()+mainOffset);
+        std::copy_n(snapshot.data()+Session::renderSends,sendTarget.size(),sendTarget.data());
+        std::copy_n(snapshot.data()+Session::renderBuses,8,busTargets.data());
+        outputPatch=static_cast<unsigned>(std::clamp(snapshot[Session::renderBuses+8],0.f,4.f));
     }
 
     void render(float* outputData, int frames, const float* inputData = nullptr) noexcept {
@@ -345,7 +355,9 @@ private:
         std::array<float, (channelCount + 1) * 2> peak{};
         std::array<float, channelCount * 2> inputPeak{};
         std::array<float, channelCount * 2> activity{};
-        std::array<Frame, chunkSize> source{}, file{};
+        std::array<Frame, chunkSize> source{}, file{}, web{};
+        std::array<float,16> busPeak{};
+        std::array<std::array<Frame,8>,chunkSize> sends{},busOutput{};
         std::array<float, chunkSize> sumL{}, sumR{}, l{}, r{};
         const int spectrumChannel = rta.target();
         std::array<float,channelCount> reduction{};
@@ -353,7 +365,7 @@ private:
         const float smooth = .006f;
         for (int offset = 0; offset < frames; offset += chunkSize) {
             const int count = std::min(chunkSize, frames - offset);
-            if (outputData) arsonplay::media::render(file.data(), count, streamRate);
+            if (outputData) { arsonplay::media::render(file.data(),count,streamRate); arsonplay::browser::render(web.data(),count,streamRate); }
             for (int i = 0; i < count; ++i) {
                 if (inputData) {
                     const auto* frame = inputData + (offset + i) * inputChannels;
@@ -361,7 +373,7 @@ private:
                 } else {
                     source[i] = tail != head ? ring[tail++ % ringSize] : Frame{};
                 }
-                sumL[i] = sumR[i] = 0.f;
+                sumL[i] = sumR[i] = 0.f; sends[i].fill({});
             }
             for (int c = 0; c < channelCount; ++c) {
                 auto& ch = channels[c];
@@ -373,7 +385,7 @@ private:
                 }
                 for (int i = 0; i < count; ++i) {
                     ch.trim += (p[1] - ch.trim) * smooth;
-                    auto frame = route == 4 ? file[i] : source[i];
+                    auto frame = route == 6 ? web[i] : route == 4 ? file[i] : source[i];
                     if (!std::isfinite(frame.left)) frame.left = 0.f;
                     if (!std::isfinite(frame.right)) frame.right = 0.f;
                     l[i] = (route == 2 ? frame.right : frame.left) * ch.trim;
@@ -397,10 +409,26 @@ private:
                     const float right = r[i] * ch.rightGain;
                     peak[c * 2] = std::max(peak[c * 2], std::abs(left));
                     peak[c * 2 + 1] = std::max(peak[c * 2 + 1], std::abs(right));
-                    if (route == 4 || route == 5 || monitorMic) {
+                    if (route >= 4 || monitorMic) {
+                        for(unsigned b=0;b<8;++b){
+                            const auto j=c*16+b*2;
+                            sendGain[j]+=(sendTarget[j]-sendGain[j])*smooth;
+                            sendGain[j+1]+=(sendTarget[j+1]-sendGain[j+1])*smooth;
+                            sends[i][b].left+=l[i]*sendGain[j];
+                            sends[i][b].right+=r[i]*sendGain[j+1];
+                        }
                         sumL[i] += left;
                         sumR[i] += right;
                     }
+                }
+            }
+            for(int i=0;i<count;++i){
+                sendEngine.process(sends[i],busTargets.data(),busOutput[i]);
+                for(unsigned b=0;b<8;++b){
+                    const auto f=busOutput[i][b];
+                    busPeak[b*2]=std::max(busPeak[b*2],std::abs(f.left));
+                    busPeak[b*2+1]=std::max(busPeak[b*2+1],std::abs(f.right));
+                    if(b>=4){sumL[i]+=f.left;sumR[i]+=f.right;}
                 }
             }
             if (spectrumChannel == channelCount) rta.push(channelCount,streamRate,sumL.data(),sumR.data(),count);
@@ -413,11 +441,13 @@ private:
                 peak[channelCount * 2] = std::max(peak[channelCount * 2], std::abs(left));
                 peak[channelCount * 2 + 1] = std::max(peak[channelCount * 2 + 1], std::abs(right));
                 if (outputData) {
+                    if(outputPatch){left=busOutput[i][outputPatch-1].left;right=busOutput[i][outputPatch-1].right;}
                     outputData[2 * (offset + i)] = std::clamp(left, -1.f, 1.f);
                     outputData[2 * (offset + i) + 1] = std::clamp(right, -1.f, 1.f);
                 }
             }
         }
+        for(unsigned b=0;b<16;++b)publishPeak(sendPeaks[b],busPeak[b]);
         for(int c=0;c<channelCount;++c)compGr[c].store(reduction[c],std::memory_order_relaxed);
         mainCompGr.store(mainBus.compressorReductionDb(),std::memory_order_relaxed);
         mainLimiterGain.store(mainBus.limiterGain(),std::memory_order_relaxed);
@@ -442,6 +472,7 @@ extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_fault(JNI
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setSonKuEnabled(JNIEnv*, jobject, jboolean enabled) {
     arsonplay::media::setSpatialEnabled(enabled);
+    arsonplay::browser::setSpatialEnabled(enabled);
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_sonKuStatus(JNIEnv*, jobject) {
     return static_cast<jint>(arsonplay::media::spatialStatus());
@@ -510,8 +541,8 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_arsonplay_mixer_NativeAudio_readS
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readSessionOwners(JNIEnv* env,jobject,jintArray array) {
     const auto& graph=monitor.acceptedSession().graph();
-    const jint ids[]={static_cast<jint>(graph.player),static_cast<jint>(graph.usbReturn),static_cast<jint>(graph.firstSound)};
-    if(array&&env->GetArrayLength(array)==3)env->SetIntArrayRegion(array,0,3,ids);
+    const jint ids[]={static_cast<jint>(graph.player),static_cast<jint>(graph.usbReturn),static_cast<jint>(graph.firstSound),static_cast<jint>(graph.browser)};
+    if(array&&env->GetArrayLength(array)==4)env->SetIntArrayRegion(array,0,4,ids);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readMainDynamics(JNIEnv* env,jobject,jfloatArray array) {
@@ -583,4 +614,19 @@ extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_pushMedia
     if (!pcm || offset < 0 || frames <= 0 || rate < 8000 || rate > 384000 ||
         (static_cast<jlong>(offset) + frames) * 2 * static_cast<jlong>(sizeof(float)) > size) return 0;
     return static_cast<jint>(arsonplay::media::pushDecoded(pcm + offset * 2, frames, rate));
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setBrowserPlaying(JNIEnv*,jobject,jboolean enabled){arsonplay::browser::setPlaying(enabled);}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_resetBrowser(JNIEnv*,jobject){arsonplay::browser::resetDecoded();}
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_pendingBrowser(JNIEnv*,jobject){return arsonplay::browser::pending();}
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_pushBrowser(JNIEnv* env,jobject,jobject buffer,jint offset,jint frames,jint rate){
+    auto* pcm=static_cast<const float*>(env->GetDirectBufferAddress(buffer));
+    const auto size=env->GetDirectBufferCapacity(buffer);
+    if(!pcm||offset<0||frames<=0||rate<8000||rate>384000||(static_cast<jlong>(offset)+frames)*2*static_cast<jlong>(sizeof(float))>size)return 0;
+    return arsonplay::browser::pushDecoded(pcm+static_cast<std::size_t>(offset)*2,frames,rate);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_readSendPeaks(JNIEnv* env,jobject,jfloatArray array){
+    if(!array||env->GetArrayLength(array)!=16)return;
+    float out[16]{};for(unsigned i=0;i<16;++i)out[i]=monitor.sendPeaks[i].exchange(0.f,std::memory_order_relaxed);
+    env->SetFloatArrayRegion(array,0,16,out);
 }

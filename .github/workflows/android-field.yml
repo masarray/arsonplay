@@ -45,6 +45,8 @@ jobs:
           "$RUNNER_TEMP/arsonplay-control-test"
           g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic native/tests/MixerSessionTest.cpp -o "$RUNNER_TEMP/arsonplay-session-test"
           "$RUNNER_TEMP/arsonplay-session-test"
+          g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic native/tests/ConsoleSendsTest.cpp -o "$RUNNER_TEMP/arsonplay-sends-test"
+          "$RUNNER_TEMP/arsonplay-sends-test"
           g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic native/tests/PcmSourceTest.cpp -o "$RUNNER_TEMP/arsonplay-pcm-test"
           "$RUNNER_TEMP/arsonplay-pcm-test"
           g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic native/tests/ChannelEffectsTest.cpp -o "$RUNNER_TEMP/arsonplay-channel-effects-test"

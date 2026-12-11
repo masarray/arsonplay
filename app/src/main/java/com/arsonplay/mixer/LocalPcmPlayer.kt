@@ -14,7 +14,11 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
 
-internal class LocalPcmPlayer(private val context: Context, private val onChange: () -> Unit) {
+internal class LocalPcmPlayer(private val context: Context, private val browser: Boolean = false, private val onChange: () -> Unit) {
+    private fun setPlaying(on:Boolean) { if(browser) NativeAudio.setBrowserPlaying(on) else NativeAudio.setMediaPlaying(on) }
+    private fun reset() { if(browser) NativeAudio.resetBrowser() else NativeAudio.resetMedia() }
+    private fun pending() = if(browser) NativeAudio.pendingBrowser() else NativeAudio.pendingMedia()
+    private fun push(b:ByteBuffer,offset:Int,count:Int,rate:Int) = if(browser) NativeAudio.pushBrowser(b,offset,count,rate) else NativeAudio.pushMedia(b,offset,count,rate)
     private val worker = Executors.newSingleThreadExecutor()
     private val network = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -37,12 +41,12 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
             currentAudioOnly = audioOnly
             ready = false
             loading = uri.scheme.equals("https", true)
-            NativeAudio.setMediaPlaying(false)
+            setPlaying(false)
             val ticket = ++generation
             if (loading) network.execute { stage(uri, ticket, audioOnly) }
             else worker.execute { decode(uri, ticket, audioOnly = audioOnly) }
         } else {
-            NativeAudio.setMediaPlaying(ready)
+            setPlaying(ready)
         }
         onChange()
     }
@@ -55,13 +59,13 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
             loading = false
         }
         playing = false
-        NativeAudio.setMediaPlaying(false)
+        setPlaying(false)
         onChange()
     }
 
     fun stop() {
         ++generation
-        NativeAudio.setMediaPlaying(false)
+        setPlaying(false)
         current = null
         ready = false
         playing = false
@@ -72,7 +76,7 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
 
     fun close() {
         ++generation
-        NativeAudio.setMediaPlaying(false)
+        setPlaying(false)
         network.shutdownNow()
         worker.shutdown()
     }
@@ -97,7 +101,7 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
             staged?.delete()
             return
         }
-        NativeAudio.resetMedia()
+        reset()
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -179,7 +183,7 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
                     else require(now - latest < 5_000) { "Audio decoder did not respond" }
                 }
             }
-            while (ticket == generation && NativeAudio.pendingMedia() > 0) Thread.sleep(10)
+            while (ticket == generation && pending() > 0) Thread.sleep(10)
             finish(ticket, null)
         } catch (exception: Exception) {
             finish(ticket, sourceError(exception))
@@ -200,7 +204,7 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
     private fun finish(ticket: Int, failure: String?) {
         main.post {
             if (ticket != generation) return@post
-            NativeAudio.setMediaPlaying(false)
+            setPlaying(false)
             playing = false
             current = null
             ready = false
@@ -245,7 +249,7 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
                 }
                 var sent = 0
                 while (ticket == generation && sent < count) {
-                    val written = NativeAudio.pushMedia(stereo, sent, count - sent, rate)
+                    val written = push(stereo, sent, count - sent, rate)
                     sent += written
                     if (written == 0) Thread.sleep(4)
                     else if (!started) {
@@ -254,7 +258,7 @@ internal class LocalPcmPlayer(private val context: Context, private val onChange
                             if (ticket == generation) {
                                 ready = true
                                 loading = false
-                                NativeAudio.setMediaPlaying(playing)
+                                setPlaying(playing)
                                 onChange()
                             }
                         }

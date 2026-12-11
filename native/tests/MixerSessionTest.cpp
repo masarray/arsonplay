@@ -8,7 +8,8 @@ int main(){
     MixerSession::Intent in{};
     for(unsigned c=0;c<MixerSession::channels;++c)in[c*29+26]=float(channelId(c));
     in[0]=1;in[29]=2;in[58]=4;in[87]=4;in[116]=5;
-    in[12*29]=4;in[MixerSession::flags+3]=1;
+    in[12*29]=4;in[13*29]=6;in[MixerSession::flags+3]=1;
+    for(unsigned j=MixerSession::sends;j<MixerSession::buses;++j)in[j]=-60.f;
     assert(session.replace(in));
     auto graph=session.graph();assert(graph.player==3&&graph.usbReturn==5);
     assert(graph.edges[2].source==SourceId::player&&graph.edges[2].id==mainEdge(3));
@@ -36,5 +37,9 @@ int main(){
     assert(session.patch(unplug,2));assert(session.graph().edges[4].source==SourceId::usbReturn);
     assert(session.graph().edges[4].route==Patch::none);
     in[58]=0;in[87]=0;assert(session.replace(in));assert(session.graph().player==reserveId&&session.graph().firstSound==3);
+    assert(session.graph().browser==browserId);
+    const MixerSession::Change send[]={{MixerSession::sends+8*2,0},{MixerSession::buses+8,1},{58+2,-60}};
+    assert(session.patch(send,3));assert(controls.readChanged(render,seen));assert(render[MixerSession::renderSends+2*16]==1.f);
+    const MixerSession::Change post[]={{MixerSession::buses+8,0}};assert(session.patch(post,1));assert(controls.readChanged(render,seen));assert(render[MixerSession::renderSends+2*16]==0.f);
     std::cout<<"Canonical mixer: stable IDs, exclusive patch, solo, MAIN mute, hotplug and scalar revision PASS\n";
 }

@@ -46,5 +46,11 @@ int main() {
     assert(total==16384 && media::pending()==total);
     media::render(out.data(),n,48000);
     assert(media::pushDecoded(input.data(),n,48000)==n);
+    browser::setSpatialEnabled(false);browser::setPlaying(true);browser::resetDecoded();
+    std::array<float,n*2> other{};other.fill(.25f);
+    assert(browser::pushDecoded(other.data(),n,48000)==n);
+    const auto queued=media::pending();browser::render(out.data(),n,48000);
+    assert(out[0].left==.25f&&media::pending()==queued);
+    browser::resetDecoded();browser::setPlaying(false);assert(media::pending()==queued);
     std::cout<<"Media-only SonKu ingress: PCM, bypass, rate fallback and bounded queue PASS\n";
 }

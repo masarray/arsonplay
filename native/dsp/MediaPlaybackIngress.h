@@ -15,3 +15,12 @@ void setSpatialEnabled(bool enabled) noexcept;
 SpatialStatus spatialStatus() noexcept;
 void render(StereoFrame* output, unsigned count, unsigned rate) noexcept;
 }
+
+namespace arsonplay::browser {
+void resetDecoded() noexcept;
+unsigned pushDecoded(const float* stereo,unsigned frames,unsigned rate) noexcept;
+void setPlaying(bool enabled) noexcept;
+unsigned pending() noexcept;
+void setSpatialEnabled(bool enabled) noexcept;
+void render(StereoFrame* output,unsigned count,unsigned rate) noexcept;
+}

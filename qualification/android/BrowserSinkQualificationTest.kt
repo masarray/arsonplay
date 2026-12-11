@@ -32,10 +32,12 @@ class BrowserSinkQualificationTest {
         val dispatch = MixerControlDispatch(params.size)
         val ruby = 12 * MixerControlDispatch.STRIDE
         val master = MixerControlDispatch.MAIN
-        for (c in 0..12) params[c * MixerControlDispatch.STRIDE + 26] = if (c==12) 100f else (c+1).toFloat()
+        for (c in 0..13) params[c * MixerControlDispatch.STRIDE + 26] = when(c){12->100f;13->102f;else->(c+1).toFloat()}
+        params[13*MixerControlDispatch.STRIDE]=6f
+        for(i in MixerControlDispatch.SENDS until MixerControlDispatch.BUSES)params[i]=-60f
         params[ruby] = 4f
         params[master + 23] = 1f
-        val peaks = FloatArray(28)
+        val peaks = FloatArray(30)
         val provider = MixerOutputProvider()
         val frames = AtomicInteger()
         val lastVideoUs = AtomicLong(-1)
@@ -43,7 +45,7 @@ class BrowserSinkQualificationTest {
         var reader: ImageReader? = null
         fun readPeaks() { NativeAudio.readPeaks(peaks, false) }
         fun channelPeak() = max(peaks[24], peaks[25])
-        fun mainPeak() = max(peaks[26], peaks[27])
+        fun mainPeak() = max(peaks[28], peaks[29])
         fun position(): Long {
             var result = 0L
             inst.runOnMainSync {
@@ -67,7 +69,7 @@ class BrowserSinkQualificationTest {
             NativeAudio.resetMedia()
             assertEquals("Open output without input", 0, NativeAudio.open(-1, 0, false, false))
             assertTrue(dispatch.publish(params))
-            assertArrayEquals(intArrayOf(100,0,1), dispatch.owners)
+            assertArrayEquals(intArrayOf(100,0,1,102), dispatch.owners)
             val accepted = FloatArray(params.size)
             assertTrue(NativeAudio.readSession(accepted))
             assertArrayEquals(params, accepted, 0f)
