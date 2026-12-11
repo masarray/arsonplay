@@ -814,8 +814,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private fun playerLayout() = PlayerLayout.resolve(canvasWidth, browserSelected && focusBrowser)
 
     private fun drawPlayer(c: Canvas) {
-        editorHeader(c, if (browserSelected) "PLAYER / YOUTUBE" else "PLAYER / FILE",
+        editorHeader(c, if (browserSelected) "PLAYER / YOUTUBE ▾" else "PLAYER / FILE ▾",
             if (browserSelected) host.webStatus else "PCM → MAIN")
+        click(76f, 2f, min(250f, canvasWidth - 152f), 39f) { playerMenu() }
         val channel = if (browserSelected) host.returnChannel else host.mediaChannel
         val layout = playerLayout()
         if (layout.strips) {
@@ -867,24 +868,24 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             }
             art.text(c, host.sonKuStatus, (left + right) * .5f, 292f, 10f, LABEL)
         }
-        val count = if (browserSelected) 5 else 2
-        val step = min(94f, (width - 8f) / count)
-        val start = (left + right - count * step) * .5f
-        fun tab(i: Int,label: String,on: Boolean = false,action: () -> Unit) =
-            key(c,label,start+i*step,324f,step-4f,34f,on,"wide",action)
-        tab(0,"WEB",browserSelected) {
-            if (!browserSelected) host.switchToWeb()
-            browserSelected = true; refresh()
-        }
-        tab(1,"FILE",!browserSelected) {
-            host.switchToFile(); browserSelected = false; refresh()
-        }
+    }
+
+    // Secondary functions are contextual, not a permanent row stealing video area.
+    private fun playerMenu() {
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (browserSelected) {
-            tab(2,if(host.returnSelected) "USB" else "SOURCE",host.returnSelected) { host.chooseWebAudio() }
-            tab(3,"VOL") { host.showDeviceVolume() }
-            tab(4,if(focusBrowser) "STRIPS" else "WIDE",focusBrowser) { focusBrowser = !focusBrowser; refresh() }
-            art.text(c,host.webStatus,(left+right)*.5f,375f,if(width<300f) 8f else 10f,LABEL)
-        } else art.text(c,"MEDIA PCM → MAIN",(left+right)*.5f,375f,10f,LABEL)
+            actions += "Open audio player" to { host.switchToFile(); browserSelected = false; refresh() }
+            actions += "Audio source" to { host.chooseWebAudio() }
+            actions += "Device volume" to { host.showDeviceVolume() }
+            actions += (if (focusBrowser) "Show mixer strips" else "Expand video") to {
+                focusBrowser = !focusBrowser; refresh()
+            }
+        } else {
+            actions += "Open YouTube" to { host.switchToWeb(); browserSelected = true; refresh() }
+        }
+        AlertDialog.Builder(host).setTitle("Player")
+            .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }
+            .show()
     }
 
     private fun drawWebVolume(c: Canvas,x: Float) {
