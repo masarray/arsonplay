@@ -7,7 +7,6 @@ import android.graphics.RectF
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
-import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
@@ -240,10 +239,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         else -> "NO LIVE INPUT"
     }
 
-    private fun bankCapacity(withBus: Boolean): Int {
-        val reserved = if (withBus) sendWidth() else 0f
-        return floor((canvasWidth - reserved - 116f - 6f) / 122f).toInt().coerceIn(1, 12)
-    }
+    private fun bankCapacity(withBus: Boolean) =
+        visibleChannels(canvasWidth, if (withBus) sendWidth() else 0f, state.channels.size)
 
     private fun sendWidth() = if (canvasWidth < 465f) 91f else 145f
 
