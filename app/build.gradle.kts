@@ -12,8 +12,8 @@ android {
         applicationId = "com.arsonplay.mixer"
         minSdk = 28
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.8-field"
+        versionCode = 9
+        versionName = "0.9-field"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("approvedArtwork"))
@@ -34,6 +34,10 @@ val stageApprovedArtwork by tasks.registering(Sync::class) {
     from(rootProject.file("prototype/assets")) {
         include("hardware-stereo/*.png", "hardware-v3/graphite-brushed.png",
             "hardware-v3/arsonplay-wordmark.png", "fader-colors/*.png", "dsp-thumbs/*.png")
+    }
+    from(rootProject.file("native/dsp/sonku")) {
+        include("LICENSE", "THIRD_PARTY_8D_SONKU_HRTF.md")
+        into("licenses/sonku")
     }
     from("src/main/artwork")
     into(layout.buildDirectory.dir("approvedArtwork"))

@@ -45,6 +45,8 @@ jobs:
           "$RUNNER_TEMP/arsonplay-pcm-test"
           g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic native/tests/ChannelEffectsTest.cpp -o "$RUNNER_TEMP/arsonplay-channel-effects-test"
           "$RUNNER_TEMP/arsonplay-channel-effects-test"
+          g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic native/tests/SonKuInsertTest.cpp -o "$RUNNER_TEMP/arsonplay-sonku-test"
+          "$RUNNER_TEMP/arsonplay-sonku-test"
           ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - name: Stage signed exact-source artifact
         id: field

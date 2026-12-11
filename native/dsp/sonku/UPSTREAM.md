@@ -1,0 +1,3 @@
+# Upstream SonKu portable DSP
+Source: https://github.com/masarray/arsonmix/tree/69133189e0a2a7870569add466979347671d0da1/engine/builtin_fx/sonku
+All 27 upstream headers are byte-identical Git blobs from that commit. The source license and HRIR attribution accompany them; no silent changes to the original DSP. Android adapter lives in ../SonKuInsert.h; production macro profile from upstream CMakeLists.txt ARMIX_SONKU_APPROVED_P99_MAIN. No public release certification.
