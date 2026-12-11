@@ -4,6 +4,27 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class MixerLayoutTest {
+    @Test fun playerUsesApprovedGeometryAndNeverOverlapsBrowser() {
+        val reference = PlayerLayout.resolve(873f, false)
+        assertEquals(true, reference.selected)
+        assertEquals(122f, reference.sourceX, .001f)
+        assertEquals(246f, reference.left, .001f)
+        assertEquals(747f, reference.right, .001f)
+        for (width in listOf(358f, 539f, 540f, 739f, 740f, 873f, 1600f)) {
+            val normal = PlayerLayout.resolve(width, false)
+            val wide = PlayerLayout.resolve(width, true)
+            assertEquals(width >= 540f, normal.strips)
+            assertEquals(width >= 740f, normal.selected)
+            org.junit.Assert.assertTrue(normal.right - normal.left >= 290f)
+            if (normal.strips) {
+                org.junit.Assert.assertTrue(normal.left >= normal.sourceX + 116f)
+                org.junit.Assert.assertTrue(normal.right <= width - 116f)
+            }
+            assertEquals(false, wide.strips)
+            assertEquals(5f, wide.left, .001f)
+            assertEquals(width-5f, wide.right, .001f)
+        }
+    }
     @Test
     fun ownerReferenceFitsSixMixStripsOrFiveSendStripsAlongsideTheMaster() {
         assertEquals(6, visibleChannels(873f, 0f, 12))

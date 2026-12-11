@@ -17,9 +17,14 @@ int main(){
  assert(!tap.take(token,s));
  tap.request(513);
  for(unsigned i=0;i<RtaTap::size;i+=64)tap.push(0,44100,nullptr,nullptr,64);
- assert(!tap.take(token,s)); // stale result discarded
+ assert(!tap.take(token,s)); // obsolete consumer cannot drain current frame
+ assert(tap.take(513,s)&&s.rate==44100);
+ tap.request(769);
+ for(unsigned i=0;i<RtaTap::size;i+=64)tap.push(0,48000,nullptr,nullptr,64);
+ tap.request(1025);
+ assert(!tap.take(1025,s)); // current consumer drains stale producer frame
  for(unsigned i=0;i<RtaTap::size;i+=64)tap.push(0,44100,nullptr,nullptr,64);
- assert(tap.take(513,s)&&s.rate==44100);fft.analyze(s,out);
+ assert(tap.take(1025,s)&&s.rate==44100);fft.analyze(s,out);
  for(float x:out)assert(x==-120.f);
  std::cout<<"RTA stereo anti-phase, calibrated sine, stale token and silence PASS\n";
 }
