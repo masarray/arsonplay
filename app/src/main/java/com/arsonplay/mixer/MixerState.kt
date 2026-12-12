@@ -9,7 +9,7 @@ import org.json.JSONObject
 internal enum class Page(val title: String) {
     MIX("MIX"), GAIN("INPUT GAIN"), AUX("AUX SENDS"), FX("FX SENDS"),
     METERS("METER OVERVIEW"), PLAYER("PLAYER"), SONKU("8D SONKU"), EDIT("CHANNEL EDIT"),
-    EQ("PARAMETRIC EQ"), COMP("COMPRESSOR"), LIMITER("LIMITER"), GATE("NOISE GATE / EXPANDER"),
+    EQ("PARAMETRIC EQ"), COMP("COMPRESSOR"), LIMITER("LIMITER"), ENHANCER("ENHANCER"), GATE("NOISE GATE / EXPANDER"),
     CHANNEL_AUX("AUX SENDS"), CHANNEL_FX("FX SENDS"), FX_EDIT("FX EDIT"),
     IO("ROUTING / SMART I/O"), SESSION("SNAPSHOTS"), MONITOR("MONITOR MIX"), AUX_EQ("AUX OUTPUT EQ")
 }
@@ -162,6 +162,8 @@ internal class MixerState(context: Context) {
     var limiterTruePeak = false
     var limiterCeiling = -1f
     var limiterRelease = 120f
+    var enhancerOn = false
+    val enhancer = enhancerDefaults.copyOf()
     var inputDevice = ""
     var outputDevice = ""
     val safeChannels = mutableSetOf<String>()
@@ -295,6 +297,7 @@ internal class MixerState(context: Context) {
         .put("inputDevice", inputDevice).put("outputDevice", outputDevice).put("outputPatch", outputPatch)
         .put("sonKuOn", sonKuOn).put("browserSonKuOn", browserSonKuOn)
         .put("editingMain", editingMain).put("limiterOn", limiterOn)
+        .put("enhancerOn", enhancerOn).put("enhancer", JSONArray(enhancer.toList()))
         .put("limiterTruePeak", limiterTruePeak).put("limiterCeiling", limiterCeiling).put("limiterRelease", limiterRelease)
         .put("auxBuses", JSONArray(auxBuses.toList())).put("fxBuses", JSONArray(fxBuses.toList()))
         .put("busMute", JSONArray(busMute.toList()))
@@ -334,6 +337,12 @@ internal class MixerState(context: Context) {
             limiterTruePeak = data.optBoolean("limiterTruePeak")
             limiterCeiling = data.number("limiterCeiling", -1f, -24f, 0f)
             limiterRelease = data.number("limiterRelease", 120f, 10f, 1000f)
+            enhancerOn = data.optBoolean("enhancerOn", false)
+            val values = data.optJSONArray("enhancer")
+            for (i in enhancer.indices) {
+                enhancer[i] = values?.number(i, enhancerDefaults[i],
+                    if (i == 5) -12f else 0f, if (i == 5) 6f else 1f) ?: enhancerDefaults[i]
+            }
         }
         if (!recalling) {
             bank = data.optInt("bank").coerceIn(channels.indices)
@@ -364,7 +373,7 @@ internal class MixerState(context: Context) {
         demo = false
         if (restorePage) {
             page = Page.entries.find { it.name == data.optString("page") } ?: Page.MIX
-            editingMain = page == Page.LIMITER || (page in setOf(Page.EDIT, Page.EQ, Page.COMP) && data.optBoolean("editingMain", false))
+            editingMain = page in setOf(Page.LIMITER, Page.ENHANCER) || (page in setOf(Page.EDIT, Page.EQ, Page.COMP) && data.optBoolean("editingMain", false))
             inputDevice = data.optString("inputDevice")
             outputDevice = data.optString("outputDevice")
         }
@@ -402,3 +411,5 @@ internal val fxShapeMax = floatArrayOf(.72f, .72f, .65f, 6f)
 
 internal const val firstSplitAux = 5
 internal const val splitPfl = 9
+
+internal val enhancerDefaults = floatArrayOf(.65f, .55f, .55f, .60f, .30f, 0f, 1f)

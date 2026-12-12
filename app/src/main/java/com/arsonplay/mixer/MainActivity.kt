@@ -68,6 +68,7 @@ internal object NativeAudio {
     external fun outputChannelCount(): Int
     external fun inputDeviceId(): Int
     external fun returnActive(): Boolean
+    external fun enhancerPreset(index: Int): FloatArray?
     external fun setSonKuEnabled(enabled: Boolean)
     external fun sonKuStatus(): Int
     external fun setBrowserSonKuEnabled(enabled: Boolean)

@@ -1,4 +1,5 @@
 #include "../dsp/MainBusEffects.h"
+#include "../dsp/enhancer/Presets.h"
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -36,5 +37,28 @@ int main(){
         const double trueReconstructed=std::sqrt(2*truePeakSquares/399);
         assert(sampleReconstructed>1.15 && trueReconstructed<.89126 && trueReconstructed>.80);
     }
-    std::cout<<"MAIN DSP: flat bypass, linked ceiling, release, compressor and PEQ PASS\n";
+    MainBusEffects enhanced, unsupported;
+    enhanced.prepare(48000);
+    unsupported.prepare(32000);
+    const auto preset=armix::builtin_fx::enhancer::presets[1].params;
+    float targets[]={1,preset.amount,preset.bass,preset.body,preset.detail,preset.width,preset.trimDb,1,1};
+    enhanced.setEnhancer(targets);
+    unsupported.setEnhancer(targets);
+    double difference=0.;
+    for(int i=0;i<4800;++i){
+        const float dry=.15f*std::sin(.055f*i)+.08f*std::sin(.53f*i);
+        l=dry;r=dry*.83f;
+        enhanced.processPreFader(&l,&r,1);
+        assert(std::isfinite(l)&&std::isfinite(r));
+        difference+=std::abs(l-dry);
+        l=dry;r=dry*.83f;
+        unsupported.processPreFader(&l,&r,1);
+        assert(l==dry && r==dry*.83f);
+    }
+    assert(difference>1.);
+    targets[0]=0;
+    enhanced.setEnhancer(targets);
+    for(int i=0;i<1200;++i){l=.1f;r=-.2f;enhanced.processPreFader(&l,&r,1);}
+    assert(l==.1f && r==-.2f);
+    std::cout<<"MAIN DSP: PEQ, compressor, Enhancer, limiter and exact settled bypass PASS\n";
 }

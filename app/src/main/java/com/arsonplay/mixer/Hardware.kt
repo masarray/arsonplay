@@ -65,7 +65,20 @@ internal class Hardware(context: Context) {
         text(c, "⌄", x + half - 8f, y, 9f, DIM)
     }
 
-    fun fxKnob(c: Canvas, x: Float, y: Float, radius: Float, amount: Float, accent: Int) {
+    fun moduleFace(c: Canvas, x: Float, y: Float, right: Float, bottom: Float, accent: Int, active: Boolean) {
+        rounded(c, x, y + 2f, right, bottom + 2f, 5f, 0xa0000000.toInt())
+        rounded(c, x, y, right, bottom, 5f, 0xff2e393f.toInt())
+        rounded(c, x + 1f, y + 1f, right - 1f, bottom - 1f, 4f, 0xff141b20.toInt())
+        c.save()
+        c.translate(x, y)
+        shade(c, headerShade, 2f, 2f, right - x - 2f, 29f)
+        c.restore()
+        val color = if (active) accent else 0xff49575d.toInt()
+        line(c, x + 10f, y + 28f, right - 10f, y + 28f, tint(color, 150))
+        if (active) line(c, x + 10f, y + 29f, x + 57f, y + 29f, tint(color, 45), 3f)
+    }
+
+    fun fxKnob(c: Canvas, x: Float, y: Float, radius: Float, amount: Float, accent: Int, continuous: Boolean = false) {
         c.save()
         c.translate(x, y)
         c.scale(radius, radius)
@@ -73,18 +86,38 @@ internal class Hardware(context: Context) {
         // Rasterized from the ReverbSisGraphiteSkin radial profile and lighting
         // in masarray/arsonmix cbbad5c, under AGPL-3.0-only.
         image(c, "hardware-v3/arsonmix-reverb-sis-rotor.png", -1.08f, -1.08f, 2.16f, 2.16f)
-        val steps = if (radius >= 43f) 17 else 13
-        c.save()
-        c.rotate(225f)
-        for (i in 0 until steps) {
-            val lit = amount > 0f && i.toFloat() / (steps - 1) <= amount
-            rounded(c, -.059f, -1.086f, .059f, -.983f, .025f, 0xff090e11.toInt())
-            if (lit) rounded(c, -.08f, -1.105f, .08f, -.963f, .04f, tint(accent, 55))
-            rounded(c, -.043f, -1.067f, .043f, -1.001f, .019f,
-                if (lit) accent else 0xff33464f.toInt())
-            c.rotate(270f / (steps - 1))
+        if (continuous) {
+            val sweep = 270f * amount
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeWidth = .048f
+            paint.color = 0xff354349.toInt()
+            c.drawArc(-1.04f, -1.04f, 1.04f, 1.04f, 135f, 270f, false, paint)
+            if (sweep > 0f) {
+                paint.strokeWidth = .13f
+                paint.color = tint(accent, 53)
+                c.drawArc(-1.04f, -1.04f, 1.04f, 1.04f, 135f, sweep, false, paint)
+                paint.strokeWidth = .041f
+                paint.color = accent
+                c.drawArc(-1.04f, -1.04f, 1.04f, 1.04f, 135f, sweep, false, paint)
+            }
+            paint.style = Paint.Style.FILL
+            paint.strokeCap = Paint.Cap.BUTT
+        } else {
+            val steps = if (radius >= 43f) 17 else 13
+            c.save()
+            c.rotate(225f)
+            for (i in 0 until steps) {
+                val lit = amount > 0f && i.toFloat() / (steps - 1) <= amount
+                rounded(c, -.059f, -1.086f, .059f, -.983f, .025f, 0xff090e11.toInt())
+                if (lit) rounded(c, -.08f, -1.105f, .08f, -.963f, .04f, tint(accent, 55))
+                rounded(c, -.043f, -1.067f, .043f, -1.001f, .019f,
+                    if (lit) accent else 0xff33464f.toInt())
+                c.rotate(270f / (steps - 1))
+            }
+            c.restore()
+
         }
-        c.restore()
 
         c.rotate(225f + 270f * amount)
         paint.color = tint(accent, 60)
