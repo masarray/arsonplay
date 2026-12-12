@@ -46,8 +46,10 @@ internal data class BrowserBounds(val left: Int, val top: Int, val right: Int, v
 // Keep the return strip within reach while all four processors remain visible.
 internal data class FxPhoneLayout(val returnWidth: Float, val left: Float, val right: Float) {
     val width get() = right - left
-    val tabWidth get() = (width - 12f) / 4f
-    val parameterWidth get() = (width - 12f) / 3f
+    val tabWidth get() = width / 4f
+    val bankWidth get() = width.coerceAtMost(530f)
+    val bankLeft get() = left + (width - bankWidth) * .5f
+    fun parameterX(index: Int, count: Int) = bankLeft + bankWidth * (index + .5f) / count
 
     companion object {
         fun resolve(width: Float): FxPhoneLayout {

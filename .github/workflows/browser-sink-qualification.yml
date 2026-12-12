@@ -65,7 +65,9 @@ jobs:
             adb shell am instrument -w -r -e class com.arsonplay.mixer.ChannelEditQualificationTest com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/channel-edit.txt
             grep -F 'OK (3 tests)' qualification/results/channel-edit.txt
             adb exec-out run-as com.arsonplay.mixer cat files/channel-edit.png > qualification/results/channel-edit.png
-            adb exec-out run-as com.arsonplay.mixer cat files/fx-edit.png > qualification/results/fx-edit.png
+            for screenshot in fx-edit fx-reverb fx-compact; do
+              adb exec-out run-as com.arsonplay.mixer cat "files/$screenshot.png" > "qualification/results/$screenshot.png"
+            done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

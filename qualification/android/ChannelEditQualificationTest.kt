@@ -146,13 +146,15 @@ class ChannelEditQualificationTest {
                     context.openFileOutput("channel-edit.png", 0).use {
                         assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
                     }
-                    fun tap(x: Float, y: Float) {
+                    fun touch(action: Int, x: Float, y: Float) {
                         val timestamp = SystemClock.uptimeMillis()
-                        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                            val event = MotionEvent.obtain(timestamp, timestamp, action, x, y, 0)
-                            view.onTouchEvent(event)
-                            event.recycle()
-                        }
+                        val event = MotionEvent.obtain(timestamp, timestamp, action, x, y, 0)
+                        view.onTouchEvent(event)
+                        event.recycle()
+                    }
+                    fun tap(x: Float, y: Float) {
+                        touch(MotionEvent.ACTION_DOWN, x, y)
+                        touch(MotionEvent.ACTION_UP, x, y)
                         view.draw(canvas)
                     }
                     tap(480f, 115f)
@@ -176,15 +178,31 @@ class ChannelEditQualificationTest {
                     assertEquals(0, state.fxBus)
                     val fxLayout = FxPhoneLayout.resolve(873f)
                     val reverbTime = state.fxTime[0]
-                    tap(fxLayout.left + fxLayout.parameterWidth / 2f, 195f)
-                    assertTrue(state.fxTime[0] != reverbTime)
+                    val knob = fxLayout.parameterX(0, 3)
+                    touch(MotionEvent.ACTION_DOWN, knob, 217f)
+                    assertEquals(reverbTime, state.fxTime[0], 0f)
+                    touch(MotionEvent.ACTION_MOVE, knob, 189f)
+                    touch(MotionEvent.ACTION_UP, knob, 189f)
+                    view.draw(canvas)
+                    assertTrue(state.fxTime[0] > reverbTime)
                     assertEquals(sendLevel, channel.fx[0], 0f)
                     assertTrue(channel.sendMute[4])
-                    tap(fxLayout.left + (fxLayout.tabWidth + 4f) * 1.5f, 70f)
+                    context.openFileOutput("fx-reverb.png", 0).use {
+                        assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                    tap(fxLayout.left + fxLayout.tabWidth * 1.5f, 70f)
                     assertEquals(PONG_BUS, state.fxBus)
                     context.openFileOutput("fx-edit.png", 0).use {
                         assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
                     }
+                    val compact = Bitmap.createBitmap(480, 393, Bitmap.Config.ARGB_8888)
+                    view.layout(0, 0, compact.width, compact.height)
+                    view.draw(Canvas(compact))
+                    context.openFileOutput("fx-compact.png", 0).use {
+                        assertTrue(compact.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                    view.layout(0, 0, bitmap.width, bitmap.height)
+                    view.draw(canvas)
                     tap(837f, 22f)
                     assertEquals(Page.CHANNEL_FX, state.page)
                     assertEquals(channel.id, state.channel.id)
