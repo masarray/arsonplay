@@ -84,8 +84,6 @@ class MainActivity : Activity() {
     private lateinit var content: FrameLayout
     private var browser: BrowserPane? = null
     private var webPlaybackSelected = true
-    internal var deviceVolume = DeviceVolume(0, 0, 0, false)
-        private set
     private val worker = Executors.newSingleThreadExecutor()
     private val routes = LatestRouteWork(worker)
     private val fileWorker = Executors.newSingleThreadExecutor()
@@ -145,40 +143,31 @@ class MainActivity : Activity() {
     internal val browserChannel get() = state.channels.firstOrNull { it.nativeId == sourceOwners[3] } ?: state.browserReserve
     private val browserPlaying get() = browserPlayer.playing || webPcmActive
     private var webPcmRequested = false
-    internal var webPcmActive = false
-        private set
+    private var webPcmActive = false
     private var webPcmEpoch = 0
     private var webPcmConfirming = false
     private var webPcmStatus = ""
     private var webPcmRetryAfter = 0L
     private val webPcmTimeout = Runnable {
         webPcmRetryAfter = SystemClock.elapsedRealtime() + 1500
-        webPcmStatus = if (webPcmActive) "PCM INTERRUPTED · DIRECT" else "MIXER OUTPUT WAIT · DIRECT"
+        webPcmStatus = if (webPcmActive) "PCM INTERRUPTED" else "MIXER OUTPUT WAIT"
         resetWebPcm()
         console.refresh()
     }
     private val webPcmEligible get() = foreground && webPlaybackSelected && !browserOwnsMedia &&
-        webAudio == WebAudio.Mixer
-
+        WebPlaybackPolicy.canCapture(webAudio, webMixerAvailable && mixerPage)
     private val webMixerAvailable by lazy { BrowserPcmBridge.isSupported() }
-    private var requestedWebAudio = WebAudio.Mixer
-    private var webAudioBeforeMute = WebAudio.Mixer
+    private var webAudio = WebAudio.Mixer
     private var mixerPage = true
-    private val webAudio get() = WebPlaybackPolicy.effectiveSource(requestedWebAudio, webMixerAvailable && mixerPage)
-    internal val mixerWebSelected get() = webAudio == WebAudio.Mixer
     private val nativeWebAudible get() = WebPlaybackPolicy.nativeBrowserActive(webPcmActive, mediaOutput)
-    internal val browserAudio get() = WebPlaybackPolicy.directAudible(
-        webAudio == WebAudio.Silent, returnReady || nativeWebAudible)
-    internal val directWebControls get() = WebPlaybackPolicy.directControls(
-        browserOwnsMedia || nativeWebAudible, returnReady)
-    internal val webMuteAvailable by lazy {
-        runCatching { androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MUTE_AUDIO) }
-            .getOrDefault(false)
-    }
-    internal fun toggleWebMute() {
-        if (!webMuteAvailable || returnReady || nativeWebAudible) return
-        if (webAudio == WebAudio.Silent) selectWebAudio(webAudioBeforeMute)
-        else selectWebAudio(WebAudio.Silent)
+    internal val playerBrowserChannel get() = if (!browserOwnsMedia && returnSelected) returnChannel ?: browserChannel else browserChannel
+    internal val browserStripSource get() = when {
+        browserOwnsMedia && mediaOutput || nativeWebAudible -> "PCM → MIXER"
+        !browserOwnsMedia && returnReady -> "USB → MIXER"
+        !browserOwnsMedia && returnSelected -> "WAITING FOR USB"
+        !browserOwnsMedia && webAudio == WebAudio.Silent -> "WEB MUTED"
+        !browserOwnsMedia && (!webMixerAvailable || !mixerPage) -> "PCM UNAVAILABLE"
+        else -> "WAITING FOR PCM"
     }
     internal val mediaChannel get() = state.channels.firstOrNull { it.nativeId == sourceOwners[0] } ?: state.mediaReserve
     internal val returnSelected get() = webAudio == WebAudio.UsbReturn
@@ -194,17 +183,16 @@ class MainActivity : Activity() {
         if (webPcmConfirming) "VERIFYING BROWSER PCM" else "BROWSER PCM → MIXER"
     } else when (webAudio) {
         WebAudio.Silent -> "WEB MUTED"
-        WebAudio.Mixer -> webPcmStatus.ifBlank { "CHECKING PCM · DIRECT" }
-        WebAudio.Direct -> when {
-            returnReady -> "SWITCHING AUDIO SOURCE"
-            deviceVolume.adjustable && deviceVolume.index == 0 -> "RAISE BROWSER FADER"
-            else -> "DIRECT · NO MIXER PCM"
+        WebAudio.Mixer -> when {
+            !webMixerAvailable -> "WEBVIEW PCM UNAVAILABLE"
+            !mixerPage -> "PAGE PCM UNAVAILABLE"
+            else -> webPcmStatus.ifBlank { "WAITING FOR MIXER PCM" }
         }
         WebAudio.UsbReturn -> when {
-            !hasMicrophone() -> "USB INPUT DENIED · DIRECT"
-            returnChannel == null -> "USB UNPATCHED · DIRECT"
-            !returnReady -> "USB UNAVAILABLE · DIRECT"
-            else -> "USB RETURN → MAIN"
+            !hasMicrophone() -> "USB INPUT PERMISSION NEEDED"
+            returnChannel == null -> "ASSIGN USB RETURN"
+            !returnReady -> "WAITING FOR USB RETURN"
+            else -> "USB RETURN → MIXER"
         }
     }
     internal val sonKuStatus get() = when {
@@ -267,7 +255,6 @@ class MainActivity : Activity() {
         devices = getSystemService(AudioManager::class.java)
         mediaRouter = getSystemService(MediaRouter::class.java)
         volumeControlStream = AudioManager.STREAM_MUSIC
-        readDeviceVolume()
         console = MixerView(this, state)
         player = LocalPcmPlayer(this) { reconcile(); console.refresh() }
         browserPlayer = LocalPcmPlayer(this, browser = true) { updateBrowserMediaStatus(); reconcile(); console.refresh() }
@@ -298,7 +285,6 @@ class MainActivity : Activity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             immerse()
-            if (::console.isInitialized && readDeviceVolume()) console.invalidate()
         }
     }
 
@@ -326,7 +312,6 @@ class MainActivity : Activity() {
         reconcile()
         browser?.resume()
         syncBrowserAudio()
-        readDeviceVolume()
         console.startFrames()
         handler.postDelayed(outputHealth, 2000L)
     }
@@ -976,47 +961,7 @@ class MainActivity : Activity() {
             else browserMediaName, browserPlaying)
     }
 
-    internal fun readDeviceVolume(): Boolean {
-        val stream = AudioManager.STREAM_MUSIC
-        val next = DeviceVolume(devices.getStreamVolume(stream), devices.getStreamMinVolume(stream),
-            devices.getStreamMaxVolume(stream), devices.isVolumeFixed)
-        if (next == deviceVolume) return false
-        deviceVolume = next
-        return true
-    }
-
-    internal fun setDeviceVolume(fraction: Float) {
-        val volume = deviceVolume
-        val target = volume.at(fraction)
-        if (!volume.adjustable || target == volume.index) return
-        runCatching { devices.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0) }
-        if (readDeviceVolume()) console.invalidate()
-    }
-
-    internal fun showDeviceVolume() {
-        readDeviceVolume()
-        val volume = deviceVolume
-        val seek = android.widget.SeekBar(this).apply {
-            max = volume.maximum - volume.minimum
-            progress = volume.index - volume.minimum
-            isEnabled = !volume.fixed
-            contentDescription = "Android media volume"
-            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar) = Unit
-                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar) = Unit
-                override fun onProgressChanged(seekBar: android.widget.SeekBar, progress: Int, fromUser: Boolean) {
-                    if (fromUser && max > 0) setDeviceVolume(progress.toFloat() / max)
-                }
-            })
-        }
-        AlertDialog.Builder(this).setTitle("Browser volume")
-            .setMessage(if (volume.fixed) "Volume is controlled by the connected device."
-                else "Adjusts Android media volume.")
-            .setView(seek).setPositiveButton("Done", null).show()
-    }
-
     private fun syncBrowserAudio() {
-        browser?.deviceAudio(foreground && webPlaybackSelected && browserAudio && !browserOwnsMedia)
         browser?.captureAudio(webPcmEligible)
     }
 
@@ -1058,8 +1003,8 @@ class MainActivity : Activity() {
     }
 
     private fun updateWebPcmStatus(status: String) {
-        val message = "$status · DIRECT"
-        if (!mixerWebSelected || webPcmActive || webPcmStatus == message) return
+        val message = status
+        if (!webPcmEligible || webPcmActive || webPcmStatus == message) return
         webPcmStatus = message
         console.refresh()
     }
@@ -1085,9 +1030,9 @@ class MainActivity : Activity() {
 
     internal fun chooseWebAudio() {
         if (browserOwnsMedia) return
-        val sources = WebPlaybackPolicy.availableSources(webMixerAvailable)
+        val sources = WebAudio.entries
         AlertDialog.Builder(this)
-            .setTitle(if (webMixerAvailable) "Player audio source" else "Mixer PCM unavailable on this WebView")
+            .setTitle("Browser audio source")
             .setSingleChoiceItems(sources.map(WebAudio::label).toTypedArray(), sources.indexOf(webAudio)) { dialog, index ->
                 dialog.dismiss()
                 val source = sources[index]
@@ -1110,8 +1055,7 @@ class MainActivity : Activity() {
     }
 
     private fun selectWebAudio(source: WebAudio) {
-        if (source == WebAudio.Silent && requestedWebAudio != WebAudio.Silent) webAudioBeforeMute = requestedWebAudio
-        requestedWebAudio = source
+        webAudio = source
         webPcmStatus = ""
         webPcmRetryAfter = 0
         resetWebPcm()
@@ -1123,9 +1067,7 @@ class MainActivity : Activity() {
 
     private fun browserMixerPageChanged(eligible: Boolean) {
         if (mixerPage == eligible) return
-        val previous = webAudio
         mixerPage = eligible
-        if (previous == webAudio) return
         webPcmStatus = ""
         webPcmRetryAfter = 0
         resetWebPcm()
@@ -1144,7 +1086,7 @@ class MainActivity : Activity() {
             return
         }
         if (!foreground) return
-        val pane = browser ?: BrowserPane(this, content, webPlaybackSelected && browserAudio,
+        val pane = browser ?: BrowserPane(this, content,
             ::openBrowserMedia, ::leaveBrowserMedia, ::toggleBrowserMedia,
             ::acceptWebPacket, { resetWebPcm() }, ::updateWebPcmStatus, ::browserMixerPageChanged, console::playerMenu).also {
             content.addView(it, FrameLayout.LayoutParams(1, 1))
@@ -1165,19 +1107,16 @@ class MainActivity : Activity() {
     }
 
     private fun applyState() {
-        // Withdraw the old PCM lane before unmuting the WebView. The new
-        // output may recover before the next UI callback or browser packet.
+        // Withdraw stale PCM so the browser lane cannot play after recovery
+        // until the current mixer output has been admitted.
         if (webPcmActive && !mediaOutput) {
             webPcmActive = false
             webPcmConfirming = false
             webPcmEpoch++
             browserPlayer.resetWebPlayback(false)
-            webPcmStatus = "PCM INTERRUPTED · DIRECT"
+            webPcmStatus = "PCM INTERRUPTED"
             scheduleWebPcmTimeout()
         }
-        // Request WebView mute before admitting the active return graph.
-        // Restore direct playback after native route publication on loss.
-        if (!browserAudio) syncBrowserAudio()
         val accepted = controlDispatch.publish(state, returnSignal, capturing, monitoring, mediaPlaying, browserPlaying,
             hardwareMonitor = outputChannels == 4 && state.outputPatch in firstSplitAux until splitPfl)
         if (webPcmActive && !accepted) {
@@ -1185,7 +1124,7 @@ class MainActivity : Activity() {
             handler.post(webPcmTimeout)
         }
         NativeAudio.setSonKuEnabled(state.sonKuOn)
-        if (browserAudio) syncBrowserAudio()
+        syncBrowserAudio()
     }
 
 }

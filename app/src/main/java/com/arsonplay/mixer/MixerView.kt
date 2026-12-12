@@ -111,17 +111,12 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private var now = 0L
     private var frames = false
     private var faultCheck = 0L
-    private var volumeCheck = 0L
     private var meterMode = -1
     private val hits = mutableListOf<Hit>()
     private val frame = object : Runnable {
         override fun run() {
             if (!frames) return
             val time = SystemClock.uptimeMillis()
-            if (state.page == Page.PLAYER && browserSelected && host.directWebControls && time - volumeCheck >= 250L) {
-                volumeCheck = time
-                if (host.readDeviceVolume()) invalidate()
-            }
             val active = host.metersLive
             pollAnalysis(time)
             val meterPage = state.page in meterPages
@@ -1196,7 +1191,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             key(c, "MIX", 5f, 2f, 60f, 37f) { show(Page.MIX) }
             key(c, "BACK", 70f, 2f, 60f, 37f) { back() }
         }
-        val channel = if (browserSelected) { if (host.browserOwnsMedia || host.mixerWebSelected || host.webPcmActive) host.browserChannel else host.returnChannel } else host.mediaChannel
+        val channel = if (browserSelected) host.playerBrowserChannel else host.mediaChannel
         if (layout.strips) {
             if (browserSelected) {
                 drawPlayerMic(c, layout.stripWidth)
@@ -1208,24 +1203,15 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     state.selected = state.channels.indexOf(selected); state.editingMain = false; show(Page.EDIT)
                 }
             }
-            if (browserSelected && host.directWebControls) drawWebVolume(c, layout.sourceX, layout.stripWidth)
-            else if (channel != null) {
-                strip(c, layout.sourceX, channel, channel.level, meters[state.channels.indexOf(channel)], false,
-                    label = if (browserSelected) "BROWSER" else channel.name,
-                    width = layout.stripWidth,
-                    tone = if (browserSelected) Tone.RUBY else channel.tone,
-                    source = if (browserSelected) {
-                        if (host.browserOwnsMedia || host.webPcmActive) "PCM → MIXER"
-                        else if (host.mixerWebSelected) "WAITING FOR PCM"
-                        else if (host.returnReady) "USB PCM → MAIN" else "WAITING FOR USB"
-                    } else sourceLabel(channel),
-                    set = { channel.level = it; state.changed(); invalidate() }) {
-                    if (browserSelected && (host.browserOwnsMedia || host.mixerWebSelected || host.webPcmActive)) {
-                        state.selected = state.channels.indexOf(channel); state.editingMain = false; show(Page.EDIT)
-                    } else host.chooseInput(channel)
-                }
-            } else if (browserSelected) {
-                drawWebVolume(c, layout.sourceX, layout.stripWidth)
+            strip(c, layout.sourceX, channel, channel.level, meters[state.channels.indexOf(channel)], false,
+                label = if (browserSelected) "BROWSER" else channel.name,
+                width = layout.stripWidth,
+                tone = if (browserSelected) Tone.RUBY else channel.tone,
+                source = if (browserSelected) host.browserStripSource else sourceLabel(channel),
+                set = { channel.level = it; state.changed(); invalidate() }) {
+                state.selected = state.channels.indexOf(channel)
+                state.editingMain = false
+                show(Page.EDIT)
             }
             if (!browserSelected) {
                 strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false,
@@ -1239,7 +1225,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             art.rounded(c, left, PlayerLayout.top, right, PlayerLayout.bottom, 4f, 0xff0a1013.toInt())
             art.text(c, host.mediaName.ifBlank { "Choose a file or audio link" }.take(44),
                 (left + right) * .5f, 111f, 14f, CYAN)
-            art.text(c, host.mediaStatus.ifBlank { channel?.let { "${it.name} · PCM TO MAIN" } ?: "ASSIGN LOCAL MEDIA" },
+            art.text(c, host.mediaStatus.ifBlank { "${channel.name} · PCM TO MAIN" },
                 (left + right) * .5f, 140f, 10f, LABEL)
             val buttonWidth = min(120f, (width - 24f) / 3f)
             val first = (left + right - 3f * buttonWidth - 12f) * .5f
@@ -1285,7 +1271,6 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 }
             } else {
                 actions += "Audio source" to { host.chooseWebAudio() }
-                actions += "Android device volume (direct only)" to { host.showDeviceVolume() }
             }
             actions += (if (focusBrowser) "Show Mic and Browser faders" else "Expand browser") to {
                 focusBrowser = !focusBrowser; refresh()
@@ -1296,19 +1281,6 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         AlertDialog.Builder(host).setTitle(if (browserSelected) "Browser · ${host.webStatus}" else "Player")
             .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }
             .show()
-    }
-
-    private fun drawWebVolume(c: Canvas, x: Float, width: Float) {
-        val volume = host.deviceVolume
-        strip(c, x, state.main, 0f, emptyMeter, false,
-            label = "BROWSER", width = width, source = if (!host.browserAudio) "WEB MUTED" else if (volume.fixed) "DEVICE VOLUME" else "ANDROID VOL · NO PCM",
-            tone = Tone.RUBY, keys = false,
-            readout = if (volume.fixed) "DEVICE" else "${volume.percent}%",
-            position = volume.faderPosition,
-            onPosition = { host.setDeviceVolume(1f - it) },
-            faderEnabled = volume.adjustable, muteLit = !host.browserAudio,
-            muteAction = if (host.webMuteAvailable) ({ host.toggleWebMute() }) else null,
-            set = {}) { host.showDeviceVolume() }
     }
 
     fun showBrowser() { host.switchToWeb(); browserSelected=true; show(Page.PLAYER) }
