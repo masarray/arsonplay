@@ -30,8 +30,11 @@ public:
     static constexpr unsigned channels=14, dspStride=26, stride=29, masterSize=20;
     static constexpr unsigned main=channels*stride, flags=main+masterSize, sends=flags+6, buses=sends+channels*8;
     static constexpr unsigned sendMutes=buses+17, busMutes=sendMutes+channels*8, fxParams=busMutes+8;
-    static constexpr unsigned toneStride=8, tone=fxParams+8, pfl=tone+(channels+1)*toneStride, truePeak=pfl+1, count=truePeak+1;
-    static constexpr unsigned renderMain=channels*dspStride, renderSends=renderMain+masterSize, renderBuses=renderSends+channels*16, renderFx=renderBuses+9, renderTone=renderFx+8, renderPfl=renderTone+(channels+1)*toneStride, renderTruePeak=renderPfl+1, renderCount=renderTruePeak+1;
+    static constexpr unsigned toneStride=8, tone=fxParams+8, pfl=tone+(channels+1)*toneStride, truePeak=pfl+1;
+    static constexpr unsigned liveMuteMask=truePeak+1, liveFxMute=liveMuteMask+1, monitorSource=liveFxMute+1;
+    static constexpr unsigned monitorMe=monitorSource+1, monitorBand=monitorMe+1, auxEq=monitorBand+1, reverbDamping=auxEq+12, count=reverbDamping+1;
+    static constexpr unsigned renderMain=channels*dspStride, renderSends=renderMain+masterSize, renderBuses=renderSends+channels*16, renderFx=renderBuses+9, renderTone=renderFx+8, renderPfl=renderTone+(channels+1)*toneStride, renderTruePeak=renderPfl+1;
+    static constexpr unsigned renderAuxEq=renderTruePeak+1, renderDamping=renderAuxEq+12, renderCount=renderDamping+1;
     // Row: patch, trim dB, level dB, pan, existing DSP fields 4..25,
     // stable channel ID, mute, solo. MAIN uses level dB plus existing DSP.
     // Flags: return capture, capturing, monitoring, player playing, MAIN mute.
@@ -103,6 +106,7 @@ private:
         next.firstSound=channelId(player!=12?player:free);
         const bool returning=in[flags]>.5f && ret!=channels;
         const bool capturing=in[flags+1]>.5f, monitoring=in[flags+2]>.5f, playing=in[flags+3]>.5f;
+        const auto muted = static_cast<unsigned>(std::clamp(in[liveMuteMask], 0.f, float((1u << channels)-1)));
         bool anySolo=false;
         for(unsigned c=0;c<channels;++c){
             const auto* row=in.data()+c*stride;
@@ -117,8 +121,12 @@ private:
                 route==Patch::browser?in[flags+5]>.5f:
                 route==Patch::usbReturn?capturing:
                 sourceId(route)==SourceId::physical?capturing&&(monitoring||(!playing&&in[flags+5]<=.5f)):false;
-            anySolo|=active&&row[28]>.5f;
+            anySolo|=active&&row[28]>.5f&&!(muted & (1u << c));
         }
+        const auto monitored = static_cast<unsigned>(std::clamp(in[monitorSource], 0.f, float(channels)));
+        const auto patch = static_cast<unsigned>(std::clamp(in[buses+16], 0.f, 9.f));
+        const int monitorBus = monitored > 0 && patch >= 5 && patch <= 8 ? static_cast<int>(patch)-5 : -1;
+        const float me = gain(in[monitorMe]), band = gain(in[monitorBand]);
         Controls::Snapshot out{};
         for(unsigned c=0;c<channels;++c){
             const auto* row=in.data()+c*stride;
@@ -126,27 +134,31 @@ private:
             std::copy_n(row,dspStride,p);
             p[0]=float(unsigned(next.edges[c].route));
             p[1]=std::pow(10.f,std::clamp(row[1],-24.f,24.f)/20.f);
-            const float amplitude=row[27]>.5f||(anySolo&&row[28]<=.5f)?0.f:gain(row[2]);
+            const bool channelMuted = row[27] > .5f || (muted & (1u << c));
+            const float amplitude=channelMuted||(anySolo&&row[28]<=.5f)?0.f:gain(row[2]);
             const float pan=std::clamp(row[3],-1.f,1.f);
             p[2]=amplitude*(1.f-std::max(0.f,pan));
             p[3]=amplitude*(1.f+std::min(0.f,pan));
             for(unsigned b=0;b<8;++b){
                 const bool pre=in[buses+8+b]>.5f;
                 const float send=gain(in[sends+c*8+b]);
-                const bool audible=row[27]<=.5f&&(!anySolo||row[28]>.5f);
-                const float scalar=audible && in[sendMutes+c*8+b]<=.5f ? send*(pre?1.f:gain(row[2])) : 0.f;
+                const bool audible=!channelMuted&&(!anySolo||row[28]>.5f);
+                const float balance = static_cast<int>(b) == monitorBus ? (c+1 == monitored ? me : band) : 1.f;
+                const float scalar=audible && in[sendMutes+c*8+b]<=.5f ? send*(pre?1.f:gain(row[2]))*balance : 0.f;
                 out[renderSends+c*16+b*2]=scalar*(1.f-std::max(0.f,pan));
                 out[renderSends+c*16+b*2+1]=scalar*(1.f+std::min(0.f,pan));
             }
         }
         std::copy_n(in.data()+main,masterSize,out.data()+renderMain);
         out[renderMain]=in[flags+4]>.5f?0.f:gain(in[main]);
-        for(unsigned b=0;b<8;++b)out[renderBuses+b]=in[busMutes+b]>.5f ? 0.f : gain(in[buses+b]);
+        for(unsigned b=0;b<8;++b)out[renderBuses+b]=(in[busMutes+b]>.5f || (b>=4 && in[liveFxMute]>.5f)) ? 0.f : gain(in[buses+b]);
         std::copy_n(in.data()+fxParams,8,out.data()+renderFx);
         std::copy_n(in.data()+tone,(channels+1)*toneStride,out.data()+renderTone);
         out[renderBuses+8]=std::clamp(std::floor(in[buses+16]),0.f,9.f);
         out[renderPfl]=std::clamp(std::floor(in[pfl]),-1.f,float(channels-1));
         out[renderTruePeak]=in[truePeak]>.5f?1.f:0.f;
+        std::copy_n(in.data()+auxEq,12,out.data()+renderAuxEq);
+        out[renderDamping]=std::clamp(in[reverbDamping],0.f,1.f);
         // Fixed-size preparation on intent thread, not audio callback. Publish
         // one atomic transaction; unchanged effective controls need no write.
         if(!projected_){

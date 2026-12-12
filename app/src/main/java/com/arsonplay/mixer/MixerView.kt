@@ -34,6 +34,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private var collecting = true
     private var pointer = -1
     private var held: Hit? = null
+    private val secondaryFaders = android.util.SparseArray<Hit>()
     private var downX = 0f
     private var downY = 0f
     private var parentPage = Page.EDIT
@@ -41,6 +42,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private var browserSelected = true
     private var focusBrowser = false
     private val analysisResult = FloatArray(96)
+    private val auxSpectrum = FloatArray(96)
+    private var auxSpectrumReady = false
     private var analysisBusy = false
     private var disposed = false
     private var analysisTarget = -1
@@ -58,12 +61,16 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         analysisToken = analysisSequence or (target + 1)
         NativeAudio.setRtaTarget(analysisToken)
         graph.clearSpectrum()
+        auxSpectrumReady = false
     }
 
     private fun pollAnalysis(time: Long) {
-        val target = if (state.page == Page.EQ && state.channel.rta && host.metersLive) {
-            if (state.editingMain) state.channels.size else state.selected
-        } else -1
+        val target = when {
+            !host.metersLive -> -1
+            state.page == Page.AUX_EQ -> state.channels.size + 1 + state.auxBus
+            state.page == Page.EQ && state.channel.rta -> if (state.editingMain) state.channels.size else state.selected
+            else -> -1
+        }
         setAnalysisTarget(target, if (target >= 0) NativeAudio.renderRate() else 0)
         if (target < 0 || analysisBusy || disposed || time - analysisTime < 100L) return
         analysisTime = time
@@ -76,7 +83,10 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             analysisHandler.post {
                 if (!disposed && frames && token == analysisToken &&
                     rate == NativeAudio.renderRate() && ready) {
-                    graph.setSpectrum(analysisResult)
+                    if (state.page == Page.AUX_EQ) {
+                        analysisResult.copyInto(auxSpectrum)
+                        auxSpectrumReady = true
+                    } else graph.setSpectrum(analysisResult)
                     invalidate()
                 }
                 analysisBusy = false
@@ -142,7 +152,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private data class Hit(val bounds: RectF, val click: (() -> Unit)? = null,
-        val drag: ((Float, Float) -> Unit)? = null)
+        val drag: ((Float, Float) -> Unit)? = null, val fader: Boolean = false)
 
     fun startFrames() {
         if (frames) return
@@ -198,6 +208,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             Page.PLAYER -> drawPlayer(c)
             Page.IO -> drawIo(c)
             Page.SESSION -> drawSession(c)
+            Page.MONITOR -> drawMonitor(c)
+            Page.AUX_EQ -> drawAuxEq(c)
         }
         collecting = false
         c.restore()
@@ -234,6 +246,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     fun back() = show(when (state.page) {
         Page.CHANNEL_AUX, Page.CHANNEL_FX -> Page.EDIT
         Page.FX_EDIT -> Page.FX
+        Page.AUX_EQ -> Page.AUX
         in graphPages -> parentPage
         else -> Page.MIX
     })
@@ -244,38 +257,59 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         if (collecting) hits += Hit(RectF(l, t, l + w, t + h), click = onClick)
     }
 
-    private fun drag(l: Float, t: Float, w: Float, h: Float, onDrag: (Float, Float) -> Unit) {
-        if (collecting) hits += Hit(RectF(l, t, l + w, t + h), drag = onDrag)
+    private fun drag(l: Float, t: Float, w: Float, h: Float, fader: Boolean = false, onDrag: (Float, Float) -> Unit) {
+        if (collecting) hits += Hit(RectF(l, t, l + w, t + h), drag = onDrag, fader = fader)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val changeIndex = event.actionIndex
         val changeId = event.getPointerId(changeIndex)
-        val currentIndex = if (pointer < 0) changeIndex else event.findPointerIndex(pointer)
-        if (currentIndex < 0) return true
-        val x = (event.getX(currentIndex) - originX) / scale
-        val y = (event.getY(currentIndex) - originY) / scale
+        fun x(i: Int) = (event.getX(i) - originX) / scale
+        fun y(i: Int) = (event.getY(i) - originY) / scale
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pointer = changeId
-                downX = x
-                downY = y
-                held = hits.lastOrNull { it.bounds.contains(x, y) }
-                graph.beginIfHandle(x, y, state.page)
-                held?.drag?.invoke(x, y)
-                return true
+                downX = x(changeIndex)
+                downY = y(changeIndex)
+                held = hits.lastOrNull { it.bounds.contains(downX, downY) }
+                graph.beginIfHandle(downX, downY, state.page)
+                held?.drag?.invoke(downX, downY)
             }
-            MotionEvent.ACTION_MOVE -> held?.drag?.invoke(x, y)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> if (changeId == pointer) {
-                val hit = held
-                if (hit?.click != null && hit.bounds.contains(x, y)) {
-                    hit.click.invoke()
-                    performClick()
-                } else if (hit == null && state.page in deckPages &&
-                    kotlin.math.abs(x - downX) > 60f && kotlin.math.abs(y - downY) < 60f) {
-                    changeBank(if (x > downX) -1 else 1, bankCapacity(state.page in sendPages))
+            MotionEvent.ACTION_POINTER_DOWN -> if (held?.fader == true || secondaryFaders.size() > 0) {
+                val x = x(changeIndex)
+                val y = y(changeIndex)
+                val hit = hits.lastOrNull { it.fader && it.bounds.contains(x, y) }
+                if (hit != null && hit !== held && secondaryFaders.indexOfValue(hit) < 0) {
+                    secondaryFaders.put(changeId, hit)
+                    hit.drag?.invoke(x, y)
                 }
-                releaseTouch()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val primary = event.findPointerIndex(pointer)
+                if (primary >= 0) held?.drag?.invoke(x(primary), y(primary))
+                for (i in 0 until secondaryFaders.size()) {
+                    val index = event.findPointerIndex(secondaryFaders.keyAt(i))
+                    if (index >= 0) secondaryFaders.valueAt(i).drag?.invoke(x(index), y(index))
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                if (changeId == pointer) {
+                    val hit = held
+                    val x = x(changeIndex)
+                    val y = y(changeIndex)
+                    pointer = -1
+                    held = null
+                    graph.endTouch()
+                    if (hit?.click != null && hit.bounds.contains(x, y)) {
+                        hit.click.invoke()
+                        performClick()
+                    } else if (hit == null && state.page in deckPages &&
+                        kotlin.math.abs(x - downX) > 60f && kotlin.math.abs(y - downY) < 60f) {
+                        changeBank(if (x > downX) -1 else 1, bankCapacity(state.page in sendPages))
+                    }
+                }
+                secondaryFaders.remove(changeId)
+                if (event.actionMasked == MotionEvent.ACTION_UP) releaseTouch()
             }
             MotionEvent.ACTION_CANCEL -> releaseTouch()
         }
@@ -286,6 +320,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         graph.endTouch()
         pointer = -1
         held = null
+        secondaryFaders.clear()
         invalidate()
     }
 
@@ -332,11 +367,11 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         key(c, "❯", x, 2f, w, 37f) { changeBank(1, count) }
         x += step
         val bankTag = if (wide) 40f else 20f
-        art.text(c, "${state.bank + 1}–${min(state.bank + count, state.channels.size)}", x + bankTag * .45f, 23f, if (wide) 10f else 7f, LABEL)
+        art.text(c, "${state.bank + 1}–${min(state.bank + count, deck().size)}", x + bankTag * .45f, 23f, if (wide) 10f else 7f, LABEL)
         x += bankTag
         button("I/O", Page.IO)
         button("EDIT", Page.EDIT)
-        button("MENU", Page.SESSION)
+        key(c, "MENU", x, 2f, w, 37f) { liveMenu() }
     }
 
     private fun editorHeader(c: Canvas, title: String, detail: String) {
@@ -355,15 +390,24 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         else -> "READY · ANDROID MEDIA"
     }
 
+    private var visibleMask = -1
+    private var visibleDeck: List<Int> = state.channels.indices.toList()
+
+    private fun deck(): List<Int> {
+        val mask = state.viewGroups.getOrElse(state.viewGroup) { 0 }
+        if (mask != visibleMask) { visibleMask = mask; visibleDeck = state.visibleIndices() }
+        return visibleDeck
+    }
+
     private fun bankCapacity(withBus: Boolean) =
-        visibleChannels(canvasWidth, if (withBus) sendWidth() else 0f, state.channels.size)
+        visibleChannels(canvasWidth, if (withBus) sendWidth() else 0f, deck().size)
 
     private fun sendWidth() = if (canvasWidth < 465f) 91f else 145f
 
     private fun changeBank(direction: Int, count: Int) {
         if (count <= 0) return
-        state.bank = (state.bank + direction * count).coerceIn(0, state.channels.size - count)
-        state.selected = state.bank
+        state.bank = (state.bank + direction * count).coerceIn(0, deck().size - count)
+        state.selected = deck()[state.bank]
         state.changed(false)
         refresh()
     }
@@ -373,7 +417,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val send = page in sendPages
         val aux = page == Page.AUX
         val count = bankCapacity(send)
-        val bank = state.bank.coerceAtMost(state.channels.size - count)
+        val bank = state.bank.coerceIn(0, deck().size - count)
         if (bank != state.bank) {
             state.bank = bank
             state.changed(false)
@@ -386,7 +430,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val masterX = inner + count * step
         val bus = if (aux) state.auxBus else state.fxBus
         for (column in 0 until count) {
-            val index = bank + column
+            val index = deck()[bank + column]
             val channel = state.channels[index]
             val x = inner + column * step
             val value = when (page) {
@@ -407,7 +451,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             }
             val sendIndex = bus + if (aux) 0 else 4
             strip(c, x, channel, value, meters[index], page == Page.GAIN, width = stripWidth, set = write,
-                keys = !send, muteLit = if (send) channel.sendMute[sendIndex] else channel.mute,
+                keys = !send, muteLit = if (send) channel.sendMute[sendIndex]
+                    else channel.mute || (state.effectiveMuteMask() and (1 shl index)) != 0,
                 muteAction = if (send) ({ toggleSendMute(channel, sendIndex) }) else null) {
                 state.selected = index
                 state.editingMain = false
@@ -421,9 +466,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             strip(c, x, state.main, levels[bus], sendMeters[busIndex], false,
                 if (aux) "AUX ${bus + 1}" else "FX ${bus + 1}", if (aux) "AUX MASTER" else "FX RETURN",
                 if (aux) Tone.TEAL else Tone.PURPLE, keys = false, width = stripWidth,
-                muteLit = state.busMute[busIndex], muteAction = { toggleBusMute(busIndex) },
+                muteLit = state.busMute[busIndex] || !aux && state.muteFx, muteAction = { toggleBusMute(busIndex) },
                 set = { v -> levels[bus] = v; state.changed(); invalidate() }) {
-                if (aux) show(Page.CHANNEL_AUX) else show(Page.FX_EDIT)
+                if (aux) show(Page.AUX_EQ) else show(Page.FX_EDIT)
             }
             val width = min(106f, sendWidth() - 12f)
             val kx = deckWidth + (sendWidth() - width) * .5f
@@ -504,7 +549,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         }
         key(c, if (aux) "AUX MIX" else "FX MIX", canvasWidth - 115f, 351f, 106f, 40f, style = "wide") {
             val count = bankCapacity(true)
-            state.bank = (state.selected / count * count).coerceAtMost(state.channels.size - count)
+            val selectedInDeck = deck().indexOf(state.selected).coerceAtLeast(0)
+            state.bank = (selectedInDeck / count * count).coerceAtMost(deck().size - count)
             show(if (aux) Page.AUX else Page.FX)
         }
     }
@@ -520,22 +566,30 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val left = 133f
         val width = canvasWidth - left - 20f
         if (pong) drawPongTempo(c, left, width)
-        horizontal(c, "TIME", left, if (pong) 130f else 90f, width, state.fxTime[bus], fxTimeMin[bus], fxTimeMax[bus],
+        horizontal(c, if (bus == 0) "PRE-DELAY" else "TIME", left, if (pong) 130f else 90f, width, state.fxTime[bus], fxTimeMin[bus], fxTimeMax[bus],
             "${state.fxTime[bus].roundToInt()} ms") {
             if (pong) delayTempo.reset()
             state.fxTime[bus] = it
             state.changed()
         }
         val shape = state.fxShape[bus]
-        horizontal(c, if (bus == 3) "DEPTH" else "FEEDBACK", left, if (pong) 200f else 168f, width, shape, 0f, fxShapeMax[bus],
-            if (bus == 3) String.format(java.util.Locale.US, "%.1f ms", shape) else "${(shape * 100f).roundToInt()}%") {
+        val shapeLabel = when (bus) { 0 -> "DECAY"; 3 -> "DEPTH"; else -> "FEEDBACK" }
+        val shapeText = when (bus) {
+            0 -> String.format(java.util.Locale.US, "%.2f s", .25f + shape * 5f)
+            3 -> String.format(java.util.Locale.US, "%.1f ms", shape)
+            else -> "${(shape * 100f).roundToInt()}%"
+        }
+        horizontal(c, shapeLabel, left, if (pong) 200f else 168f, width, shape, 0f, fxShapeMax[bus], shapeText) {
             state.fxShape[bus] = it; state.changed()
         }
-        key(c, "RESET", left, if (pong) 276f else 251f, min(width, 106f), 43f, style = "wide") {
+        if (bus == 0) horizontal(c, "DAMPING", left, 230f, width, state.reverbDamping, 0f, 1f,
+            "${(state.reverbDamping * 100f).roundToInt()}%") { state.reverbDamping = it; state.changed() }
+        key(c, "RESET", left, if (bus == 0) 296f else if (pong) 276f else 251f, min(width, 106f), 43f, style = "wide") {
             if (pong) {
                 delayTempo.reset()
                 state.pongDivision = DelayDivision.EIGHTH
             }
+            if (bus == 0) state.reverbDamping = .55f
             state.fxTime[bus] = fxTimeDefault[bus]
             state.fxShape[bus] = fxShapeDefault[bus]
             state.changed()
@@ -630,7 +684,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val capY = 75f + 209f * (position ?: FaderLaw.position(value, trim))
         art.rounded(c, 72f, capY - 20f, 99f, capY + 32f, 4f, 0x88000000.toInt())
         art.image(c, "fader-colors/${tone.asset}.png", 71.5f, capY - 27f, 27f, 54f)
-        if (faderEnabled) drag(x + 64f * sx, 92f, 51f * sx, 263f) { _, y ->
+        if (faderEnabled) drag(x + 61f * sx, 90f, 55f * sx, 267f, fader = true) { _, y ->
             val pos = ((y - 119f) / 209f).coerceIn(0f, 1f)
             if (onPosition != null) onPosition(pos) else set(FaderLaw.value(pos, trim))
         }
@@ -1102,7 +1156,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun drawMeters(c: Canvas) {
-        editorHeader(c, Page.METERS.title, signalStatus())
+        editorHeader(c, Page.METERS.title, "")
+        key(c, "MENU", canvasWidth - 140f, 2f, 66f, 37f) { liveMenu() }
         art.rect(c, 6f, 49f, canvasWidth - 6f, 387f, 0xff151e22.toInt())
         val step = (canvasWidth - 38f) / meterLabels.size
         val laneScale = min(1f, step / 31f)
@@ -1295,33 +1350,223 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         art.text(c, state.channel.name, x2, 289f, 11f, CYAN, Paint.Align.LEFT, 600)
         key(c, "CHANNEL SOURCE", x1, 314f, min(col, 146f), 40f, style = "wide") { host.chooseInput(state.channel) }
         art.text(c, sourceLabel(state.channel), x2, 328f, 10f, LABEL, Paint.Align.LEFT)
+        key(c, if (host.audioProfileEnabled) "STOP PROFILING" else "PROFILE AUDIO", x1, 351f,
+            min(col, 146f), 38f, host.audioProfileEnabled, "wide") { host.toggleAudioProfile() }
         key(c, "COPY DIAGNOSTICS", x2, 351f, min(col, 146f), 38f, style = "wide") { host.copyDiagnostics() }
     }
 
-    private fun drawSession(c: Canvas) {
-        editorHeader(c, Page.SESSION.title, "")
-        val margin = max(8f, canvasWidth * .08f)
-        val width = canvasWidth - 2 * margin
-        for (i in 0..3) {
-            val y = 58f + i * 68f
-            val slot = i + 1
-            val exists = state.snapshotExists(slot)
-            art.rounded(c, margin, y, margin + width, y + 56f, 3f, 0xff141d21.toInt())
-            art.text(c, "SNAPSHOT $slot", margin + 14f, y + 20f, 12f, INK, Paint.Align.LEFT, 600)
-            art.text(c, if (exists) "SAVED" else "EMPTY", margin + 14f, y + 39f, 9f, DIM, Paint.Align.LEFT)
-            val w = min(width * .27f, 140f)
-            key(c, "SAVE", margin + width - 2 * w - 16f, y + 7f, w, 42f, style = "wide") {
-                state.saveSnapshot(slot); invalidate()
-            }
-            key(c, "RECALL", margin + width - w - 8f, y + 7f, w, 42f, exists, "wide") {
-                if (state.snapshotExists(slot)) {
-                    state.recallSnapshot(slot); graph.dirty(); updateMeters(); refresh()
+    private fun liveMenu() {
+        val tempo = (60000f / state.pongDivision.beatMs(state.fxTime[PONG_BUS])).roundToInt()
+        val actions = listOf<Pair<String, () -> Unit>>(
+            "Tap tempo · $tempo BPM" to { tapTempoDialog() },
+            (if (state.muteFx) "Unmute FX" else "Mute FX") to { state.muteFx = !state.muteFx; state.changed(); refresh() },
+            "Clear solo / PFL" to {
+                state.channels.forEach { it.solo = false }
+                state.pflChannel = -1
+                state.changed()
+                refresh()
+            },
+            "Jump to channel" to {
+                val indices = deck()
+                AlertDialog.Builder(host).setTitle("Jump to channel")
+                    .setItems(indices.map { state.channels[it].name }.toTypedArray()) { _, i ->
+                        val size = bankCapacity(false)
+                        state.bank = (i / size * size).coerceAtMost(indices.size - size)
+                        state.selected = indices[i]
+                        show(Page.MIX)
+                    }.show()
+            },
+            "Shows / Snapshots" to { show(Page.SESSION) },
+            "View groups" to { groupMenu(false) },
+            "Mute groups" to { groupMenu(true) },
+            "Monitor mix" to { show(Page.MONITOR) }
+        )
+        AlertDialog.Builder(host).setTitle("Live controls")
+            .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }.show()
+    }
+
+    private fun tapTempoDialog() {
+        delayTempo.reset()
+        val dialog = AlertDialog.Builder(host).setTitle("Tap tempo")
+            .setMessage("Tap to the beat")
+            .setPositiveButton("TAP", null).setNegativeButton("Done", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                delayTempo.tap(SystemClock.uptimeMillis())?.let { beat ->
+                    setPongBeat(beat)
+                    dialog.setMessage("${(60000f / beat).roundToInt()} BPM · ${state.fxTime[PONG_BUS].roundToInt()} ms")
                 }
             }
         }
-        val w = min(width * .43f, 146f)
-        key(c, "IMPORT SESSION", margin, 338f, w, 44f, style = "wide") { host.sessionFiles(false) }
-        key(c, "EXPORT SESSION", margin + width - w, 338f, w, 44f, style = "wide") { host.sessionFiles(true) }
+        dialog.show()
+    }
+
+    private fun groupMenu(mute: Boolean) {
+        val groups = if (mute) state.muteGroups else state.viewGroups
+        val labels = groups.indices.map { i ->
+            val on = if (mute) state.activeMuteGroups and (1 shl i) != 0 else state.viewGroup == i
+            "Group ${i + 1} · ${Integer.bitCount(groups[i])} channels" + if (on) " · ACTIVE" else ""
+        }
+        AlertDialog.Builder(host).setTitle(if (mute) "Mute groups" else "View groups")
+            .setItems(labels.toTypedArray()) { _, i ->
+                AlertDialog.Builder(host).setTitle("Group ${i + 1}")
+                    .setItems(arrayOf("Toggle group", "Assign channels")) { _, action ->
+                        if (action == 1) assignGroup(mute, i) else if (groups[i] != 0) {
+                            if (mute) {
+                                state.activeMuteGroups = state.activeMuteGroups xor (1 shl i)
+                                state.changed()
+                                refresh()
+                            } else {
+                                state.viewGroup = if (state.viewGroup == i) -1 else i
+                                state.bank = 0
+                                if (state.selected !in deck()) state.selected = deck().first()
+                                show(Page.MIX)
+                            }
+                        }
+                    }.show()
+            }.show()
+    }
+
+    private fun assignGroup(mute: Boolean, slot: Int) {
+        val groups = if (mute) state.muteGroups else state.viewGroups
+        val selected = BooleanArray(state.channels.size) { groups[slot] and (1 shl it) != 0 }
+        AlertDialog.Builder(host).setTitle("Group ${slot + 1} channels")
+            .setMultiChoiceItems(state.channels.map { it.name }.toTypedArray(), selected) { _, index, on -> selected[index] = on }
+            .setPositiveButton("Save") { _, _ ->
+                var mask = 0
+                selected.forEachIndexed { i, on -> if (on) mask = mask or (1 shl i) }
+                groups[slot] = mask
+                if (mute) state.activeMuteGroups = state.activeMuteGroups and (1 shl slot).inv()
+                if (!mute && state.viewGroup == slot) state.bank = 0
+                state.changed(mute)
+                refresh()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun drawMonitor(c: Canvas) {
+        val patch = state.outputPatch
+        val ready = patch in firstSplitAux until splitPfl && host.outputChannels == 4
+        editorHeader(c, Page.MONITOR.title, if (ready) "AUX ${patch - firstSplitAux + 1} · USB 3/4" else "USB MONITOR")
+        val left = 12f
+        val width = canvasWidth - 24f
+        key(c, state.channels.getOrNull(state.monitorMic)?.name ?: "ASSIGN ME", left, 58f, min(150f, width), 42f, style = "wide") {
+            AlertDialog.Builder(host).setTitle("Monitor source")
+                .setSingleChoiceItems((listOf("Off") + state.channels.map { it.name }).toTypedArray(), state.monitorMic + 1) { d, i ->
+                    state.monitorMic = i - 1
+                    state.changed()
+                    d.dismiss()
+                    refresh()
+                }.show()
+        }
+        if (ready) {
+            horizontal(c, "ME", left, 133f, width, state.monitorMe, -60f, 6f, formatDb(state.monitorMe, false)) {
+                state.monitorMe = it; state.changed()
+            }
+            horizontal(c, "BAND", left, 208f, width, state.monitorBand, -60f, 6f, formatDb(state.monitorBand, false)) {
+                state.monitorBand = it; state.changed()
+            }
+            art.text(c, "Adjusts existing AUX sends", canvasWidth / 2f, 296f, 11f, LABEL)
+        } else {
+            art.text(c, "Connect 4-channel USB and select MAIN + AUX", canvasWidth / 2f, 147f, 12f, LABEL)
+            key(c, "SMART I/O", left, 184f, min(width, 146f), 42f, style = "wide") { show(Page.IO) }
+        }
+    }
+
+    private fun drawAuxEq(c: Canvas) {
+        val bus = state.auxBus
+        editorHeader(c, "AUX ${bus + 1} / OUTPUT EQ", "RTA · POST EQ")
+        val x = 14f
+        val width = canvasWidth - 28f
+        art.rounded(c, x, 51f, x + width, 185f, 3f, 0xff131c20.toInt())
+        for (i in 0..3) {
+            val y = 61f + 37f * i
+            art.line(c, x + 2f, y, x + width - 2f, y, 0xff2a4148.toInt())
+        }
+        if (auxSpectrumReady) {
+            val step = (width - 8f) / (auxSpectrum.size - 1)
+            fun y(i: Int) = 176f - ((auxSpectrum[i] + 90f) / 90f).coerceIn(0f, 1f) * 110f
+            for (i in 1 until auxSpectrum.size)
+                art.line(c, x + 4f + (i - 1) * step, y(i - 1), x + 4f + i * step, y(i), CYAN, 1.5f)
+        }
+        val bandWidth = (width - 12f) / 3f
+        val labels = listOf("100 Hz", "1 kHz", "8 kHz")
+        for (i in 0..2) {
+            val index = bus * 3 + i
+            horizontal(c, labels[i], x + i * (bandWidth + 6f), 220f, bandWidth, state.auxEq[index],
+                -12f, 12f, formatDb(state.auxEq[index], false)) { state.auxEq[index] = it; state.changed() }
+        }
+        key(c, "FLAT", x, 291f, min(106f, width), 42f, style = "wide") {
+            state.auxEq.fill(0f, bus * 3, bus * 3 + 3)
+            state.changed()
+            invalidate()
+        }
+    }
+
+    private var sceneSlot = 1
+
+    private fun drawSession(c: Canvas) {
+        editorHeader(c, "SHOWS / SNAPSHOTS", "LOCAL SESSION")
+        val margin = 8f
+        val width = canvasWidth - 2 * margin
+        val actionWidth = min(132f, width * .25f)
+        key(c, "SESSION FILE", margin, 48f, min(120f, width / 3f), 38f, style = "wide") {
+            AlertDialog.Builder(host).setTitle("Session file")
+                .setItems(arrayOf("Import", "Export")) { _, i -> host.sessionFiles(i == 1) }.show()
+        }
+        key(c, "CHANNEL SAFES", margin + min(128f, width / 3f + 8f), 48f, min(146f, width / 2f), 38f, style = "wide") { editSafes() }
+        for (slot in 1..4) {
+            val y = 102f + (slot - 1) * 63f
+            val selected = sceneSlot == slot
+            val name = if (state.snapshotExists(slot)) state.sceneName(slot) else "Empty slot $slot"
+            art.rounded(c, margin, y, canvasWidth - actionWidth - 18f, y + 50f, 3f,
+                if (selected) 0xff31444b.toInt() else 0xff1b262c.toInt())
+            art.text(c, name.take(28), margin + 12f, y + 22f, 12f, INK, Paint.Align.LEFT, 600)
+            if (state.activeScene == slot) art.text(c, "ACTIVE", margin + 12f, y + 38f, 9f, CYAN, Paint.Align.LEFT)
+            click(margin, y, width - actionWidth - 10f, 50f) { sceneSlot = slot; refresh() }
+        }
+        val x = canvasWidth - actionWidth - margin
+        val exists = state.snapshotExists(sceneSlot)
+        key(c, "LOAD", x, 102f, actionWidth, 44f, exists, "wide") {
+            if (exists) { state.recallSnapshot(sceneSlot); graph.dirty(); updateMeters(); refresh() }
+        }
+        key(c, "SAVE", x, 165f, actionWidth, 44f, style = "wide") { nameScene(false) }
+        key(c, "RENAME", x, 228f, actionWidth, 44f, style = "wide") { if (exists) nameScene(true) }
+        key(c, "DELETE", x, 291f, actionWidth, 44f, style = "wide") {
+            if (exists) AlertDialog.Builder(host).setTitle("Delete ${state.sceneName(sceneSlot)}?")
+                .setPositiveButton("Delete") { _, _ -> state.deleteSnapshot(sceneSlot); refresh() }
+                .setNegativeButton("Cancel", null).show()
+        }
+    }
+
+    private fun nameScene(rename: Boolean) {
+        val slot = sceneSlot
+        val input = android.widget.EditText(host).apply {
+            setSingleLine()
+            setText(state.sceneName(slot))
+            selectAll()
+        }
+        val title = if (rename) "Rename snapshot" else if (state.snapshotExists(slot)) "Overwrite snapshot" else "Save snapshot"
+        AlertDialog.Builder(host).setTitle(title).setView(input).setPositiveButton(if (rename) "Rename" else "Save") { _, _ ->
+            val name = input.text.toString().trim().take(48).ifBlank { "Snapshot $slot" }
+            if (rename) state.renameSnapshot(slot, name) else state.saveSnapshot(slot, name)
+            refresh()
+        }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun editSafes() {
+        val channels = listOf(state.main) + state.channels
+        val selected = BooleanArray(channels.size + 1) { i ->
+            if (i == 0) state.protectOutput else channels[i - 1].id in state.safeChannels
+        }
+        AlertDialog.Builder(host).setTitle("Protect on scene recall")
+            .setMultiChoiceItems((listOf("Output patch") + channels.map { it.name }).toTypedArray(), selected) { _, i, on -> selected[i] = on }
+            .setPositiveButton("Save") { _, _ ->
+                state.protectOutput = selected[0]
+                state.safeChannels.clear()
+                channels.forEachIndexed { i, channel -> if (selected[i + 1]) state.safeChannels.add(channel.id) }
+                state.changed(false)
+                refresh()
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun currentMeterMode(): Int = when {

@@ -61,7 +61,7 @@ jobs:
             grep 'YOUTUBE PUBLIC PROBE' qualification/results/logcat.txt
             grep -F 'OK (2 tests)' qualification/results/instrumentation.txt
             adb shell am instrument -w -r -e class com.arsonplay.mixer.ChannelEditQualificationTest com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/channel-edit.txt
-            grep -F 'OK (1 test)' qualification/results/channel-edit.txt
+            grep -F 'OK (3 tests)' qualification/results/channel-edit.txt
             adb exec-out run-as com.arsonplay.mixer cat files/channel-edit.png > qualification/results/channel-edit.png
       - uses: actions/upload-artifact@v4
         if: always()

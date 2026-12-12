@@ -11,7 +11,7 @@ internal enum class Page(val title: String) {
     METERS("METER OVERVIEW"), PLAYER("PLAYER"), EDIT("CHANNEL EDIT"),
     EQ("PARAMETRIC EQ"), COMP("COMPRESSOR"), LIMITER("LIMITER"), GATE("NOISE GATE / EXPANDER"),
     CHANNEL_AUX("AUX SENDS"), CHANNEL_FX("FX SENDS"), FX_EDIT("FX EDIT"),
-    IO("ROUTING / SMART I/O"), SESSION("SNAPSHOTS")
+    IO("ROUTING / SMART I/O"), SESSION("SNAPSHOTS"), MONITOR("MONITOR MIX"), AUX_EQ("AUX OUTPUT EQ")
 }
 
 internal enum class Tone(val asset: String, val rgb: Int) {
@@ -139,6 +139,8 @@ internal class MixerState(context: Context) {
     val main = Channel("main", "MAIN", Tone.COPPER, 0f, Channel.inputs[0])
     private val all = channels + main
     val auxBuses = FloatArray(4)
+    val auxEq = FloatArray(12)
+    var reverbDamping = .55f
     val fxBuses = FloatArray(4)
     val auxPre = BooleanArray(4)
     val fxPre = BooleanArray(4)
@@ -161,6 +163,32 @@ internal class MixerState(context: Context) {
     var limiterRelease = 120f
     var inputDevice = ""
     var outputDevice = ""
+    val safeChannels = mutableSetOf<String>()
+    var protectOutput = true
+    var activeScene = 0
+        private set
+    val viewGroups = IntArray(3)
+    val muteGroups = IntArray(3)
+    var viewGroup = -1
+    var activeMuteGroups = 0
+    var muteFx = false
+    var monitorMic = -1
+    var monitorMe = 0f
+    var monitorBand = 0f
+
+    fun visibleIndices(): List<Int> {
+        val mask = viewGroups.getOrElse(viewGroup) { 0 }
+        return if (mask == 0) channels.indices.toList() else channels.indices.filter { mask and (1 shl it) != 0 }
+    }
+
+    fun effectiveMuteMask(): Int {
+        var mask = 0
+        muteGroups.forEachIndexed { index, group ->
+            if (activeMuteGroups and (1 shl index) != 0) mask = mask or group
+        }
+        return mask
+    }
+
     val channel: Channel get() = if (editingMain) main else channels[selected]
     var onChange: (() -> Unit)? = null
 
@@ -185,12 +213,32 @@ internal class MixerState(context: Context) {
 
     fun snapshotExists(slot: Int) = preferences.contains("snapshot-$slot")
 
-    fun saveSnapshot(slot: Int) {
-        preferences.edit().putString("snapshot-$slot", capture().toString()).apply()
+    fun sceneName(slot: Int): String = snapshot(slot)?.optString("sceneName").orEmpty().ifBlank { "Snapshot $slot" }
+
+    private fun snapshot(slot: Int): JSONObject? =
+        preferences.getString("snapshot-$slot", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+    fun saveSnapshot(slot: Int, name: String) {
+        activeScene = slot
+        preferences.edit().putString("snapshot-$slot", capture().put("sceneName", name).toString()).apply()
+        changed(false)
+    }
+
+    fun renameSnapshot(slot: Int, name: String) {
+        val saved = snapshot(slot) ?: return
+        preferences.edit().putString("snapshot-$slot", saved.put("sceneName", name).toString()).apply()
+    }
+
+    fun deleteSnapshot(slot: Int) {
+        preferences.edit().remove("snapshot-$slot").apply()
+        if (activeScene == slot) { activeScene = 0; changed(false) }
     }
 
     fun recallSnapshot(slot: Int) {
-        load(preferences.getString("snapshot-$slot", null), restorePage = false)
+        val saved = snapshot(slot) ?: return
+        if (!isSession(saved)) return
+        load(saved.toString(), restorePage = false, recalling = true)
+        activeScene = slot
         changed()
     }
 
@@ -235,6 +283,12 @@ internal class MixerState(context: Context) {
     }
 
     private fun capture() = JSONObject().put("schema", 5).put("channels", JSONArray(all.map { it.encode() }))
+        .put("safeChannels", JSONArray(safeChannels.toList())).put("protectOutput", protectOutput)
+        .put("activeScene", activeScene).put("muteFx", muteFx)
+        .put("viewGroups", JSONArray(viewGroups.toList())).put("muteGroups", JSONArray(muteGroups.toList()))
+        .put("auxEq", JSONArray(auxEq.toList())).put("reverbDamping", reverbDamping)
+        .put("viewGroup", viewGroup).put("activeMuteGroups", activeMuteGroups)
+        .put("monitorMic", monitorMic).put("monitorMe", monitorMe).put("monitorBand", monitorBand)
         .put("page", page.name).put("bank", bank).put("selected", selected).put("band", band)
         .put("auxBus", auxBus).put("fxBus", fxBus).put("explicitDemo", demo)
         .put("inputDevice", inputDevice).put("outputDevice", outputDevice).put("outputPatch", outputPatch)
@@ -247,31 +301,63 @@ internal class MixerState(context: Context) {
         .put("fxTime", JSONArray(fxTime.toList())).put("fxShape", JSONArray(fxShape.toList()))
         .put("auxPre", JSONArray(auxPre.toList())).put("fxPre", JSONArray(fxPre.toList()))
 
-    private fun load(raw: String?, restorePage: Boolean) {
+    private fun load(raw: String?, restorePage: Boolean, recalling: Boolean = false) {
         val data = raw?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
         val schema = data.optInt("schema")
         if (schema !in 1..5) return
         val saved = data.optJSONArray("channels") ?: return
         val byId = (0 until saved.length()).mapNotNull { saved.optJSONObject(it) }.associateBy { it.optString("id") }
+        val protected = if (recalling) safeChannels else emptySet()
+        val exclusive = setOf("LOCAL MEDIA", "BROWSER PCM", Channel.playerReturn)
+        val retainedSources = channels.filter { it.id in protected }.map { it.input }.filter { it in exclusive }.toSet()
         all.forEach { channel ->
+            if (channel.id in protected) return@forEach
             byId[channel.id]?.let(channel::decode)
+            if (channel !== mediaReserve && channel !== browserReserve && channel.input in retainedSources)
+                channel.input = "UNASSIGNED"
             // Existing editor states were previews, not audible effects. Keep
             // the saved settings but require deliberate enable on first migration.
             if (schema == 1 || (schema < 3 && channel === main)) { channel.eqOn = false; channel.compOn = false }
         }
         mediaReserve.input = "LOCAL MEDIA"
         browserReserve.input = "BROWSER PCM"
-        outputPatch = data.optInt("outputPatch", 0).coerceIn(0, splitPfl)
+        if (!recalling || !protectOutput) {
+            val patch = data.optInt("outputPatch", 0).coerceIn(0, splitPfl)
+            if (patch != outputPatch) pflChannel = -1
+            outputPatch = patch
+        }
         sonKuOn = data.optBoolean("sonKuOn", false)
-        limiterOn = data.optBoolean("limiterOn", false)
-        limiterTruePeak = data.optBoolean("limiterTruePeak")
-        limiterCeiling = data.number("limiterCeiling", -1f, -24f, 0f)
-        limiterRelease = data.number("limiterRelease", 120f, 10f, 1000f)
-        bank = data.optInt("bank").coerceIn(channels.indices)
-        selected = data.optInt("selected").coerceIn(channels.indices)
-        band = data.optInt("band").coerceIn(0, channel.bands.lastIndex)
-        auxBus = data.optInt("auxBus").coerceIn(0, 3)
-        fxBus = data.optInt("fxBus").coerceIn(0, 3)
+        if (main.id !in protected) {
+            limiterOn = data.optBoolean("limiterOn", false)
+            limiterTruePeak = data.optBoolean("limiterTruePeak")
+            limiterCeiling = data.number("limiterCeiling", -1f, -24f, 0f)
+            limiterRelease = data.number("limiterRelease", 120f, 10f, 1000f)
+        }
+        if (!recalling) {
+            bank = data.optInt("bank").coerceIn(channels.indices)
+            selected = data.optInt("selected").coerceIn(channels.indices)
+            band = data.optInt("band").coerceIn(0, channel.bands.lastIndex)
+            auxBus = data.optInt("auxBus").coerceIn(0, 3)
+            fxBus = data.optInt("fxBus").coerceIn(0, 3)
+            safeChannels.clear()
+            val savedSafes = data.optJSONArray("safeChannels")
+            all.filter { channel ->
+                (0 until (savedSafes?.length() ?: 0)).any { savedSafes?.optString(it) == channel.id }
+            }.forEach { safeChannels.add(it.id) }
+            protectOutput = data.optBoolean("protectOutput", true)
+            activeScene = data.optInt("activeScene").coerceIn(0, 4)
+            for (i in viewGroups.indices) {
+                val mask = (1 shl channels.size) - 1
+                viewGroups[i] = (data.optJSONArray("viewGroups")?.optInt(i) ?: 0) and mask
+                muteGroups[i] = (data.optJSONArray("muteGroups")?.optInt(i) ?: 0) and mask
+            }
+            viewGroup = data.optInt("viewGroup", -1).coerceIn(-1, viewGroups.lastIndex)
+            activeMuteGroups = data.optInt("activeMuteGroups") and 7
+            muteFx = data.optBoolean("muteFx")
+            monitorMic = data.optInt("monitorMic", -1).coerceIn(-1, channels.lastIndex)
+            monitorMe = data.number("monitorMe", 0f, -60f, 6f)
+            monitorBand = data.number("monitorBand", 0f, -60f, 6f)
+        }
         // Legacy preview/demo state is intentionally not restored into live operation.
         demo = false
         if (restorePage) {
@@ -280,6 +366,9 @@ internal class MixerState(context: Context) {
             inputDevice = data.optString("inputDevice")
             outputDevice = data.optString("outputDevice")
         }
+        auxEq.fill(0f)
+        data.read("auxEq", auxEq, -12f, 12f, 0f)
+        reverbDamping = data.number("reverbDamping", .55f, 0f, 1f)
         data.read("auxBuses", auxBuses, -60f, 10f, 0f)
         data.read("fxBuses", fxBuses, -60f, 10f, 0f)
         pongDivision = DelayDivision.entries.find { it.name == data.optString("pongDivision") } ?: DelayDivision.EIGHTH
@@ -304,7 +393,7 @@ private fun JSONObject.read(key: String, target: FloatArray, min: Float, max: Fl
 }
 
 internal val fxTimeDefault = floatArrayOf(71f, 250f, 31f, 18f)
-internal val fxTimeMin = floatArrayOf(40f, 40f, 12f, 8f)
+internal val fxTimeMin = floatArrayOf(1f, 40f, 12f, 8f)
 internal val fxTimeMax = floatArrayOf(145f, PONG_MAX_MS, 80f, 30f)
 internal val fxShapeDefault = floatArrayOf(.55f, .38f, .29f, 2f)
 internal val fxShapeMax = floatArrayOf(.72f, .72f, .65f, 6f)

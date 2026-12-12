@@ -126,6 +126,7 @@ public:
             outputBurst = nextBurst;
             maxOutputBuffer = std::min(AAudioStream_getBufferCapacityInFrames(output), outputBurst * 4);
             lastOutputXruns = AAudioStream_getXRunCount(output);
+            outputXrunDelta = 0;
             renderOwner.store(&nextSlot, std::memory_order_release);
             if (nextSlot.failed.load(std::memory_order_acquire)) wakeRouting();
             return AAUDIO_OK;
@@ -164,11 +165,48 @@ public:
 
     // Route worker only. Keep the smallest working buffer for this stream.
     // A new route starts at two bursts again. Never resize in the callback.
+    using Health = std::array<jlong, 10>;
+
+    Health health() const noexcept {
+        Health result{output ? outputBurst : -1,
+            output ? AAudioStream_getBufferSizeInFrames(output) : -1,
+            output ? AAudioStream_getXRunCount(output) : -1,
+            output ? static_cast<jlong>(outputXrunDelta) : 0,
+            static_cast<jlong>(producerDrops.load(std::memory_order_relaxed)),
+            static_cast<jlong>(staleDrops.load(std::memory_order_relaxed)),
+            static_cast<jlong>(emptyCapture.load(std::memory_order_relaxed)), 0, -1, 0};
+        std::array<unsigned, 21> bins{};
+        for (unsigned i=0;i<bins.size();++i) {
+            bins[i] = callbackHistogram[i].load(std::memory_order_relaxed);
+            result[7] += bins[i];
+        }
+        if (result[7] > 0) {
+            const auto rank = (result[7] * 99 + 99) / 100;
+            jlong running = 0;
+            for (unsigned i=0;i<bins.size();++i) {
+                running += bins[i];
+                if (running >= rank) { result[8] = static_cast<jlong>(i + 1) * 5; break; }
+            }
+        }
+        result[9] = callbackOverBudget.load(std::memory_order_relaxed);
+        return result;
+    }
+
+    void profile(bool enabled) noexcept {
+        profiling.store(false, std::memory_order_relaxed);
+        if (enabled) {
+            for (auto& bin : callbackHistogram) bin.store(0, std::memory_order_relaxed);
+            callbackOverBudget.store(0, std::memory_order_relaxed);
+        }
+        profiling.store(enabled, std::memory_order_relaxed);
+    }
+
     void tuneOutputBuffer() noexcept {
         if (!output || outputBurst <= 0 || (faultMask() & 2)) return;
         const auto xruns = AAudioStream_getXRunCount(output);
         if (xruns < 0) return;
         if (lastOutputXruns >= 0 && xruns > lastOutputXruns) {
+            outputXrunDelta += static_cast<unsigned>(xruns - lastOutputXruns);
             const auto current = AAudioStream_getBufferSizeInFrames(output);
             if (current > 0 && current < maxOutputBuffer)
                 AAudioStream_setBufferSizeInFrames(output, std::min(current + outputBurst, maxOutputBuffer));
@@ -242,10 +280,19 @@ private:
     int pflChannel=-1;
     float master = 0;
     float masterGain = 0;
+    std::array<arsonplay::dsp::StereoEq, 4> auxEq{};
+    std::array<float, 12> appliedAuxEq{};
+    std::array<bool, 4> auxEqActive{};
+    std::array<float, 9> appliedFx{};
 
     int outputBurst = 0;
     int maxOutputBuffer = 0;
     int lastOutputXruns = -1;
+    unsigned outputXrunDelta = 0;
+    std::atomic<unsigned> producerDrops{0}, staleDrops{0}, emptyCapture{0};
+    std::atomic<bool> profiling{false};
+    std::array<std::atomic<unsigned>, 21> callbackHistogram{};
+    std::atomic<unsigned> callbackOverBudget{0};
 
     // Only the route worker owns stream pointers. Input callback is quiesced
     // before its stride is changed. Output owns the ring read cursor.
@@ -270,7 +317,11 @@ private:
             channel.deEsser.prepare(streamRate);
         }
         mainBus.prepare(streamRate);
+        for (auto& eq : auxEq) eq.prepare(streamRate);
+        appliedAuxEq.fill(0.f);
+        auxEqActive.fill(false);
         sendEngine.prepare(streamRate);sendGain.fill(0.f);
+        appliedFx.fill(-1.f);
         seenVersion = ~0u;
         masterGain = 0.f;
         prepared = true;
@@ -423,6 +474,8 @@ private:
         const auto head = self.write.load(std::memory_order_relaxed);
         const auto tail = self.read.load(std::memory_order_acquire);
         const auto count = std::min(static_cast<unsigned>(frames), ringSize - (head - tail));
+        if (count < static_cast<unsigned>(frames))
+            self.producerDrops.fetch_add(static_cast<unsigned>(frames) - count, std::memory_order_relaxed);
         const int stride = self.inputChannels;
         for (unsigned i = 0; i < count; ++i) {
             self.ring[(head + i) % ringSize] = { samples[i * stride], stride > 1 ? samples[i * stride + 1] : samples[i * stride] };
@@ -435,7 +488,7 @@ private:
         auto& slot = *static_cast<OutputSlot*>(user);
         auto* samples = static_cast<float*>(buffer);
         if (slot.monitor->renderOwner.load(std::memory_order_acquire) == &slot)
-            slot.monitor->render(samples, frames);
+            slot.monitor->renderOutput(samples, frames);
         else
             std::fill_n(samples, static_cast<size_t>(frames) * slot.channels, 0.f);
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
@@ -470,9 +523,39 @@ private:
             snapshot[Session::renderTruePeak] > .5f);
         std::copy_n(snapshot.data()+Session::renderSends,sendTarget.size(),sendTarget.data());
         std::copy_n(snapshot.data()+Session::renderBuses,8,busTargets.data());
-        sendEngine.setParameters(snapshot.data() + Session::renderFx);
+        const auto* fx = snapshot.data() + Session::renderFx;
+        const auto damping = snapshot[Session::renderDamping];
+        if (damping != appliedFx[8] || !std::equal(fx,fx+8,appliedFx.begin())) {
+            sendEngine.setParameters(fx, damping);
+            std::copy_n(fx,8,appliedFx.begin());
+            appliedFx[8] = damping;
+        }
+        for (unsigned bus = 0; bus < auxEq.size(); ++bus) {
+            const auto* db = snapshot.data()+Session::renderAuxEq+bus*3;
+            auto* old = appliedAuxEq.data()+bus*3;
+            if (std::equal(db,db+3,old)) continue;
+            const float bands[] = {100.f, db[0], .8f, 1000.f, db[1], .8f, 8000.f, db[2], .8f};
+            auxEq[bus].set(true, bands);
+            auxEqActive[bus] = true;
+            std::copy_n(db, 3, old);
+        }
         outputPatch=static_cast<unsigned>(std::clamp(snapshot[Session::renderBuses+8],0.f,9.f));
         pflChannel=static_cast<int>(std::clamp(snapshot[Session::renderPfl],-1.f,float(channelCount-1)));
+    }
+
+    void renderOutput(float* outputData, int frames) noexcept {
+        if (!profiling.load(std::memory_order_relaxed) || frames <= 0) {
+            render(outputData, frames);
+            return;
+        }
+        const auto start = std::chrono::steady_clock::now();
+        render(outputData, frames);
+        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - start).count();
+        const auto budget = 1000000000LL * frames / std::max(1u, streamRate);
+        const auto bin = std::min(20LL, ns * 20 / budget);
+        callbackHistogram[static_cast<unsigned>(bin)].fetch_add(1, std::memory_order_relaxed);
+        if (ns >= budget) callbackOverBudget.fetch_add(1, std::memory_order_relaxed);
     }
 
     void render(float* outputData, int frames, const float* inputData = nullptr) noexcept {
@@ -483,7 +566,13 @@ private:
         if (!inputData && epoch != seenInputEpoch) { tail = head; seenInputEpoch = epoch; }
         const bool returning = useReturn.load(std::memory_order_acquire);
         const bool monitorMic = includeMicInBus.load(std::memory_order_acquire);
-        if (head - tail > static_cast<unsigned>(frames) * 3u) tail = head - static_cast<unsigned>(frames);
+        const auto available = head - tail;
+        if (available > static_cast<unsigned>(frames) * 3u) {
+            staleDrops.fetch_add(available - static_cast<unsigned>(frames), std::memory_order_relaxed);
+            tail = head - static_cast<unsigned>(frames);
+        } else if (!inputData && (monitorMic || returning) && available < static_cast<unsigned>(frames)) {
+            emptyCapture.fetch_add(static_cast<unsigned>(frames) - available, std::memory_order_relaxed);
+        }
         std::array<float, (channelCount + 1) * 2> peak{};
         std::array<float, channelCount * 2> inputPeak{};
         std::array<float, channelCount * 2> activity{};
@@ -581,8 +670,16 @@ private:
                     }
                 }
             }
+            for (int i=0;i<count;++i) sendEngine.process(sends[i],busTargets.data(),busOutput[i]);
+            for (unsigned bus = 0; bus < auxEq.size(); ++bus) {
+                const int outputTarget = channelCount + 1 + static_cast<int>(bus);
+                if (!auxEqActive[bus] && spectrumChannel != outputTarget) continue;
+                for (int i=0;i<count;++i) { l[i]=busOutput[i][bus].left; r[i]=busOutput[i][bus].right; }
+                auxEq[bus].process(l.data(),r.data(),count);
+                if (spectrumChannel == outputTarget) rta.push(outputTarget,streamRate,l.data(),r.data(),count);
+                for (int i=0;i<count;++i) busOutput[i][bus] = {l[i],r[i]};
+            }
             for(int i=0;i<count;++i){
-                sendEngine.process(sends[i],busTargets.data(),busOutput[i]);
                 for(unsigned b=0;b<8;++b){
                     const auto f=busOutput[i][b];
                     busPeak[b*2]=std::max(busPeak[b*2],std::abs(f.left));
@@ -590,13 +687,13 @@ private:
                     if(b>=4){sumL[i]+=f.left;sumR[i]+=f.right;}
                 }
             }
-            if (spectrumChannel == channelCount) rta.push(channelCount,streamRate,sumL.data(),sumR.data(),count);
             mainBus.processPreFader(sumL.data(),sumR.data(),count);
             for (int i = 0; i < count; ++i) {
                 masterGain += (nextMaster - masterGain) * smooth;
                 float left = sumL[i] * masterGain;
                 float right = sumR[i] * masterGain;
                 mainBus.limit(left,right);
+                if (spectrumChannel == channelCount) { l[i] = left; r[i] = right; }
                 peak[channelCount * 2] = std::max(peak[channelCount * 2], std::abs(left));
                 peak[channelCount * 2 + 1] = std::max(peak[channelCount * 2 + 1], std::abs(right));
                 if (outputData) {
@@ -604,6 +701,7 @@ private:
                         outputChannels, outputPatch, {left, right}, busOutput[i], cue[i]);
                 }
             }
+            if (spectrumChannel == channelCount) rta.push(channelCount,streamRate,l.data(),r.data(),count);
         }
         for(unsigned b=0;b<16;++b)publishPeak(sendPeaks[b],busPeak[b]);
         for(int c=0;c<channelCount;++c)compGr[c].store(reduction[c],std::memory_order_relaxed);
@@ -627,6 +725,16 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_close(JNI
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_tuneOutputBuffer(JNIEnv*, jobject) {
     monitor.tuneOutputBuffer();
+}
+extern "C" JNIEXPORT jlongArray JNICALL Java_com_arsonplay_mixer_NativeAudio_readAudioHealth(JNIEnv* env, jobject) {
+    const auto health = monitor.health();
+    const auto size = static_cast<jsize>(health.size());
+    const auto result = env->NewLongArray(size);
+    if (result) env->SetLongArrayRegion(result, 0, size, health.data());
+    return result;
+}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_profileAudio(JNIEnv*, jobject, jboolean enabled) {
+    monitor.profile(enabled);
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_fault(JNIEnv*, jobject) {
     return static_cast<jint>(monitor.faultMask());
