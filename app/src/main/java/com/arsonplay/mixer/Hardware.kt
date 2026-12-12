@@ -80,7 +80,7 @@ internal class Hardware(context: Context) {
         if (active) line(c, x + 10f, y + 29f, x + 57f, y + 29f, tint(color, 45), 3f)
     }
 
-    fun fxKnob(c: Canvas, x: Float, y: Float, radius: Float, amount: Float, accent: Int, continuous: Boolean = false) {
+    fun fxKnob(c: Canvas, x: Float, y: Float, radius: Float, amount: Float, accent: Int) {
         c.save()
         c.translate(x, y)
         c.scale(radius, radius)
@@ -88,38 +88,19 @@ internal class Hardware(context: Context) {
         // Rasterized from the ReverbSisGraphiteSkin radial profile and lighting
         // in masarray/arsonmix cbbad5c, under AGPL-3.0-only.
         image(c, "hardware-v3/arsonmix-reverb-sis-rotor.png", -1.08f, -1.08f, 2.16f, 2.16f)
-        if (continuous) {
-            val sweep = 270f * amount
-            paint.style = Paint.Style.STROKE
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeWidth = .048f
-            paint.color = 0xff354349.toInt()
-            c.drawArc(-1.04f, -1.04f, 1.04f, 1.04f, 135f, 270f, false, paint)
-            if (sweep > 0f) {
-                paint.strokeWidth = .13f
-                paint.color = tint(accent, 53)
-                c.drawArc(-1.04f, -1.04f, 1.04f, 1.04f, 135f, sweep, false, paint)
-                paint.strokeWidth = .041f
-                paint.color = accent
-                c.drawArc(-1.04f, -1.04f, 1.04f, 1.04f, 135f, sweep, false, paint)
-            }
-            paint.style = Paint.Style.FILL
-            paint.strokeCap = Paint.Cap.BUTT
-        } else {
-            val steps = if (radius >= 43f) 17 else 13
-            c.save()
-            c.rotate(225f)
-            for (i in 0 until steps) {
-                val lit = amount > 0f && i.toFloat() / (steps - 1) <= amount
-                rounded(c, -.059f, -1.086f, .059f, -.983f, .025f, 0xff090e11.toInt())
-                if (lit) rounded(c, -.08f, -1.105f, .08f, -.963f, .04f, tint(accent, 55))
-                rounded(c, -.043f, -1.067f, .043f, -1.001f, .019f,
-                    if (lit) accent else 0xff33464f.toInt())
-                c.rotate(270f / (steps - 1))
-            }
-            c.restore()
-
+        val steps = if (radius >= 43f) 17 else 13
+        c.save()
+        c.rotate(225f)
+        for (i in 0 until steps) {
+            val lit = amount > 0f && i.toFloat() / (steps - 1) <= amount
+            rounded(c, -.059f, -1.086f, .059f, -.983f, .025f, 0xff090e11.toInt())
+            if (lit) rounded(c, -.08f, -1.105f, .08f, -.963f, .04f, tint(accent, 55))
+            rounded(c, -.043f, -1.067f, .043f, -1.001f, .019f,
+                if (lit) accent else 0xff33464f.toInt())
+            c.rotate(270f / (steps - 1))
         }
+        c.restore()
+
 
         c.rotate(225f + 270f * amount)
         paint.color = tint(accent, 60)
@@ -129,6 +110,77 @@ internal class Hardware(context: Context) {
         paint.color = 0xffccf6ff.toInt()
         c.drawCircle(0f, -.60f, .043f, paint)
         c.restore()
+    }
+
+    private val enhancerHeaderShade = LinearGradient(0f, 0f, 0f, 45f,
+        0xff292a27.toInt(), 0xff111211.toInt(), Shader.TileMode.CLAMP)
+    private val enhancerLcdFont by lazy { Typeface.create(Typeface.createFromAsset(assets, "enhancer/Doto.ttf"), 850, false) }
+
+    fun enhancerChassis(c: Canvas, left: Float, top: Float, right: Float, bottom: Float) {
+        rounded(c, left, top + 3f, right, bottom + 3f, 6f, 0xa8000000.toInt())
+        rounded(c, left, top, right, bottom, 6f, 0xff605d52.toInt())
+        rounded(c, left + 1f, top + 1f, right - 1f, bottom - 1f, 5f, 0xff121312.toInt())
+        image(c, "enhancer/brushed-chassis.webp", left + 2f, top + 44f, right - left - 4f,
+            bottom - top - 89f, fit = false)
+        rect(c, left + 2f, top + 44f, right - 2f, bottom - 45f, 0xbb080a0a.toInt())
+        c.save()
+        c.translate(0f, top)
+        shade(c, enhancerHeaderShade, left + 2f, 2f, right - 2f, 44f)
+        c.restore()
+        c.save()
+        c.translate(0f, bottom - 45f)
+        shade(c, enhancerHeaderShade, left + 2f, 0f, right - 2f, 43f)
+        c.restore()
+        line(c, left + 2f, bottom - 45f, right - 2f, bottom - 45f, 0xff515046.toInt())
+        enhancerScrew(c, left + 9f, top + 52f)
+        enhancerScrew(c, right - 9f, top + 52f)
+        enhancerScrew(c, left + 9f, bottom - 53f)
+        enhancerScrew(c, right - 9f, bottom - 53f)
+    }
+
+    private fun enhancerScrew(c: Canvas, x: Float, y: Float) {
+        paint.color = 0xff050505.toInt()
+        c.drawCircle(x, y + .9f, 4f, paint)
+        paint.color = 0xffbc9c59.toInt()
+        c.drawCircle(x, y, 3.4f, paint)
+        line(c, x - 2.35f, y + 1.5f, x + 2.2f, y - 1.5f, 0xff50401f.toInt(), 1.15f)
+    }
+
+    fun enhancerGoldKnob(c: Canvas, x: Float, y: Float, radius: Float, amount: Float, powered: Boolean) {
+        c.save()
+        c.translate(x, y)
+        c.scale(radius, radius)
+        paint.color = 0x8a000000.toInt()
+        c.drawCircle(.03f, .075f, .86f, paint)
+        paint.color = 0xff101311.toInt()
+        c.drawCircle(0f, 0f, .85f, paint)
+        image(c, "enhancer/gold-cap.webp", -.98f, -.98f, 1.96f, 1.96f)
+        c.save()
+        c.rotate(225f)
+        val count = if (radius < 22f) 13 else 21
+        for (i in 0 until count) {
+            val lit = powered && amount > 0f && i <= (amount * (count - 1)).roundToInt()
+            if (lit) rounded(c, -.061f, -1.058f, .061f, -.972f, .03f, 0x703796c1)
+            rounded(c, -.044f, -1.04f, .044f, -.992f, .019f,
+                if (lit) 0xffb4e8fb.toInt() else 0xff34464e.toInt())
+            c.rotate(270f / (count - 1))
+        }
+        c.restore()
+        c.rotate(225f + amount * 270f)
+        rounded(c, -.035f, -.649f, .035f, -.468f, .025f, 0xff392508.toInt())
+        line(c, .026f, -.621f, .026f, -.493f, 0xffead9ab.toInt(), .016f)
+        c.restore()
+    }
+
+    fun enhancerLcd(c: Canvas, x: Float, y: Float, width: Float, height: Float, value: String) {
+        val half = width / 2f
+        rounded(c, x - half, y - height / 2f, x + half, y + height / 2f, 3f, 0xff080e12.toInt())
+        line(c, x - half + 3f, y + height / 2f, x + half - 3f, y + height / 2f, 0xff393c37.toInt(), .8f)
+        paint.color = 0xffb2e9ff.toInt()
+        paint.textSize = if (width >= 67f) 17f else 12f
+        paint.textAlign = Paint.Align.CENTER
+        paint.typeface = enhancerLcdFont
+        c.drawText(value, x, y - (paint.ascent() + paint.descent()) * .5f, paint)
     }
 
     private val graphGradients = HashMap<Int, LinearGradient>()
@@ -402,6 +454,8 @@ internal class StereoMeter {
             if (clipping) 0xffff462a.toInt() else 0xff221b1c.toInt())
         h.meterLane(c, x, y, height, lit, peak)
     }
+
+    fun maxDb(): Float = maxOf(db[0], db[1])
 
     private companion object {
         val scale = arrayOf("0", "−12", "−24", "−36", "−48", "−60")
