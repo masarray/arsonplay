@@ -123,10 +123,14 @@ private:
         }
         auto& feedback = shape[pongBus];
         feedback += (targetShape[pongBus] - feedback) * parameterSmoothing;
-        // Sum the wet feed into the left tap, then cross the feedback on every repeat.
-        const float mono = (input.left + input.right) * .5f;
-        pong.write({std::clamp(mono + wet.right * feedback, -4.f, 4.f),
-                    std::clamp(wet.left * feedback, -4.f, 4.f)});
+        // The shared in-phase signal starts on the left. Keep the distinct
+        // stereo content, including opposite polarity, in its input channels.
+        const bool samePolarity = (input.left >= 0.f) == (input.right >= 0.f);
+        const float center = samePolarity
+            ? std::copysign(std::min(std::abs(input.left), std::abs(input.right)), input.right)
+            : 0.f;
+        pong.write({std::clamp(input.left + wet.right * feedback, -4.f, 4.f),
+                    std::clamp(input.right - center + wet.left * feedback, -4.f, 4.f)});
         return {wet.left * returnGain, wet.right * returnGain};
     }
 

@@ -42,13 +42,16 @@ int main(){
     const float params[] = {71.f, 100.f, 31.f, 18.f, .55f, 0.f, .29f, 2.f};
     fx.setParameters(params);
     for (int i = 0; i < 24000; ++i) fx.process(in, targets, out);
-    in[5] = {.5f, .5f};
+    in[5] = {.5f, -.5f};
     fx.process(in, targets, out);
     in[5] = {};
     int onset = -1;
     for (int i = 1; i <= 12500; ++i) {
         fx.process(in, targets, out);
-        if (onset < 0 && std::abs(out[5].left) > .1f) onset = i;
+        if (onset < 0 && std::abs(out[5].left) > .1f) {
+            onset = i;
+            assert(out[5].left > .49f && out[5].right < -.49f);
+        }
         if (i >= 6000) assert(std::abs(out[5].left) < .0001f && std::abs(out[5].right) < .0001f);
     }
     assert(onset >= 4799 && onset <= 4801);
