@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; media-src blob:; style-src 'unsafe-inline'">
+<title>Browser audio check</title>
+<style>
+:root{color-scheme:dark}
+body{font:14px system-ui,sans-serif;background:#10181c;color:#e4eeee;margin:20px;line-height:1.45}
+h1{font-size:18px;margin:0 0 10px}
+p{max-width:46ch;margin:8px 0}
+button{background:#24505a;color:#fff;border:1px solid #387481;border-radius:4px;font:inherit;min-height:44px;padding:0 16px;margin:10px 0}
+</style>
+<script src="/check.js" defer></script>
+</head>
+<body>
+<main>
+<h1>Browser audio check</h1>
+<p>Start at a low listening level. The test tone alternates left, right, then both.</p>
+<button id="test" type="button">Play stereo test</button>
+<p id="status" role="status"></p>
+<p>Watch the Browser and MAIN meters. Lower the Browser fader, then restore it and mute MAIN.</p>
+<p>If the tone stays silent, select Browser PCM under Audio source and check the output in Smart I/O.</p>
+<audio id="tone" loop></audio>
+</main>
+</body>
+</html>

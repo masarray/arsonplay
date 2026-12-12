@@ -22,6 +22,75 @@ import kotlin.math.max
 
 @RunWith(AndroidJUnit4::class)
 class WebViewPcmQualificationTest {
+    @Test fun offlineMixerCheckUsesTheProductionBrowserAndRealStereoPcm() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val activity = inst.startActivitySync(Intent(inst.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        fun descendants(view: android.view.View): Sequence<android.view.View> = sequence {
+            yield(view)
+            if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(descendants(view.getChildAt(i)))
+        }
+        fun onMain(action: () -> Unit) = inst.runOnMainSync(action)
+        fun await(label: String, predicate: () -> Boolean) {
+            val deadline = SystemClock.elapsedRealtime() + 15000
+            while (SystemClock.elapsedRealtime() < deadline) {
+                if (predicate()) return
+                SystemClock.sleep(100)
+            }
+            fail(label)
+        }
+        var web: WebView? = null
+        try {
+            val root = activity.findViewById<android.view.View>(android.R.id.content)
+            onMain {
+                val console = descendants(root).filterIsInstance<MixerView>().first()
+                console.stopFrames()
+                console.showBrowser()
+            }
+            await("Production Browser pane did not attach") {
+                var ready = false
+                onMain { ready = descendants(root).any { it is BrowserPane } }
+                ready
+            }
+            onMain { activity.openBrowserAudioCheck() }
+            val ready = java.util.concurrent.atomic.AtomicBoolean()
+            await("Offline check did not load") {
+                onMain {
+                    web = descendants(root).filterIsInstance<WebView>().firstOrNull()
+                    web?.takeIf { it.url == BrowserAddress.checkUrl }?.evaluateJavascript(
+                        "document.readyState === 'complete' && !!document.getElementById('test')"
+                    ) { if (it == "true") ready.set(true) }
+                }
+                ready.get()
+            }
+            onMain {
+                val player = requireNotNull(web)
+                assertTrue(WebViewCompat.isAudioMuted(player))
+                // Simulate pressing Play without relying on device-specific coordinates.
+                player.settings.mediaPlaybackRequiresUserGesture = false
+                player.evaluateJavascript("document.getElementById('test').click()", null)
+            }
+            val peaks = FloatArray(30)
+            await("Offline test did not feed both Browser PCM and MAIN on the real production route") {
+                NativeAudio.readPeaks(peaks, false)
+                peaks[26] > .012f && peaks[27] > .012f && peaks[28] > .012f && peaks[29] > .012f
+            }
+            onMain {
+                val player = requireNotNull(web)
+                assertTrue("Diagnostic audio must never unmute the renderer", WebViewCompat.isAudioMuted(player))
+                player.evaluateJavascript("document.getElementById('test').click()", null)
+            }
+            await("Stopping the test did not silence Browser and MAIN") {
+                NativeAudio.readPeaks(peaks, false)
+                var quiet = false
+                onMain { quiet = activity.webStatus != "BROWSER PCM → MIXER" }
+                quiet && (26..29).all { peaks[it] < .001f }
+            }
+        } finally {
+            onMain { activity.finish() }
+        }
+    }
+
     @Test fun browserCaptureWithWorkletBlockedContinuesAfterWebViewMute() {
         val inst = InstrumentationRegistry.getInstrumentation()
         val origin = "https://appassets.androidplatform.net"

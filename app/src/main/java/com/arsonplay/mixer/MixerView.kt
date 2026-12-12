@@ -1262,6 +1262,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (browserSelected) {
             actions += "Recent videos" to { host.showRecentVideos() }
+            actions += "Browser audio check" to { host.openBrowserAudioCheck() }
             actions += "Page text size" to { host.chooseBrowserTextSize() }
             actions += "Mixer" to { show(Page.MIX) }
             actions += "Open audio player" to { host.switchToFile(); browserSelected = false; refresh() }

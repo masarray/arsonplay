@@ -2,7 +2,7 @@ name: Browser sink qualification (owned A/V)
 on:
   pull_request:
     branches: [main]
-    paths: [qualification/**, app/src/main/assets/browser-pcm*, app/src/main/java/com/arsonplay/mixer/BrowserPcmBridge.kt, native/dsp/PcmSource.h, native/dsp/MediaPlaybackIngress.*, app/src/main/cpp/PreviewDsp.cpp, app/build.gradle.kts, .github/workflows/browser-sink-qualification.yml]
+    paths: [qualification/**, app/src/main/assets/browser-pcm*, app/src/main/assets/browser-check*, app/src/main/java/com/arsonplay/mixer/BrowserPcmBridge.kt, native/dsp/PcmSource.h, native/dsp/MediaPlaybackIngress.*, app/src/main/cpp/PreviewDsp.cpp, app/build.gradle.kts, .github/workflows/browser-sink-qualification.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -59,7 +59,7 @@ jobs:
             adb shell am instrument -w -r -e class com.arsonplay.mixer.YouTubeFieldProbe com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/youtube-probe.txt
             adb logcat -d -s ArSonPlayQualification:I > qualification/results/logcat.txt
             grep 'YOUTUBE PUBLIC PROBE' qualification/results/logcat.txt
-            grep -F 'OK (2 tests)' qualification/results/instrumentation.txt
+            grep -F 'OK (3 tests)' qualification/results/instrumentation.txt
             adb shell am instrument -w -r -e class com.arsonplay.mixer.ChannelEditQualificationTest com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/channel-edit.txt
             grep -F 'OK (3 tests)' qualification/results/channel-edit.txt
             adb exec-out run-as com.arsonplay.mixer cat files/channel-edit.png > qualification/results/channel-edit.png

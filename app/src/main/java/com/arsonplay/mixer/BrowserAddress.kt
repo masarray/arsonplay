@@ -5,6 +5,9 @@ import java.net.URLEncoder
 
 internal object BrowserAddress {
     const val home = "https://m.youtube.com/"
+    const val checkHost = "arsonplay-check.invalid"
+    const val checkOrigin = "https://$checkHost"
+    const val checkUrl = "$checkOrigin/check.html"
 
     private val services = linkedMapOf(
         "YouTube" to home,
@@ -17,12 +20,14 @@ internal object BrowserAddress {
     )
     val suggestions: List<String> = services.keys.toList()
 
-    val mixerOrigins = setOf("https://m.youtube.com", "https://www.youtube.com", "https://youtube.com")
+    val mixerOrigins = setOf("https://m.youtube.com", "https://www.youtube.com", "https://youtube.com", checkOrigin)
 
     fun mixerPage(address: String): Boolean {
         if (!isPage(address)) return false
         val uri = URI(address)
-        return (uri.port == -1 || uri.port == 443) && "https://${uri.host.lowercase()}" in mixerOrigins
+        return (uri.port == -1 || uri.port == 443) &&
+            "https://${uri.host.lowercase()}" in mixerOrigins &&
+            (uri.host.lowercase() != checkHost || uri.rawPath == "/check.html")
     }
 
     fun isPage(value: String): Boolean = runCatching {
@@ -51,7 +56,7 @@ internal object BrowserAddress {
         if (!isPage(value)) return false
         val uri = URI(value)
         val host = uri.host.lowercase().trimEnd('.')
-        if (listOf("youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com")
+        if (listOf(checkHost, "youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com")
                 .any { host == it || host.endsWith(".$it") }) return false
         val extension = uri.path.substringAfterLast('/').substringAfterLast('.', "").lowercase()
         return extension in audioExtensions
