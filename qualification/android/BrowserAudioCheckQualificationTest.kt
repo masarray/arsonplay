@@ -56,13 +56,11 @@ class BrowserAudioCheckQualificationTest {
             }
             fun pressTestButton() {
                 val coordinates = java.util.concurrent.ArrayBlockingQueue<String>(1)
-                val location = IntArray(2)
                 var w = 0
                 var h = 0
                 onMain {
                     val player = requireNotNull(web)
                     assertTrue(WebViewCompat.isAudioMuted(player))
-                    player.getLocationOnScreen(location)
                     w = player.width
                     h = player.height
                     player.evaluateJavascript("""
@@ -74,14 +72,19 @@ class BrowserAudioCheckQualificationTest {
                 }
                 val raw = requireNotNull(coordinates.poll(3, java.util.concurrent.TimeUnit.SECONDS))
                 val point = org.json.JSONArray(raw)
-                val x = location[0] + point.getDouble(0).toFloat() * w
-                val y = location[1] + point.getDouble(1).toFloat() * h
-                val down = SystemClock.uptimeMillis()
-                for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
-                    val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
-                    event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-                    inst.sendPointerSync(event)
-                    event.recycle()
+                val x = point.getDouble(0).toFloat() * w
+                val y = point.getDouble(1).toFloat() * h
+                onMain {
+                    val player = requireNotNull(web)
+                    val down = SystemClock.uptimeMillis()
+                    // Deliver local touch coordinates to the actual WebView. The
+                    // test process does not need system-wide event injection.
+                    for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                        val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+                        event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                        player.dispatchTouchEvent(event)
+                        event.recycle()
+                    }
                 }
             }
             pressTestButton()
