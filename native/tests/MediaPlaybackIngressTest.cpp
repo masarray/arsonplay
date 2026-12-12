@@ -74,5 +74,23 @@ int main() {
     browser::resetDecoded();
     browser::render(out.data(), n, 48000);
     assert(out[0].left == 0.f && browser::pending() == 0 && media::pending() == queued);
-    std::cout<<"Media-only SonKu ingress: PCM, bypass, rate fallback and bounded queue PASS\n";
+    browser::setSpatialEnabled(true);
+    delta = 0.;
+    for (unsigned b = 0; b < 10; ++b) {
+        assert(browser::pushLive(live.data(), packet, 48000));
+        for (unsigned i = 0; i < packet; i += n) {
+            browser::render(out.data(), n, 48000);
+            if (b >= 2) for (const auto& frame : out) {
+                assert(std::isfinite(frame.left) && std::isfinite(frame.right));
+                delta += std::abs(frame.left - .25f) + std::abs(frame.right + .5f);
+            }
+        }
+    }
+    assert(delta > 1. && browser::azimuth() >= 0);
+    assert(browser::spatialStatus() == media::SpatialStatus::Ready && media::pending() == queued);
+    browser::resetDecoded();
+    browser::render(out.data(), n, 96000);
+    assert(browser::pushLive(live.data(), packet, 96000));
+    assert(browser::spatialStatus() == media::SpatialStatus::UnsupportedRate && browser::azimuth() == -1);
+    std::cout<<"Player and Browser SonKu ingress: PCM, bypass, rate fallback and bounded queue PASS\n";
 }

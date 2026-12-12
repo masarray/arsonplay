@@ -233,6 +233,29 @@ class ChannelEditQualificationTest {
                     tap(480f, 115f)
                     assertEquals(Page.EQ, state.page)
                     assertEquals("ch2", state.channel.id)
+                    tap(837f, 22f)
+                    tap(178f, 377f)
+                    assertTrue(state.editingMain)
+                    context.openFileOutput("main-graphs.png", 0).use {
+                        assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                    for ((page, y) in listOf(Page.EQ to 98f, Page.COMP to 211f, Page.LIMITER to 324f)) {
+                        tap(480f, y)
+                        assertEquals(page, state.page)
+                        assertTrue(state.editingMain)
+                        tap(837f, 22f)
+                        assertEquals(Page.EDIT, state.page)
+                    }
+                    state.page = Page.SONKU
+                    state.editingMain = false
+                    view.refresh()
+                    view.draw(canvas)
+                    tap(494f, 363f)
+                    assertTrue(state.browserSonKuOn)
+                    assertTrue(!state.sonKuOn)
+                    context.openFileOutput("browser-sonku.png", 0).use {
+                        assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
                 } finally {
                     view.dispose()
                 }

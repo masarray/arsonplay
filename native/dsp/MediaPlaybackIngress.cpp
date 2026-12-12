@@ -13,11 +13,13 @@ public:
     dsp::SonKuInsert spatial;
     std::atomic<bool> enabled{false};
     std::atomic<media::SpatialStatus> status{media::SpatialStatus::Waiting};
+    std::atomic<int> azimuth{-1};
     unsigned preparedRate=0;
     bool prepared=false;
     std::atomic<unsigned> liveTarget{0};
     void reset() noexcept {
         queue.reset();preparedRate=0;prepared=false;
+        azimuth.store(-1,std::memory_order_relaxed);
         liveTarget.store(0, std::memory_order_release);
         status.store(media::SpatialStatus::Waiting,std::memory_order_release);
     }
@@ -41,6 +43,8 @@ public:
             right[i]=std::isfinite(stereo[2*i+1])?stereo[2*i+1]:0.f;
         }
         if(prepared)spatial.process(left.data(),right.data(),static_cast<int>(count),requested);
+        azimuth.store(requested && prepared ? static_cast<int>(std::fmod(spatial.azimuth() + 360., 360.)) : -1,
+            std::memory_order_relaxed);
         for(unsigned i=0;i<count;++i){clean[2*i]=left[i];clean[2*i+1]=right[i];}
         return queue.push(clean.data(),count,rate);
     }
@@ -67,13 +71,21 @@ bool pushLive(const float* pcm, unsigned frames, unsigned rate) noexcept {
     if (!pcm || !frames || browserLane.queue.pending() + frames > limit ||
         browserLane.queue.writable() < frames) return false;
     browserLane.liveTarget.store(rate * 40 / 1000, std::memory_order_release);
-    return browserLane.queue.push(pcm, frames, rate) == frames;
+    unsigned offset = 0;
+    while (offset < frames) {
+        const auto written = browserLane.push(pcm + 2 * offset, frames - offset, rate);
+        if (!written) return false;
+        offset += written;
+    }
+    return true;
 }
 
 void resetDecoded() noexcept {browserLane.reset();}
 void setPlaying(bool enabled) noexcept {browserLane.queue.playing(enabled);}
 unsigned pending() noexcept {return browserLane.queue.pending();}
 void setSpatialEnabled(bool enabled) noexcept {browserLane.enabled.store(enabled,std::memory_order_release);}
+media::SpatialStatus spatialStatus() noexcept {return browserLane.status.load(std::memory_order_acquire);}
+int azimuth() noexcept {return browserLane.azimuth.load(std::memory_order_relaxed);}
 unsigned pushDecoded(const float* pcm,unsigned n,unsigned rate) noexcept {return browserLane.push(pcm,n,rate);}
 void render(StereoFrame* out,unsigned n,unsigned rate) noexcept {browserLane.queue.render(out,n,rate,browserLane.liveTarget.load(std::memory_order_acquire));}
 }

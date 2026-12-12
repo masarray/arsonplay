@@ -16,8 +16,8 @@ android {
         manifestPlaceholders["appLabel"] = if (rcPackage) "ArSonPlay RC" else "ArSonPlay"
         minSdk = 28
         targetSdk = 35
-        versionCode = 37
-        versionName = "0.24-rc.14"
+        versionCode = 38
+        versionName = "0.24-rc.15"
         if (browserSinkQualification) testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
@@ -41,7 +41,8 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 
 val stageApprovedArtwork by tasks.registering(Sync::class) {
     from(rootProject.file("prototype/assets")) {
-        include("hardware-stereo/*.png", "hardware-v3/graphite-brushed.png", "hardware-v3/arsonmix-reverb-sis-rotor.png",
+        include("hardware-stereo/standard-*.png", "hardware-stereo/mute-*.png", "hardware-stereo/solo-*.png",
+            "hardware-stereo/fader-pocket-original.png", "hardware-v3/graphite-brushed.png", "hardware-v3/arsonmix-reverb-sis-rotor.png",
             "hardware-v3/arsonplay-wordmark.png", "fader-colors/*.png", "dsp-thumbs/*.png")
     }
     from(rootProject.file("native/dsp/sonku")) {

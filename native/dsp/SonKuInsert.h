@@ -62,6 +62,7 @@ public:
             }
         }
     }
+    double azimuth() const noexcept { return core_.azimuthDegrees(); }
 private:
     armix::sonku::SonKuSpatialCore core_{};
     float blend_ = 0.f;

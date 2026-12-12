@@ -217,7 +217,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         drawLabels(c, eq, isGate, live, gr)
     }
 
-    fun drawPreview(c: Canvas, eq: Boolean, left: Float, top: Float, width: Float) {
+    fun drawPreview(c: Canvas, eq: Boolean, left: Float, top: Float, width: Float, panelHeight: Float = 130f) {
         if (previewsDirty) {
             val channel = state.channel
             val filters = channel.bands.map { coefficients(it.hz.toDouble(), it.db.toDouble(), it.q.toDouble()) }
@@ -243,11 +243,11 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         val start = left + 20f
         val end = left + width - 7f
         val plotTop = top + 6f
-        val height = if (eq) 106f else 112f
+        val height = panelHeight - if (eq) 24f else 18f
         val bottom = plotTop + height
         h.paint.color = 0xffffffff.toInt()
         h.paint.shader = previewSurfaces[if (eq) 0 else 1]
-        c.drawRect(left, top, left + width, top + 130f, h.paint)
+        c.drawRect(left, top, left + width, top + panelHeight, h.paint)
         h.paint.shader = null
         h.line(c, left, top, left + width, top, 0xff3b494e.toInt(), .75f)
         previewTransform.setScale(end - start, height)

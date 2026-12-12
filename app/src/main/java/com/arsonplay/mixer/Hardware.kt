@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -157,14 +158,30 @@ internal class Hardware(context: Context) {
         paint.shader = null
     }
 
+    private val keyColors = HashMap<Int, ColorMatrixColorFilter>()
+
     fun key(c: Canvas, label: String, x: Float, y: Float, w: Float, h: Float, active: Boolean,
-        style: String = "standard", ink: Int? = null) {
-        val status = if (active) "on" else "off"
-        val path = if (style == "gain" || style == "fx") "$style-on" else "$style-$status"
-        image(c, "hardware-stereo/$path.png", x, y, w, h)
-        val lightText = active || style == "wide" || style == "long"
-        text(c, label, x + w / 2, y + h / 2 - .5f, if (label.length == 1) 14f else 10f,
-            ink ?: if (lightText) 0xfff6f7f5.toInt() else 0xff181c1e.toInt(), weight = 600)
+        style: String = "standard", accent: Int = Tone.GREEN.color) {
+        val lit = active || style == "gain" || style == "fx"
+        val cap = if (lit && accent == Tone.GREEN.color) "standard-on" else "standard-off"
+        val filter = if (lit && cap == "standard-off") keyColors.getOrPut(accent) {
+            ColorMatrixColorFilter(floatArrayOf(
+                Color.red(accent) / 255f, 0f, 0f, 0f, 0f,
+                0f, Color.green(accent) / 255f, 0f, 0f, 0f,
+                0f, 0f, Color.blue(accent) / 255f, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f
+            ))
+        } else null
+        paint.colorFilter = filter
+        image(c, "hardware-stereo/$cap.png", x, y, w, h, fit = style != "wide" && style != "long")
+        paint.colorFilter = null
+        val font = when {
+            label.length == 1 -> 14f
+            label.length * 6f > w - 10f -> 8f
+            else -> 10f
+        }
+        text(c, label, x + w / 2, y + h / 2 - .5f, font,
+            if (lit) 0xfff7f9fa.toInt() else 0xff181c1e.toInt(), weight = 600)
     }
 
     fun handle(c: Canvas, x: Float, y: Float, color: Int, label: String, active: Boolean, pressed: Boolean) {
