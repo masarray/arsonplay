@@ -1165,12 +1165,22 @@ class MainActivity : Activity() {
     }
 
     private fun applyState() {
+        // Withdraw the old PCM lane before unmuting the WebView. The new
+        // output may recover before the next UI callback or browser packet.
+        if (webPcmActive && !mediaOutput) {
+            webPcmActive = false
+            webPcmConfirming = false
+            webPcmEpoch++
+            browserPlayer.resetWebPlayback(false)
+            webPcmStatus = "PCM INTERRUPTED · DIRECT"
+            scheduleWebPcmTimeout()
+        }
         // Request WebView mute before admitting the active return graph.
         // Restore direct playback after native route publication on loss.
         if (!browserAudio) syncBrowserAudio()
         val accepted = controlDispatch.publish(state, returnSignal, capturing, monitoring, mediaPlaying, browserPlaying,
             hardwareMonitor = outputChannels == 4 && state.outputPatch in firstSplitAux until splitPfl)
-        if (webPcmActive && ((!mediaOutput && !routeOpening) || !accepted)) {
+        if (webPcmActive && !accepted) {
             handler.removeCallbacks(webPcmTimeout)
             handler.post(webPcmTimeout)
         }
