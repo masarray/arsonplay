@@ -43,6 +43,58 @@ internal class Hardware(context: Context) {
     private val slotShade = LinearGradient(0f, 75f, 0f, 284f,
         intArrayOf(0xff070a0b.toInt(), 0xff101516.toInt(), 0xff917245.toInt(), 0xff16272d.toInt(), 0xff061922.toInt()),
         floatArrayOf(0f, .42f, .62f, .82f, 1f), Shader.TileMode.CLAMP)
+    private val fxFace = LinearGradient(0f, 92f, 0f, 333f,
+        0xff41464a.toInt(), 0xff262a2d.toInt(), Shader.TileMode.CLAMP)
+    private val fxGlass = LinearGradient(0f, 0f, 0f, 30f,
+        0xff254654.toInt(), 0xff132630.toInt(), Shader.TileMode.CLAMP)
+    private val fxRotor = LinearGradient(-.36f, -.75f, .42f, .76f,
+        0xff586065.toInt(), 0xff24292e.toInt(), Shader.TileMode.CLAMP)
+
+    fun fxPanel(c: Canvas, left: Float, right: Float) {
+        rounded(c, left - 1f, 46f, right + 1f, 388f, 5f, 0xff0a0c0d.toInt())
+        rect(c, left, 49f, right, 91f, 0xff20272c.toInt())
+        shade(c, fxFace, left, 92f, right, 332f)
+        c.save()
+        c.translate(left, 332f)
+        shade(c, fxGlass, 0f, 0f, right - left, 30f)
+        c.restore()
+        rect(c, left, 362f, right, 385f, 0xff2a3034.toInt())
+        line(c, left, 92f, right, 92f, 0xff686e72.toInt())
+        line(c, left, 332f, right, 332f, 0xff477180.toInt())
+    }
+
+    fun fxKnob(c: Canvas, x: Float, y: Float, radius: Float, amount: Float, accent: Int) {
+        c.save()
+        c.translate(x, y)
+        c.scale(radius, radius)
+        c.save()
+        c.rotate(45f)
+        for (i in 0..24) {
+            val lit = i / 24f <= amount
+            if (lit) line(c, 0f, .95f, 0f, 1.06f, tint(accent, 70), .065f)
+            line(c, 0f, .96f, 0f, if (i % 4 == 0) 1.055f else 1.025f,
+                if (lit) accent else 0xff505b60.toInt(), .028f)
+            c.rotate(11.25f)
+        }
+        c.restore()
+        fun disc(radius: Float, color: Int, offset: Float = 0f) {
+            paint.color = color
+            c.drawCircle(0f, offset, radius, paint)
+        }
+        disc(.89f, 0x85000000.toInt(), .07f)
+        disc(.88f, 0xff202529.toInt())
+        disc(.83f, 0xff111517.toInt())
+        disc(.76f, 0xff636970.toInt())
+        paint.color = Color.WHITE
+        paint.shader = fxRotor
+        c.drawCircle(0f, 0f, .72f, paint)
+        paint.shader = null
+        c.rotate(225f + amount * 270f)
+        disc(.064f, 0xff1b2023.toInt(), -.56f)
+        disc(.036f, 0xffe4eff3.toInt(), -.56f)
+        c.restore()
+    }
+
     private val glow = HashMap<Int, RadialGradient>()
 
     private fun bitmap(name: String) = images.getOrPut(name) {
