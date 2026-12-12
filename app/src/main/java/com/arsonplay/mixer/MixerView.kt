@@ -1423,19 +1423,28 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         art.paint.style = Paint.Style.STROKE
         c.drawOval(center - rx, orbitY - ry, center + rx, orbitY + ry, art.paint)
         art.paint.style = Paint.Style.FILL
-        art.paint.color = 0xff203f4e.toInt()
-        c.drawCircle(center, orbitY, 12f, art.paint)
-        art.paint.color = CYAN
-        c.drawCircle(center, orbitY, 4f, art.paint)
-        if (angle >= 0) {
-            val radians = Math.toRadians(angle.toDouble())
-            val x = center + kotlin.math.sin(radians).toFloat() * rx
-            val y = orbitY - kotlin.math.cos(radians).toFloat() * ry
-            art.paint.color = art.tint(CYAN, 66)
-            c.drawCircle(x, y, 14f, art.paint)
-            art.paint.color = CYAN
-            c.drawCircle(x, y, 6f, art.paint)
+        // The shared preset uses a 127-degree speaker spread. Both speakers
+        // follow the DSP azimuth, with foreground objects drawn last.
+        val phase = Math.toRadians(angle.takeIf { it >= 0 }?.toDouble() ?: 0.0)
+        val spread = Math.toRadians(63.5)
+        val leftSpeaker = phase - spread
+        val rightSpeaker = phase + spread
+        val first = if (kotlin.math.cos(leftSpeaker) >= kotlin.math.cos(rightSpeaker)) leftSpeaker else rightSpeaker
+        val second = if (first == leftSpeaker) rightSpeaker else leftSpeaker
+        fun drawSpeaker(position: Double) {
+            val depth = kotlin.math.cos(position).toFloat()
+            val x = center + kotlin.math.sin(position).toFloat() * rx
+            val y = orbitY - depth * ry
+            val size = (roomHeight * .16f).coerceIn(24f, 43f) * (1f - depth * .17f)
+            art.image(c, "sonku-speaker.webp", x - size * .34f, y - size, size * .68f, size)
         }
+        if (kotlin.math.cos(first) >= 0) drawSpeaker(first)
+        if (kotlin.math.cos(second) >= 0) drawSpeaker(second)
+        val listenerHeight = (roomHeight * .33f).coerceIn(42f, 89f)
+        art.image(c, "sonku-listener.webp", center - listenerHeight * .47f,
+            orbitY - listenerHeight * .83f, listenerHeight * .94f, listenerHeight)
+        if (kotlin.math.cos(first) < 0) drawSpeaker(first)
+        if (kotlin.math.cos(second) < 0) drawSpeaker(second)
         val status = if (angle >= 0) "AZ ${angle % 360}° · ORBIT ACTIVE" else host.browserSonKuStatus
         art.text(c, status, center, 330f, 10f, CYAN, weight = 600)
         key(c, "8D SONKU", center - 59f, 343f, 118f, 40f, state.browserSonKuOn, "wide") {
