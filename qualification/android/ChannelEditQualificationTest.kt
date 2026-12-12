@@ -236,6 +236,16 @@ class ChannelEditQualificationTest {
                     tap(837f, 22f)
                     tap(178f, 377f)
                     assertTrue(state.editingMain)
+                    tap(462f, 232f)
+                    assertTrue(state.enhancerOn)
+                    val amount = state.enhancer[0]
+                    val knobX = 403f
+                    touch(MotionEvent.ACTION_DOWN, knobX, 303f)
+                    assertEquals(amount, state.enhancer[0], 0f)
+                    touch(MotionEvent.ACTION_MOVE, knobX, 284f)
+                    touch(MotionEvent.ACTION_UP, knobX, 284f)
+                    assertTrue(state.enhancer[0] > amount)
+                    view.draw(canvas)
                     context.openFileOutput("main-graphs.png", 0).use {
                         assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
                     }
@@ -246,6 +256,8 @@ class ChannelEditQualificationTest {
                         assertTrue(state.editingMain)
                         if (page == Page.ENHANCER) {
                             assertEquals(.65f, requireNotNull(NativeAudio.enhancerPreset(1))[0], .0001f)
+                            tap(824f, 62f)
+                            assertTrue(!state.enhancerOn)
                             tap(824f, 62f)
                             assertTrue(state.enhancerOn)
                             context.openFileOutput("main-enhancer.png", 0).use {
