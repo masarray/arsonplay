@@ -480,11 +480,11 @@ class MainActivity : Activity() {
         val preferredSink = outputInventory.firstOrNull { it.id == outputs.firstOrNull()?.id }
         val input = usb ?: resolveInput(candidates, state.inputDevice, preferredSink)
         val fallbackInput = resolveInput(candidates.filter { it.id != input?.id && (usb == null || !isUsb(it)) }, "", preferredSink)
-        val output = if (wantsOutput || (input != null && wantMonitor))
-            outputs.firstOrNull() else null
-        val useAndroidDefault = wantsOutput && state.outputDevice.isEmpty() && systemRoute.isEmpty() && !wantMonitor
+        val canMonitor = input != null && wantMonitor && outputs.firstOrNull()?.kind?.monitorSafe == true
+        val output = outputs.firstOrNull().takeIf { wantsOutput || canMonitor }
+        val useAndroidDefault = wantsOutput && state.outputDevice.isEmpty() && systemRoute.isEmpty() && !canMonitor
         val outputId = if (useAndroidDefault) 0 else output?.id ?: if (wantsOutput) 0 else -1
-        val listenMic = input != null && wantMonitor && outputId > 0 && output?.kind?.monitorSafe == true
+        val listenMic = canMonitor && outputId > 0
         val next = if (input != null || outputId >= 0) AudioRoute(input?.id ?: -1, outputId, listenMic, useReturn, state.outputPatch >= firstSplitAux) else null
         if (next == null) {
             audioStatus = when {
