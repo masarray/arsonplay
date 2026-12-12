@@ -25,7 +25,8 @@ internal class MixerControlDispatch(size: Int) {
         private const val MONITOR_BAND = MONITOR_ME + 1
         private const val AUX_EQ = MONITOR_BAND + 1
         private const val REVERB_DAMPING = AUX_EQ + 12
-        const val SIZE = REVERB_DAMPING + 1
+        private const val ENHANCER = REVERB_DAMPING + 1
+        const val SIZE = ENHANCER + 8
     }
     val owners = intArrayOf(100, 0, 100, 102)
     private val parameters = FloatArray(size)
@@ -130,6 +131,8 @@ internal class MixerControlDispatch(size: Int) {
         parameters[MONITOR_BAND] = state.monitorBand
         state.auxEq.copyInto(parameters, AUX_EQ)
         parameters[REVERB_DAMPING] = state.reverbDamping
+        parameters[ENHANCER] = if (state.enhancerOn) 1f else 0f
+        state.enhancer.copyInto(parameters, ENHANCER + 1)
         val accepted = publish(parameters)
         if (!accepted && hasAccepted) restore(state)
         return accepted
@@ -188,6 +191,8 @@ internal class MixerControlDispatch(size: Int) {
         state.monitorBand = last[MONITOR_BAND]
         last.copyInto(state.auxEq, 0, AUX_EQ, AUX_EQ + 12)
         state.reverbDamping = last[REVERB_DAMPING]
+        state.enhancerOn = last[ENHANCER] > .5f
+        last.copyInto(state.enhancer, 0, ENHANCER + 1, ENHANCER + 8)
     }
 
     private fun writeTone(channel: Channel, slot: Int) {

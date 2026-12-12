@@ -202,6 +202,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             Page.FX_EDIT -> drawFxEdit(c)
             Page.EQ, Page.COMP, Page.GATE -> drawDsp(c)
             Page.LIMITER -> drawLimiter(c)
+            Page.ENHANCER -> drawEnhancer(c)
             Page.METERS -> drawMeters(c)
             Page.PLAYER -> drawPlayer(c)
             Page.SONKU -> drawBrowserSonKu(c)
@@ -237,8 +238,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
 
     private fun show(page: Page) {
         delayTempo.reset()
-        if (page in graphPages) parentPage = Page.EDIT
-        if (page !in setOf(Page.EDIT, Page.EQ, Page.COMP, Page.LIMITER)) state.editingMain = false
+        if (page in graphPages || page == Page.ENHANCER) parentPage = Page.EDIT
+        if (page !in setOf(Page.EDIT, Page.EQ, Page.COMP, Page.LIMITER, Page.ENHANCER)) state.editingMain = false
         showEqControls = false
         state.page = page
         setAnalysisTarget(-1)
@@ -254,7 +255,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         Page.FX_EDIT -> fxEditorBack
         Page.SONKU -> sonKuParent
         Page.AUX_EQ -> Page.AUX
-        in graphPages -> parentPage
+        Page.ENHANCER, in graphPages -> parentPage
         else -> Page.MIX
     })
 
@@ -652,13 +653,15 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun fxParameter(c: Canvas, label: String, x: Float, y: Float, radius: Float,
-        read: () -> Float, low: Float, high: Float, unit: FxValueUnit, set: (Float) -> Unit) {
+        read: () -> Float, low: Float, high: Float, unit: FxValueUnit,
+        labelY: Float = y - 70f, valueY: Float = 314f, accent: Int = CYAN, illuminated: Boolean = false,
+        set: (Float) -> Unit) {
         val value = read()
-        art.text(c, label, x, y - 70f, 10f, LABEL, weight = 600)
-        art.fxKnob(c, x, y, radius, ((value - low) / (high - low)).coerceIn(0f, 1f), CYAN)
+        art.text(c, label, x, labelY, 10f, LABEL, weight = 600)
+        art.fxKnob(c, x, y, radius, ((value - low) / (high - low)).coerceIn(0f, 1f), accent, continuous = illuminated)
         val readoutWidth = min(82f, radius * 1.95f)
-        art.fxReadout(c, x, 314f, readoutWidth, unit.text(value))
-        click(x - readoutWidth / 2f, 292f, readoutWidth, 44f) {
+        art.fxReadout(c, x, valueY, readoutWidth, unit.text(value))
+        click(x - readoutWidth / 2f, valueY - if (illuminated) 14f else 22f, readoutWidth, if (illuminated) 36f else 44f) {
             editFxValue(label, unit, read(), low, high) { next ->
                 if (next != read()) {
                     set(next)
@@ -746,7 +749,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val initial = unit.number(value)
         val input = android.widget.EditText(host).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or
-                (if (unit.decimals == 0) 0 else android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL)
+                (if (unit.decimals == 0) 0 else android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL) or
+                (if (low < 0f) android.text.InputType.TYPE_NUMBER_FLAG_SIGNED else 0)
             isSingleLine = true
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             setText(if (useDecimalComma) initial.replace('.', ',') else initial)
@@ -1098,36 +1102,119 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             state.main.level = it; state.changed(); invalidate()
         }) { show(Page.EQ) }
         val left = 128f
-        val width = canvasWidth - left - 12f
+        val width = (canvasWidth - left - 12f - 10f) * .5f
         val rate = if (host.metersLive) NativeAudio.renderRate() else 48000
         graph.setRate(rate.takeIf { it > 0 } ?: 48000)
         for (i in mainGraphPages.indices) {
-            val top = 47f + i * 113f
             val page = mainGraphPages[i]
-            val active = when (page) { Page.EQ -> state.main.eqOn; Page.COMP -> state.main.compOn; else -> state.limiterOn }
-            art.text(c, if (page == Page.LIMITER) "LIM" else if (page == Page.EQ) "PEQ" else "COMP",
-                left + 1f, top + 10f, 11f, if (active) Tone.COPPER.color else LABEL, Paint.Align.LEFT, 700)
-            art.text(c, if (active) "ON" else "BYPASS", left + width - 2f, top + 10f, 8f,
-                if (active) CYAN else DIM, Paint.Align.RIGHT)
-            if (page == Page.LIMITER) {
-                val y = top + 23f
-                val end = left + width - 7f
-                val bottom = y + 69f
-                val start = left + 20f
-                art.rect(c, left, top + 20f, left + width, top + 104f, 0xff10191d.toInt())
-                for (tick in 0..4) {
-                    val x = start + (end - start) * tick / 4f
-                    val lineY = y + (bottom - y) * tick / 4f
-                    art.line(c, x, y, x, bottom, 0xff283940.toInt(), .7f)
-                    art.line(c, start, lineY, end, lineY, 0xff283940.toInt(), .7f)
+            val x = left + i % 2 * (width + 10f)
+            val y = 50f + i / 2 * 168f
+            val right = x + width
+            val accent = mainGraphColors[i].color
+            val active = when (page) {
+                Page.EQ -> state.main.eqOn
+                Page.COMP -> state.main.compOn
+                Page.ENHANCER -> state.enhancerOn
+                else -> state.limiterOn
+            }
+            art.moduleFace(c, x, y, right, y + 157f, accent, active)
+            art.text(c, mainGraphNames[i], x + 11f, y + 15f, if (width < 138f) 9.5f else 12f,
+                if (active) accent else INK, Paint.Align.LEFT, 700)
+            art.text(c, if (active) "ON" else "BYPASS", right - 11f, y + 15f, 8f,
+                if (active) accent else DIM, Paint.Align.RIGHT, 600)
+            when (page) {
+                Page.ENHANCER -> {
+                    val center = x + width / 2f
+                    val tubeWidth = min(64f, width * .39f)
+                    art.image(c, enhancerTube(active), center - tubeWidth - 2f, y + 33f, tubeWidth, 86f)
+                    art.image(c, enhancerTube(active), center + 2f, y + 33f, tubeWidth, 86f)
+                    art.text(c, "AMOUNT  ${FxValueUnit.PERCENT.text(state.enhancer[0])}", center, y + 137f,
+                        10f, if (active) accent else LABEL, weight = 600)
                 }
-                val ratio = if (active) ((state.limiterCeiling + 90f) / 90f).coerceIn(0f, 1f) else 1f
-                val x = start + (end - start) * ratio
-                val ceiling = bottom - (bottom - y) * ratio
-                art.line(c, start, bottom, x, ceiling, CYAN, 1.4f)
-                art.line(c, x, ceiling, end, ceiling, CYAN, 1.4f)
-            } else graph.drawPreview(c, page == Page.EQ, left, top + 20f, width, 84f)
-            click(left, top, width, 105f) { show(page) }
+                Page.LIMITER -> limiterOverview(c, x + 9f, y + 37f, right - 9f, y + 135f, accent)
+                else -> graph.drawPreview(c, page == Page.EQ, x + 8f, y + 35f, width - 16f, 111f)
+            }
+            click(x, y, width, 157f) { show(page) }
+        }
+    }
+
+    private fun limiterOverview(c: Canvas, left: Float, top: Float, right: Float, bottom: Float, color: Int) {
+        art.rounded(c, left, top, right, bottom + 11f, 3f, 0xff0b1419.toInt())
+        val start = left + 13f
+        val end = right - 10f
+        val y = top + 7f
+        for (i in 0..4) {
+            val x = start + (end - start) * i / 4f
+            val yy = y + (bottom - y) * i / 4f
+            art.line(c, x, y, x, bottom, 0xff27383e.toInt(), .7f)
+            art.line(c, start, yy, end, yy, 0xff27383e.toInt(), .7f)
+        }
+        val ratio = if (state.limiterOn) (state.limiterCeiling + 24f) / 24f else 1f
+        val kneeX = start + (end - start) * ratio
+        val kneeY = bottom - (bottom - y) * ratio
+        art.line(c, start, bottom, kneeX, kneeY, color, 1.45f)
+        art.line(c, kneeX, kneeY, end, kneeY, color, 1.45f)
+        art.text(c, "−24", start, bottom + 6f, 7f, LABEL)
+        art.text(c, "0 dBFS", right - 4f, bottom + 6f, 7f, LABEL, Paint.Align.RIGHT)
+    }
+
+    private fun enhancerTube(on: Boolean) = if (on) "enhancer-kt88-warm.webp" else "enhancer-kt88-cold.webp"
+
+    private fun drawEnhancer(c: Canvas) {
+        val on = state.enhancerOn
+        val accent = Tone.GOLD.color
+        val rate = if (host.metersLive) NativeAudio.renderRate() else 0
+        val status = when {
+            !on -> "BYPASS"
+            rate == 0 -> "READY"
+            rate !in 44100..192000 -> "BYPASS · SOURCE RATE"
+            else -> "MAIN · ACTIVE"
+        }
+        editorHeader(c, "MAIN / ENHANCER", status)
+        val wide = canvasWidth >= 690f
+        val left = 10f
+        val right = canvasWidth - 10f
+        art.moduleFace(c, left, 47f, right, 386f, accent, on)
+        art.text(c, "ENHANCER", left + 12f, 62f, 11f, accent, Paint.Align.LEFT, 700)
+        key(c, if (on) "ON" else "BYPASS", right - 85f, 47f, 76f, 28f, on, "wide") {
+            state.enhancerOn = !on
+            state.changed()
+            refresh()
+        }
+        val tubeWell = if (wide) 158f else 0f
+        if (wide) {
+            art.rounded(c, 21f, 88f, 147f, 330f, 5f, 0xff080f12.toInt())
+            val tube = enhancerTube(on)
+            art.image(c, tube, 30f, 110f, 52f, 161f)
+            art.image(c, tube, 85f, 110f, 52f, 161f)
+        }
+        val bankLeft = left + tubeWell + 6f
+        val step = (right - bankLeft - 7f) / 3f
+        val radius = min(36f, step * .34f)
+        for (i in enhancerLabels.indices) {
+            val x = bankLeft + (i % 3 + .5f) * step
+            val y = 141f + i / 3 * 129f
+            val low = if (i == 5) -12f else 0f
+            val high = if (i == 5) 6f else 1f
+            val unit = if (i == 5) FxValueUnit.DB else FxValueUnit.PERCENT
+            fxParameter(c, enhancerLabels[i], x, y, radius, { state.enhancer[i] }, low, high, unit,
+                labelY = y - 46f, valueY = y + 50f, accent = accent, illuminated = true) {
+                state.enhancer[i] = it
+            }
+        }
+        key(c, "PRESETS", left + 12f, 342f, 100f, 36f, style = "wide") {
+            AlertDialog.Builder(host).setTitle("ArSonMix Enhancer")
+                .setItems(enhancerPresets) { _, index ->
+                    NativeAudio.enhancerPreset(index)?.copyInto(state.enhancer)
+                    state.changed()
+                    refresh()
+                }.show()
+        }
+        val smart = state.enhancer[6] > .5f
+        key(c, "SMART", right - 105f, 342f, 93f, 36f, smart, "wide") {
+            state.enhancer[6] = if (smart) 0f else 1f
+            state.changed()
+            refresh()
         }
     }
 
@@ -1782,7 +1869,12 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val deckPages = setOf(Page.MIX, Page.GAIN, Page.AUX, Page.FX)
         val sendPages = setOf(Page.AUX, Page.FX)
         val graphPages = setOf(Page.EQ, Page.COMP, Page.GATE, Page.LIMITER)
-        val mainGraphPages = arrayOf(Page.EQ, Page.COMP, Page.LIMITER)
+        val mainGraphPages = arrayOf(Page.EQ, Page.COMP, Page.ENHANCER, Page.LIMITER)
+        val mainGraphNames = arrayOf("PEQ", "COMP", "ENHANCER", "LIMITER")
+        val mainGraphColors = arrayOf(Tone.TEAL, Tone.GOLD, Tone.CHAMPAGNE, Tone.COPPER)
+        val enhancerLabels = arrayOf("AMOUNT", "BASS", "BODY", "DETAIL", "WIDTH", "TRIM")
+        val enhancerPresets = arrayOf("Neutral", "Signature Finish", "Warm & Full", "Open & Airy",
+            "Punch & Definition", "Vocal Focus", "Mix Bus")
         val meterPages = deckPages + setOf(Page.METERS, Page.EDIT, Page.PLAYER, Page.SONKU, Page.CHANNEL_AUX, Page.CHANNEL_FX, Page.FX_EDIT)
         val auxNames = arrayOf("AUX 1", "AUX 2", "AUX 3", "AUX 4")
         val fxNames = arrayOf("FX 1 REVERB", "FX 2 DELAY", "FX 3 ROOM", "FX 4 CHORUS")

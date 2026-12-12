@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include "DownwardExpander.h"
 #include "MediaPlaybackIngress.h"
+#include "enhancer/Presets.h"
 #include "ChannelEffects.h"
 #include "MainBusEffects.h"
 #include "RtaTap.h"
@@ -534,6 +535,7 @@ private:
         master = snapshot[mainOffset];
         mainBus.set(snapshot.data()+mainOffset, snapshot.data()+Session::renderTone+channelCount*Session::toneStride,
             snapshot[Session::renderTruePeak] > .5f);
+        mainBus.setEnhancer(snapshot.data()+Session::renderEnhancer);
         std::copy_n(snapshot.data()+Session::renderSends,sendTarget.size(),sendTarget.data());
         std::copy_n(snapshot.data()+Session::renderBuses,8,busTargets.data());
         const auto* fx = snapshot.data() + Session::renderFx;
@@ -763,6 +765,15 @@ extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_openFault
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_drainFaultEvents(JNIEnv*, jobject) {
     monitor.drainFaultEvents();
+}
+extern "C" JNIEXPORT jfloatArray JNICALL Java_com_arsonplay_mixer_NativeAudio_enhancerPreset(JNIEnv* env,jobject,jint index) {
+    using namespace armix::builtin_fx::enhancer;
+    if (index<0 || static_cast<std::size_t>(index)>=presets.size()) return nullptr;
+    const auto& p=presets[static_cast<std::size_t>(index)].params;
+    const float data[]={p.amount,p.bass,p.body,p.detail,p.width,p.trimDb,p.smart?1.f:0.f};
+    auto result=env->NewFloatArray(7);
+    if (result) env->SetFloatArrayRegion(result,0,7,data);
+    return result;
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setSonKuEnabled(JNIEnv*, jobject, jboolean enabled) {
     arsonplay::media::setSpatialEnabled(enabled);

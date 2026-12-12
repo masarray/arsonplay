@@ -1,5 +1,6 @@
 #pragma once
 #include "ChannelEffects.h"
+#include "enhancer/Core.h"
 
 namespace arsonplay::dsp {
 // Stereo linked. Sample mode is zero-delay. True Peak mode adds a
@@ -84,6 +85,11 @@ public:
     void prepare(double rate) noexcept {
         eq_.prepare(rate);comp_.prepare(rate);lim_.prepare(rate);
         previous_.fill(0.f);fresh_=true;
+        enhancerReady_=enhancer_.prepare(rate,2,EnhancerParameters::neutral());
+        enhancerActive_=false;
+        enhancerFade_=0;
+        enhancerRamp_=enhancerReady_?static_cast<unsigned>(std::ceil(rate*.022)):0;
+        previousEnhancer_.fill(0.f);
     }
     void set(const float* p, const float* tone = nullptr, bool truePeak = false) noexcept {
         const bool toneChanged = tone && !std::equal(tone, tone + 5, previousTone_.begin());
@@ -95,13 +101,39 @@ public:
         truePeak_=truePeak;
         std::copy_n(p,controls,previous_.data());fresh_=false;
     }
+    void setEnhancer(const float* settings) noexcept {
+        if (!enhancerReady_ || std::equal(settings,settings+9,previousEnhancer_.begin())) return;
+        const bool enabled=settings[0]>.5f;
+        if (enabled || enhancerActive_) {
+            const auto p=enabled ? EnhancerParameters{settings[1],settings[2],settings[3],
+                settings[4],settings[5],settings[6],settings[7]>.5f} : EnhancerParameters::neutral();
+            armix::builtin_fx::enhancer::Core::PreparedTargets targets;
+            if (armix::builtin_fx::enhancer::Core::prepareTargets(p,enabled?settings[8]:1.f,targets))
+                enhancer_.applyPrepared(targets);
+        }
+        if (enabled != enhancerActive_) enhancerFade_=enhancerRamp_;
+        enhancerActive_=enabled;
+        std::copy_n(settings,9,previousEnhancer_.begin());
+    }
     void processPreFader(float* l,float* r,int n) noexcept {
         eq_.process(l,r,n);comp_.process(l,r,n);
+        if (enhancerActive_) {
+            enhancer_.process(l,r,static_cast<unsigned>(n));
+        } else if (enhancerFade_) {
+            const auto tail=std::min(enhancerFade_,static_cast<unsigned>(n));
+            enhancer_.process(l,r,tail);
+            enhancerFade_-=tail;
+        }
     }
     void limit(float& l,float& r) noexcept {lim_.process(l,r);}
     float compressorReductionDb() const noexcept {return comp_.reductionDb();}
     float limiterGain() const noexcept {return lim_.linearGain();}
 private:
+    using EnhancerParameters=armix::builtin_fx::enhancer::Parameters;
+    armix::builtin_fx::enhancer::Core enhancer_;
+    std::array<float,9> previousEnhancer_{};
+    unsigned enhancerRamp_=0,enhancerFade_=0;
+    bool enhancerReady_=false,enhancerActive_=false;
     StereoEq eq_;
     StereoCompressor comp_;
     StereoPeakLimiter lim_;

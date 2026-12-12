@@ -32,9 +32,9 @@ public:
     static constexpr unsigned sendMutes=buses+17, busMutes=sendMutes+channels*8, fxParams=busMutes+8;
     static constexpr unsigned toneStride=8, tone=fxParams+8, pfl=tone+(channels+1)*toneStride, truePeak=pfl+1;
     static constexpr unsigned liveMuteMask=truePeak+1, liveFxMute=liveMuteMask+1, monitorSource=liveFxMute+1;
-    static constexpr unsigned monitorMe=monitorSource+1, monitorBand=monitorMe+1, auxEq=monitorBand+1, reverbDamping=auxEq+12, count=reverbDamping+1;
+    static constexpr unsigned monitorMe=monitorSource+1, monitorBand=monitorMe+1, auxEq=monitorBand+1, reverbDamping=auxEq+12, enhancer=reverbDamping+1, enhancerSize=8, count=enhancer+enhancerSize;
     static constexpr unsigned renderMain=channels*dspStride, renderSends=renderMain+masterSize, renderBuses=renderSends+channels*16, renderFx=renderBuses+9, renderTone=renderFx+8, renderPfl=renderTone+(channels+1)*toneStride, renderTruePeak=renderPfl+1;
-    static constexpr unsigned renderAuxEq=renderTruePeak+1, renderDamping=renderAuxEq+12, renderCount=renderDamping+1;
+    static constexpr unsigned renderAuxEq=renderTruePeak+1, renderDamping=renderAuxEq+12, renderEnhancer=renderDamping+1, renderCount=renderEnhancer+enhancerSize+1;
     // Row: patch, trim dB, level dB, pan, existing DSP fields 4..25,
     // stable channel ID, mute, solo. MAIN uses level dB plus existing DSP.
     // Flags: return capture, capturing, monitoring, player playing, MAIN mute.
@@ -159,6 +159,12 @@ private:
         out[renderTruePeak]=in[truePeak]>.5f?1.f:0.f;
         std::copy_n(in.data()+auxEq,12,out.data()+renderAuxEq);
         out[renderDamping]=std::clamp(in[reverbDamping],0.f,1.f);
+        auto* enh = out.data() + renderEnhancer;
+        enh[0] = in[enhancer] > .5f ? 1.f : 0.f;
+        for (unsigned i=1;i<=5;++i) enh[i]=std::clamp(in[enhancer+i],0.f,1.f);
+        enh[6]=std::clamp(in[enhancer+6],-12.f,6.f);
+        enh[7]=in[enhancer+7]>.5f?1.f:0.f;
+        enh[8]=std::pow(10.f,enh[6]/20.f);
         // Fixed-size preparation on intent thread, not audio callback. Publish
         // one atomic transaction; unchanged effective controls need no write.
         if(!projected_){

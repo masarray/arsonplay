@@ -239,10 +239,23 @@ class ChannelEditQualificationTest {
                     context.openFileOutput("main-graphs.png", 0).use {
                         assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
                     }
-                    for ((page, y) in listOf(Page.EQ to 98f, Page.COMP to 211f, Page.LIMITER to 324f)) {
-                        tap(480f, y)
+                    for ((page, x, y) in listOf(Triple(Page.EQ, 310f, 120f), Triple(Page.COMP, 674f, 120f),
+                        Triple(Page.ENHANCER, 310f, 290f), Triple(Page.LIMITER, 674f, 290f))) {
+                        tap(x, y)
                         assertEquals(page, state.page)
                         assertTrue(state.editingMain)
+                        if (page == Page.ENHANCER) {
+                            assertEquals(.65f, requireNotNull(NativeAudio.enhancerPreset(1))[0], .0001f)
+                            tap(824f, 62f)
+                            assertTrue(state.enhancerOn)
+                            context.openFileOutput("main-enhancer.png", 0).use {
+                                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                            }
+                            val savedMain = state.exportSession()
+                            state.enhancerOn = false
+                            assertTrue(state.importSession(savedMain))
+                            assertTrue(state.enhancerOn)
+                        }
                         tap(837f, 22f)
                         assertEquals(Page.EDIT, state.page)
                     }

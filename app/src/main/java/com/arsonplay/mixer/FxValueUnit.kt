@@ -12,7 +12,8 @@ internal enum class FxValueUnit(
     DECAY("s", 2, 5f, .25f),
     DEPTH("ms", 1),
     PERCENT("%", 0, 100f),
-    BPM("BPM", 0);
+    BPM("BPM", 0),
+    DB("dB", 1);
 
     fun number(value: Float): String =
         String.format(Locale.US, "%.${decimals}f", value * scale + offset)
@@ -21,7 +22,8 @@ internal enum class FxValueUnit(
 
     fun parse(raw: String, low: Float, high: Float): Float? {
         val input = raw.trim().replace(',', '.')
-        if (input.isEmpty() || input.any { it !in '0'..'9' && it != '.' }) return null
+        val digits = if (low < 0f) input.removePrefix("-") else input
+        if (digits.isEmpty() || digits.any { it !in '0'..'9' && it != '.' }) return null
         val dot = input.indexOf('.')
         if (dot >= 0 && (decimals == 0 || input.length - dot - 1 > decimals)) return null
         val display = input.toFloatOrNull() ?: return null
