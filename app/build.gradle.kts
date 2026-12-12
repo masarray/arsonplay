@@ -16,8 +16,8 @@ android {
         manifestPlaceholders["appLabel"] = if (rcPackage) "ArSonPlay RC" else "ArSonPlay"
         minSdk = 28
         targetSdk = 35
-        versionCode = 34
-        versionName = "0.24-rc.11"
+        versionCode = 35
+        versionName = "0.24-rc.12"
         if (browserSinkQualification) testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
