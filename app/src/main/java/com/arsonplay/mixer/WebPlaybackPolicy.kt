@@ -20,6 +20,9 @@ internal object WebPlaybackPolicy {
     fun returnReady(returnInput: Boolean, capturing: Boolean, outputId: Int): Boolean =
         returnInput && capturing && outputId >= 0
 
+    fun nativeBrowserActive(pcmAdmitted: Boolean, outputReady: Boolean): Boolean =
+        pcmAdmitted && outputReady
+
     fun directAudible(silent: Boolean, activeReturn: Boolean): Boolean =
         !silent && !activeReturn
 

@@ -33,6 +33,18 @@ class WebPlaybackPolicyTest {
             assertFalse(WebPlaybackPolicy.directControls(true,active))
         }
     }
+    @Test fun directRemainsUsableThroughPcmProbeAndOutputLoss() {
+        val probing = WebPlaybackPolicy.nativeBrowserActive(pcmAdmitted = false, outputReady = true)
+        assertTrue(WebPlaybackPolicy.directAudible(false, probing))
+        assertTrue(WebPlaybackPolicy.directControls(probing, false))
+        val admitted = WebPlaybackPolicy.nativeBrowserActive(pcmAdmitted = true, outputReady = true)
+        assertFalse(WebPlaybackPolicy.directAudible(false, admitted))
+        assertFalse(WebPlaybackPolicy.directControls(admitted, false))
+        val fault = WebPlaybackPolicy.nativeBrowserActive(pcmAdmitted = true, outputReady = false)
+        assertTrue(WebPlaybackPolicy.directAudible(false, fault))
+        assertFalse(WebPlaybackPolicy.directAudible(true, fault))
+    }
+
     @Test fun activeReturnSuppressesDryPlaybackAndRecoveryRestoresControls() {
         assertTrue(WebPlaybackPolicy.directAudible(false,false))
         assertFalse(WebPlaybackPolicy.directAudible(false,true))

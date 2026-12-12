@@ -56,6 +56,10 @@ internal class BrowserPane(
     private var mixerPage: Boolean? = null
     private var reportPagePending = false
     private var failed = false
+    private var lastRendererRecovery = -15_000L
+    private val rendererRecovery = Runnable {
+        if (isShown && web == null && ownedAddress == null && failed) navigate(currentAddress)
+    }
     private var audible = audible
     private var captureWanted = false
     private val pcmBridge = BrowserPcmBridge(context, onPcmPacket, onPcmIdle, status = onPcmStatus)
@@ -176,6 +180,7 @@ internal class BrowserPane(
     }
 
     private fun navigate(url: String) {
+        removeCallbacks(rendererRecovery)
         if (BrowserAddress.isDirectAudio(url)) {
             // Stop and destroy the old renderer BEFORE native playback is
             // requested. No simultaneous WebView AudioTrack is retained.
@@ -331,6 +336,11 @@ internal class BrowserPane(
                     view.destroy()
                     previous.isEnabled = false
                     showError("Browser stopped · tap to reopen")
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (isShown && now - lastRendererRecovery >= 15_000L) {
+                        lastRendererRecovery = now
+                        postDelayed(rendererRecovery, 350L)
+                    }
                     return true
                 }
             }
@@ -437,6 +447,7 @@ internal class BrowserPane(
     fun resume() { web?.onResume() }
 
     fun release() {
+        removeCallbacks(rendererRecovery)
         hideFullscreen()
         val old = web
         web = null

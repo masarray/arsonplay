@@ -1,5 +1,11 @@
 # ArSonPlay engineering contract
 
+## Availability and reliability
+
+- Keep the console and accepted mix responsive during device probes, route retries, browser renderer recovery and source errors. A blocked route worker may retain one latest pending intent. Never wait for routing, network or capture setup on the UI or audio callback.
+- Preserve a verified output across isolated input loss or source interruptions. Admit a replacement output independently from its input. A removed or faulted route recovers through a safe fallback, and mic monitoring remains gated by explicit intent and a verified endpoint.
+- Browser PCM routing is a preference until the native output can take over. Direct listening stays available during negotiation or loss, respecting explicit user mute. Preserve source ownership, bounded queues and honest meter/fader status.
+
 ## Audio ownership — non-negotiable
 - ArSonPlay is the Android ArSonMix counterpart; approved Figma is the visual authority. Preserve working source routing and user settings.
 - Live microphone/USB monitoring is a separate deadline-critical domain. No SonKu/HRTF/HRIR, spatial reverb, heavy convolution, media decode or network I/O in its graph or AAudio callback.
