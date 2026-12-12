@@ -727,38 +727,38 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
 
     private fun editFxValue(label: String, unit: FxValueUnit, value: Float, low: Float, high: Float,
         applyValue: (Float) -> Unit) {
+        val useDecimalComma = java.text.DecimalFormatSymbols.getInstance().decimalSeparator == ','
+        val initial = unit.number(value)
         val input = android.widget.EditText(host).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or
                 (if (unit.decimals == 0) 0 else android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL)
             isSingleLine = true
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
-            setText(unit.number(value).replace('.', java.text.DecimalFormatSymbols.getInstance().decimalSeparator.let { if (it == ',') ',' else '.' }))
-            selectAll()
+            setText(if (useDecimalComma) initial.replace('.', ',') else initial)
         }
         val range = "${unit.number(low)}–${unit.number(high)} ${unit.symbol}"
         val dialog = AlertDialog.Builder(host).setTitle(label).setMessage(range)
             .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Apply", null).create()
-        dialog.setOnShowListener {
-            val apply = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-            apply.setOnClickListener {
-                val next = unit.parse(input.text.toString(), low, high)
-                if (next == null) {
-                    input.error = "Enter $range"
-                } else {
-                    applyValue(next)
-                    dialog.dismiss()
-                }
-            }
-            input.setOnEditorActionListener { _, action, _ ->
-                if (action == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
-                    apply.performClick()
-                    true
-                } else false
-            }
-            input.requestFocus()
-        }
         dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         dialog.show()
+        val apply = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        apply.setOnClickListener {
+            val next = unit.parse(input.text.toString(), low, high)
+            if (next == null) {
+                input.error = "Enter $range"
+            } else {
+                applyValue(next)
+                dialog.dismiss()
+            }
+        }
+        input.setOnEditorActionListener { _, action, _ ->
+            if (action == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                apply.performClick()
+                true
+            } else false
+        }
+        input.requestFocus()
+        input.selectAll()
     }
 
     private fun strip(c: Canvas, x: Float, channel: Channel, value: Float, meter: StereoMeter, trim: Boolean,
