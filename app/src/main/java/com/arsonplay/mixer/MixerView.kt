@@ -661,7 +661,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         set: (Float) -> Unit) {
         val value = read()
         art.text(c, label, x, labelY, 10f, LABEL, weight = 600)
-        art.fxKnob(c, x, y, radius, ((value - low) / (high - low)).coerceIn(0f, 1f), accent, continuous = illuminated)
+        val fraction = ((value - low) / (high - low)).coerceIn(0f, 1f)
+        if (illuminated) art.enhancerGoldKnob(c, x, y, radius, fraction, state.enhancerOn)
+        else art.fxKnob(c, x, y, radius, fraction, accent)
         val readoutWidth = min(82f, radius * 1.95f)
         art.fxReadout(c, x, valueY, readoutWidth, unit.text(value))
         click(x - readoutWidth / 2f, valueY - if (illuminated) 14f else 22f, readoutWidth, if (illuminated) 36f else 44f) {
@@ -1192,62 +1194,183 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         art.graphStroke(c, plotCurve, color, stroke)
     }
 
+    private val nativeEnhancerPresets by lazy { enhancerPresets.indices.map(NativeAudio::enhancerPreset) }
+    private var enhancerPresetIndex = 1
+
+    private fun selectEnhancerPreset(index: Int) {
+        enhancerPresetIndex = index.mod(enhancerPresets.size)
+        nativeEnhancerPresets[enhancerPresetIndex]?.copyInto(state.enhancer)
+        state.changed()
+        refresh()
+    }
+
     private fun drawEnhancer(c: Canvas) {
         val on = state.enhancerOn
-        val accent = Tone.GOLD.color
         val rate = if (host.metersLive) NativeAudio.renderRate() else 0
         val status = when {
             !on -> "BYPASS"
             rate == 0 -> "READY"
-            rate !in 44100..192000 -> "BYPASS · SOURCE RATE"
+            rate !in 44100..192000 -> "BYPASS · OUTPUT RATE"
             else -> "MAIN · ACTIVE"
         }
         editorHeader(c, "MAIN / ENHANCER", status)
-        val wide = canvasWidth >= 690f
         val left = 10f
         val right = canvasWidth - 10f
-        art.moduleFace(c, left, 47f, right, 386f, accent, on)
-        art.text(c, "ENHANCER", left + 12f, 62f, 11f, accent, Paint.Align.LEFT, 700)
-        key(c, if (on) "ON" else "BYPASS", right - 85f, 47f, 76f, 28f, on, "wide") {
+        val width = right - left
+        val wide = width >= 670f
+        val midpoint = (left + right) * .5f
+        val presetWidth = if (wide) 237f else min(180f, width * .44f)
+        val selector = midpoint - presetWidth * .5f
+        art.enhancerChassis(c, left, 58f, right, 377f)
+        art.image(c, "enhancer/wordmark.webp", left + 15f, 62f, if (wide) 149f else width * .21f, 36f)
+        art.rounded(c, selector, 68f, selector + presetWidth, 92f, 3f, 0xff937546.toInt())
+        art.rounded(c, selector + 1f, 69f, selector + presetWidth - 1f, 91f, 2f, 0xff101211.toInt())
+        val actual = nativeEnhancerPresets.indexOfFirst { it?.contentEquals(state.enhancer) == true }
+        if (actual >= 0) enhancerPresetIndex = actual
+        art.text(c, if (actual == -1) "Custom" else enhancerPresets[actual], midpoint, 80f, 10f, 0xffefdfbd.toInt())
+        art.text(c, "‹", selector + 12f, 80f, 16f, Tone.CHAMPAGNE.color)
+        art.text(c, "›", selector + presetWidth - 12f, 80f, 16f, Tone.CHAMPAGNE.color)
+        click(selector, 59f, 28f, 42f) { selectEnhancerPreset(enhancerPresetIndex - 1) }
+        click(selector + presetWidth - 28f, 59f, 28f, 42f) { selectEnhancerPreset(enhancerPresetIndex + 1) }
+        click(selector + 28f, 59f, presetWidth - 56f, 42f) {
+            AlertDialog.Builder(host).setTitle("ArSonMix Enhancer").setItems(enhancerPresets) { _, i ->
+                selectEnhancerPreset(i)
+            }.show()
+        }
+        val powerX = right - 72f
+        enhancerCaption(c, powerX, 80f, power = true, active = on) {
             state.enhancerOn = !on
             state.changed()
             refresh()
         }
-        val tubeWell = if (wide) 158f else 0f
+        enhancerCaption(c, right - 30f, 80f, power = false, active = false) { back() }
+        val inner = width - 28f
+        val tubeX: Float
+        val heroX: Float
+        val outputX: Float
+        val tonesStart: Float
+        val tonesWidth: Float
         if (wide) {
-            art.rounded(c, 21f, 88f, 147f, 330f, 5f, 0xff080f12.toInt())
-            val amount = if (on) state.enhancer[0] else 0f
-            art.enhancerTube(c, 30f, 110f, 52f, 161f, amount)
-            art.enhancerTube(c, 85f, 110f, 52f, 161f, amount)
+            tubeX = left + 14f + inner * .094f
+            tonesStart = left + 14f + inner * .185f
+            tonesWidth = inner * .445f
+            heroX = left + 14f + inner * .725f
+            outputX = left + 14f + inner * .91f
+        } else {
+            tubeX = left + width * .17f
+            heroX = midpoint
+            outputX = right - width * .15f
+            tonesStart = left + 19f
+            tonesWidth = width - 38f
         }
-        val bankLeft = left + tubeWell + 6f
-        val step = (right - bankLeft - 7f) / 3f
-        val radius = min(36f, step * .34f)
-        for (i in enhancerLabels.indices) {
-            val x = bankLeft + (i % 3 + .5f) * step
-            val y = 141f + i / 3 * 129f
-            val low = if (i == 5) -12f else 0f
-            val high = if (i == 5) 6f else 1f
-            val unit = if (i == 5) FxValueUnit.DB else FxValueUnit.PERCENT
-            fxParameter(c, enhancerLabels[i], x, y, radius, { state.enhancer[i] }, low, high, unit,
-                labelY = y - 46f, valueY = y + 50f, accent = accent, illuminated = true) {
-                state.enhancer[i] = it
-            }
+        val heaterY = if (wide) 184f else 266f
+        val glass = if (wide) 56f else 34f
+        val tubeHeight = if (wide) 110f else 70f
+        val amount = if (on) state.enhancer[0] else 0f
+        art.text(c, "HARMONIC", tubeX, heaterY - tubeHeight * .61f, 8.5f, LABEL, weight = 600)
+        for (direction in -1..1 step 2) {
+            val x = tubeX + direction * (glass + 5f) * .5f - glass / 2f
+            art.rounded(c, x - 2f, heaterY - tubeHeight / 2f - 5f, x + glass + 2f,
+                heaterY + tubeHeight / 2f + 4f, 10f, 0xff080b0c.toInt())
+            art.enhancerTube(c, x, heaterY - tubeHeight / 2f, glass, tubeHeight, amount)
         }
-        key(c, "PRESETS", left + 12f, 342f, 100f, 36f, style = "wide") {
-            AlertDialog.Builder(host).setTitle("ArSonMix Enhancer")
-                .setItems(enhancerPresets) { _, index ->
-                    NativeAudio.enhancerPreset(index)?.copyInto(state.enhancer)
-                    state.changed()
-                    refresh()
-                }.show()
+        art.text(c, if (on) "HEATER ACTIVE" else "HEATER IDLE", tubeX, heaterY + tubeHeight / 2f + 17f, 7.5f,
+            if (on) Tone.CHAMPAGNE.color else DIM)
+        val step = tonesWidth / 4f
+        val dialY = if (wide) 188f else 158f
+        art.text(c, "SIGNATURE VOICING", tonesStart + tonesWidth / 2f, if (wide) 116f else 113f, 9f, LABEL, weight = 700)
+        if (wide) art.text(c, "MUSICAL FINISHER", heroX, 116f, 9f, LABEL, weight = 700)
+        for (i in 1..4) {
+            enhancerDial(c, i, tonesStart + step * (i - .5f), dialY,
+                min(if (wide) 33f else 24f, step * .33f), if (wide) 253f else 191f, if (wide) 278f else 208f)
         }
+        enhancerDial(c, 0, heroX, if (wide) 185f else 258f, if (wide) 50f else 29f,
+            if (wide) 253f else 301f, if (wide) 278f else 321f)
+        drawEnhancerOutput(c, outputX, if (wide) 129f else 233f, if (wide) 120f else 58f)
         val smart = state.enhancer[6] > .5f
-        key(c, "SMART", right - 105f, 342f, 93f, 36f, smart, "wide") {
+        val smartX = left + 13f
+        art.rounded(c, smartX, 342f, smartX + 68f, 367f, 3f, 0xff34352b.toInt())
+        art.rounded(c, smartX + 1f, 343f, smartX + 67f, 366f, 2f, 0xff121613.toInt())
+        art.rounded(c, smartX + 8f, 351f, smartX + 15f, 358f, 3f,
+            if (smart) Tone.GREEN.color else 0xff35443c.toInt())
+        art.text(c, "SMART", smartX + 41f, 355f, 8f, INK, weight = 600)
+        click(smartX, 332f, 69f, 45f) {
             state.enhancer[6] = if (smart) 0f else 1f
             state.changed()
             refresh()
         }
+        art.text(c, "ARSONMIX", midpoint, 355f, if (wide) 11f else 8f, 0xffbcad8f.toInt(), weight = 700)
+        val trimX = right - 90f
+        enhancerDial(c, 5, trimX, 354f, 14f, 354f, 355f, footer = true)
+    }
+
+    private fun enhancerCaption(c: Canvas, x: Float, y: Float, power: Boolean, active: Boolean, action: () -> Unit) {
+        val pressed = held?.let { it.click != null && it.bounds.contains(x, y) } == true
+        val color = if (active || pressed) Tone.GREEN.color else LABEL
+        art.rounded(c, x - 14f, y - 12f, x + 14f, y + 12f, 4f,
+            if (active || pressed) 0xff3a7d62.toInt() else 0xff50524b.toInt())
+        art.rounded(c, x - 13f, y - 11f, x + 13f, y + 11f, 3f, 0xff111514.toInt())
+        if (power) {
+            val paint = art.paint
+            paint.color = color
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.45f
+            paint.strokeCap = Paint.Cap.ROUND
+            c.drawArc(x - 5.4f, y - 4.5f, x + 5.4f, y + 6.3f, -57f, 295f, false, paint)
+            art.line(c, x, y - 7f, x, y - .75f, color, 1.45f)
+            paint.style = Paint.Style.FILL
+            paint.strokeCap = Paint.Cap.BUTT
+        } else {
+            art.line(c, x - 3.6f, y - 3.6f, x + 3.6f, y + 3.6f, color, 1.4f)
+            art.line(c, x - 3.6f, y + 3.6f, x + 3.6f, y - 3.6f, color, 1.4f)
+        }
+        click(x - 19f, y - 21f, 38f, 42f, action)
+    }
+
+    private fun drawEnhancerOutput(c: Canvas, x: Float, y: Float, height: Float) {
+        val stereo = meters.last()
+        art.text(c, "MAIN OUT", x, y - 12f, 8f, LABEL, weight = 700)
+        art.rounded(c, x - 31f, y, x + 31f, y + height + 37f, 4f, 0xff080e12.toInt())
+        val laneY = y + 14f
+        stereo.lane(c, art, x - 14f, laneY, height, 0)
+        stereo.lane(c, art, x - 1f, laneY, height, 1)
+        for (i in 0..4) art.text(c, enhancerMeterMarks[i], x + 16f, laneY + height * i / 4f, 7f, DIM)
+        val level = stereo.maxDb()
+        art.enhancerLcd(c, x, laneY + height + 13f, 61f, 16f,
+            if (level <= -60f) "−∞ dBFS" else formatDb(level, true).replace(" dB", " dBFS"))
+    }
+
+    private fun enhancerDial(c: Canvas, index: Int, x: Float, y: Float, radius: Float,
+        valueY: Float, labelY: Float, footer: Boolean = false) {
+        val unit = if (footer) FxValueUnit.DB else FxValueUnit.PERCENT
+        val low = if (footer) -12f else 0f
+        val high = if (footer) 6f else 1f
+        val value = state.enhancer[index]
+        val fraction = ((value - low) / (high - low)).coerceIn(0f, 1f)
+        art.enhancerGoldKnob(c, x, y, radius, fraction, state.enhancerOn)
+        val readoutX = if (footer) x + 47f else x
+        val readoutWidth = if (index == 0) 72f else 58f
+        art.enhancerLcd(c, readoutX, valueY, readoutWidth, if (index == 0) 25f else 19f, unit.text(value))
+        art.text(c, enhancerLabels[index], if (footer) x - 32f else x, labelY, 9f, INK, weight = 600)
+        click(readoutX - readoutWidth / 2f, valueY - 13f, readoutWidth, 27f) {
+            editFxValue(enhancerLabels[index], unit, state.enhancer[index], low, high) {
+                state.enhancer[index] = it
+                state.changed()
+                refresh()
+            }
+        }
+        if (!collecting) return
+        val hit = max(20f, radius)
+        var anchor = value
+        hits += Hit(RectF(x - hit, y - hit, x + hit, y + hit), begin = { anchor = state.enhancer[index] },
+            drag = { _, currentY ->
+                val next = (anchor + (downY - currentY) * (high - low) / 144f).coerceIn(low, high)
+                if (next != state.enhancer[index]) {
+                    state.enhancer[index] = next
+                    state.changed()
+                    invalidate()
+                }
+            })
     }
 
     private fun dynamicsButtons(c: Canvas, x: Float, width: Float, limiter: Boolean) {
@@ -1904,10 +2027,11 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val mainGraphPages = arrayOf(Page.EQ, Page.COMP, Page.ENHANCER, Page.LIMITER)
         val mainGraphNames = arrayOf("PEQ", "COMP", "ENHANCER", "LIMITER")
         val mainGraphColors = arrayOf(Tone.TEAL, Tone.GOLD, Tone.CHAMPAGNE, Tone.COPPER)
-        val enhancerLabels = arrayOf("AMOUNT", "BASS", "BODY", "DETAIL", "WIDTH", "TRIM")
+        val enhancerMeterMarks = arrayOf("0", "−15", "−30", "−45", "−60")
+        val enhancerLabels = arrayOf("ENHANCE", "BASS", "BODY", "DETAIL", "WIDTH", "TRIM")
         val enhancerPresets = arrayOf("Neutral", "Signature Finish", "Warm & Full", "Open & Airy",
             "Punch & Definition", "Vocal Focus", "Mix Bus")
-        val meterPages = deckPages + setOf(Page.METERS, Page.EDIT, Page.PLAYER, Page.SONKU, Page.CHANNEL_AUX, Page.CHANNEL_FX, Page.FX_EDIT)
+        val meterPages = deckPages + setOf(Page.METERS, Page.EDIT, Page.PLAYER, Page.SONKU, Page.ENHANCER, Page.CHANNEL_AUX, Page.CHANNEL_FX, Page.FX_EDIT)
         val auxNames = arrayOf("AUX 1", "AUX 2", "AUX 3", "AUX 4")
         val fxNames = arrayOf("FX 1 REVERB", "FX 2 DELAY", "FX 3 ROOM", "FX 4 CHORUS")
         val fxShortNames = arrayOf("REVERB", "DELAY", "ROOM", "CHORUS")

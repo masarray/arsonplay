@@ -276,10 +276,12 @@ class ChannelEditQualificationTest {
                         assertTrue(state.editingMain)
                         if (page == Page.ENHANCER) {
                             assertEquals(.65f, requireNotNull(NativeAudio.enhancerPreset(1))[0], .0001f)
-                            tap(824f, 62f)
+                            tap(791f, 80f)
                             assertTrue(!state.enhancerOn)
-                            tap(824f, 62f)
+                            tap(791f, 80f)
                             assertTrue(state.enhancerOn)
+                            tap(544f, 80f)
+                            assertEquals(.72f, state.enhancer[0], .0001f)
                             context.openFileOutput("main-enhancer.png", 0).use {
                                 assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
                             }
