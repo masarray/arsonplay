@@ -1238,12 +1238,12 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             }.show()
         }
         val powerX = right - 72f
-        enhancerCaption(c, "⏻", powerX, 80f, on) {
+        enhancerCaption(c, powerX, 80f, power = true, active = on) {
             state.enhancerOn = !on
             state.changed()
             refresh()
         }
-        enhancerCaption(c, "×", right - 30f, 80f, false) { back() }
+        enhancerCaption(c, right - 30f, 80f, power = false, active = false) { back() }
         val inner = width - 28f
         val tubeX: Float
         val heroX: Float
@@ -1304,11 +1304,26 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         enhancerDial(c, 5, trimX, 354f, 14f, 354f, 355f, footer = true)
     }
 
-    private fun enhancerCaption(c: Canvas, glyph: String, x: Float, y: Float, active: Boolean, action: () -> Unit) {
+    private fun enhancerCaption(c: Canvas, x: Float, y: Float, power: Boolean, active: Boolean, action: () -> Unit) {
+        val pressed = held?.let { it.click != null && it.bounds.contains(x, y) } == true
+        val color = if (active || pressed) Tone.GREEN.color else LABEL
         art.rounded(c, x - 14f, y - 12f, x + 14f, y + 12f, 4f,
-            if (active) 0xff3a7d62.toInt() else 0xff50524b.toInt())
+            if (active || pressed) 0xff3a7d62.toInt() else 0xff50524b.toInt())
         art.rounded(c, x - 13f, y - 11f, x + 13f, y + 11f, 3f, 0xff111514.toInt())
-        art.text(c, glyph, x, y, 15f, if (active) Tone.GREEN.color else INK, weight = 600)
+        if (power) {
+            val paint = art.paint
+            paint.color = color
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.45f
+            paint.strokeCap = Paint.Cap.ROUND
+            c.drawArc(x - 5.4f, y - 4.5f, x + 5.4f, y + 6.3f, -57f, 295f, false, paint)
+            art.line(c, x, y - 7f, x, y - .75f, color, 1.45f)
+            paint.style = Paint.Style.FILL
+            paint.strokeCap = Paint.Cap.BUTT
+        } else {
+            art.line(c, x - 3.6f, y - 3.6f, x + 3.6f, y + 3.6f, color, 1.4f)
+            art.line(c, x - 3.6f, y + 3.6f, x + 3.6f, y - 3.6f, color, 1.4f)
+        }
         click(x - 19f, y - 21f, 38f, 42f, action)
     }
 
