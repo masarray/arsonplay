@@ -863,7 +863,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         click(left, 49f, width, 130f) { show(Page.EQ) }
         click(left, 188f, width, 130f) { show(Page.COMP) }
 
-        val browser = channel === host.browserChannel
+        val browser = channel.nativeId == host.browserChannel.nativeId
         val spacing = if (browser) 43f else 50f
         val keyHeight = if (browser) 37f else 42f
         key(c, "ROUTING", railX, 48f, rail, keyHeight, style = "wide") { host.chooseInput(channel) }
@@ -1399,8 +1399,10 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun drawBrowserSonKu(c: Canvas) {
-        editorHeader(c, "8D SONKU / BROWSER", host.browserSonKuStatus)
-        val channel = host.browserChannel
+        val sourceId = host.browserChannel.nativeId
+        val channel = state.channels.firstOrNull { it.nativeId == sourceId } ?: state.browserReserve
+        val statusText = host.browserSonKuStatus(state.browserSonKuOn)
+        editorHeader(c, "8D SONKU / BROWSER", statusText)
         val stripWidth = if (canvasWidth < 500f) 90f else 116f
         strip(c, 0f, channel, channel.level, meters[state.channels.indexOf(channel)], false,
             width = stripWidth, source = host.browserStripSource,
@@ -1445,7 +1447,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             orbitY - listenerHeight * .83f, listenerHeight * .94f, listenerHeight)
         if (kotlin.math.cos(first) < 0) drawSpeaker(first)
         if (kotlin.math.cos(second) < 0) drawSpeaker(second)
-        val status = if (angle >= 0) "AZ ${angle % 360}° · ORBIT ACTIVE" else host.browserSonKuStatus
+        val status = if (angle >= 0) "AZ ${angle % 360}° · ORBIT ACTIVE" else statusText
         art.text(c, status, center, 330f, 10f, CYAN, weight = 600)
         key(c, "8D SONKU", center - 59f, 343f, 118f, 40f, state.browserSonKuOn, "wide") {
             state.browserSonKuOn = !state.browserSonKuOn

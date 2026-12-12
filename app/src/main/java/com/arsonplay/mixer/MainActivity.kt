@@ -200,8 +200,8 @@ class MainActivity : Activity() {
     }
     internal val browserSonKuAngle get() = if (state.browserSonKuOn && browserPlaying && mediaOutput)
         NativeAudio.browserSonKuAzimuth() else -1
-    internal val browserSonKuStatus get() = when {
-        !state.browserSonKuOn -> "BYPASS"
+    internal fun browserSonKuStatus(enabled: Boolean) = when {
+        !enabled -> "BYPASS"
         !browserPlaying || !mediaOutput -> "WAITING FOR BROWSER PCM"
         NativeAudio.browserSonKuStatus() == 2 -> "BYPASS · SOURCE RATE"
         browserSonKuAngle >= 0 -> "ORBIT ACTIVE"
