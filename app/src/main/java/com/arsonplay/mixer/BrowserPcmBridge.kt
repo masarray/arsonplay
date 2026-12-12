@@ -12,7 +12,7 @@ internal class BrowserPcmBridge(
     context: Context,
     private val packet: (ByteArray, () -> Unit) -> Unit,
     private val idle: () -> Unit,
-    private val origins: Set<String> = youtubeOrigins,
+    private val origins: Set<String> = BrowserAddress.mixerOrigins,
     private val status: (String) -> Unit = {}
 ) {
     companion object {
@@ -26,7 +26,6 @@ internal class BrowserPcmBridge(
                 WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)
         }.getOrDefault(false)
 
-        val youtubeOrigins = setOf("https://m.youtube.com", "https://www.youtube.com", "https://youtube.com")
     }
 
     private val assets = context.assets
@@ -91,10 +90,11 @@ internal class BrowserPcmBridge(
         requested = value
         enabled = installedView === web && value && web.url?.let { address ->
             val uri = Uri.parse(address)
-            "${uri.scheme}://${uri.authority}" in origins
+            val origin = if (uri.port == 443 && uri.scheme == "https") "https://${uri.host}" else "${uri.scheme}://${uri.authority}"
+            origin in origins
         } == true
         if (value && !enabled) {
-            status(if (installedView !== web) "WEBVIEW PCM UNSUPPORTED" else "MIXER · OPEN YOUTUBE")
+            status(if (installedView !== web) "WEBVIEW PCM UNSUPPORTED" else "MIXER PCM · UNSUPPORTED PAGE")
         }
         if (installedView === web) web.evaluateJavascript("window.ArSonPlaySetPcmEnabled?.($enabled)", null)
     }

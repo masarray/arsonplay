@@ -6,6 +6,25 @@ import java.net.URLEncoder
 internal object BrowserAddress {
     const val home = "https://m.youtube.com/"
 
+    private val services = linkedMapOf(
+        "YouTube" to home,
+        "Spotify" to "https://open.spotify.com/",
+        "Apple Music" to "https://music.apple.com/",
+        "SoundCloud" to "https://soundcloud.com/",
+        "Deezer" to "https://www.deezer.com/",
+        "TIDAL" to "https://listen.tidal.com/",
+        "Bandcamp" to "https://bandcamp.com/"
+    )
+    val suggestions: List<String> = services.keys.toList()
+
+    val mixerOrigins = setOf("https://m.youtube.com", "https://www.youtube.com", "https://youtube.com")
+
+    fun mixerPage(address: String): Boolean {
+        if (!isPage(address)) return false
+        val uri = URI(address)
+        return (uri.port == -1 || uri.port == 443) && "https://${uri.host.lowercase()}" in mixerOrigins
+    }
+
     fun isPage(value: String): Boolean = runCatching {
         val uri = URI(value)
         uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrEmpty() &&
@@ -15,6 +34,7 @@ internal object BrowserAddress {
     fun resolve(input: String): String? {
         val value = input.trim()
         if (value.isEmpty()) return home
+        services.entries.firstOrNull { it.key.equals(value, ignoreCase = true) }?.let { return it.value }
         if (isPage(value)) return value
         if (value.startsWith("http://", ignoreCase = true)) {
             return ("https://" + value.substring(7)).takeIf(::isPage)
