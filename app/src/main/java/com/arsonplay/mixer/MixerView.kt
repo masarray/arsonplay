@@ -88,7 +88,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         stopFrames()
         disposed = true
     }
+    private var browserLayoutPending = false
     private val browserLayout = Runnable {
+        browserLayoutPending = false
         val bounds = if (state.page == Page.PLAYER && browserSelected && width > 0 && height > 0) {
             val bounds = playerLayout().browserBounds(originX, scale, width, height, safe)
             if (bounds.right > bounds.left && bounds.bottom > bounds.top)
@@ -146,13 +148,14 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         if (frames) return
         frames = true
         post(frame)
-        post(browserLayout)
+        scheduleBrowserLayout()
     }
 
     fun stopFrames() {
         frames = false
         removeCallbacks(frame)
         removeCallbacks(browserLayout)
+        browserLayoutPending = false
         setAnalysisTarget(-1)
     }
 
@@ -200,11 +203,16 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         c.restore()
     }
 
+    private fun scheduleBrowserLayout() {
+        if (browserLayoutPending) return
+        browserLayoutPending = true
+        postOnAnimation(browserLayout)
+    }
+
     fun refresh() {
         collecting = true
-        removeCallbacks(browserLayout)
-        post(browserLayout)
-        invalidate()
+        scheduleBrowserLayout()
+        postInvalidateOnAnimation()
     }
 
     private fun show(page: Page) {
@@ -1177,9 +1185,10 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             art.text(c, ("ACTIVE · " + host.activeDeviceName(input)).take(if (col < 200) 26 else 48), x + 12f, 109f, 9f, LABEL, Paint.Align.LEFT)
             key(c, "SELECT", x + 8f, 120f, min(col - 16f, 174f), 35f, style = "wide") { host.chooseDevice(input) }
         }
-        key(c, if (host.inputArmed) "STOP INPUT" else "ENABLE LIVE INPUT", x1, 174f, min(col, 146f), 40f,
+        key(c, host.inputAction, x1, 174f, min(col, 146f), 40f,
             host.capturing, "wide") { host.toggleInput() }
-        art.text(c, host.audioStatus.take(46), x2, 194f, if (col < 210f) 8f else 11f, LABEL, Paint.Align.LEFT)
+        art.text(c, host.audioStatus.take(46), x2, 186f, if (col < 210f) 8f else 11f, LABEL, Paint.Align.LEFT)
+        art.text(c, host.monitorHint, x2, 204f, if (col < 210f) 7f else 10f, LABEL, Paint.Align.LEFT)
         key(c, if (host.monitorArmed) "STOP MONITOR" else "MONITOR", x1, 221f, min(col, 146f), 40f,
             host.monitoring, "wide") { host.toggleMonitor() }
         val patch = state.outputPatch

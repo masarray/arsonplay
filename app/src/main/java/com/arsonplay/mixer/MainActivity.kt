@@ -42,6 +42,7 @@ internal object NativeAudio {
     external fun consumedMediaFrames(): Long
     external fun pushMedia(buffer: java.nio.ByteBuffer, offset: Int, frames: Int, rate: Int): Int
     external fun close()
+    external fun tuneOutputBuffer()
     external fun apply(parameters: FloatArray): Boolean
     external fun applyChanges(changes: FloatArray, count: Int): Boolean
     external fun readAcceptedControls(parameters: FloatArray)
@@ -104,6 +105,16 @@ class MainActivity : Activity() {
         if (foreground) {
             routeFailures = 0
             reconcile(reconsiderOutput = reconsiderOutput)
+        }
+    }
+    private val outputHealth = object : Runnable {
+        override fun run() {
+            if (!foreground) return
+            if (!routeOpening && actualOutputId >= 0) {
+                val ticket = revision
+                worker.execute { if (ticket == revision) NativeAudio.tuneOutputBuffer() }
+            }
+            handler.postDelayed(this, 2000L)
         }
     }
     private val recovery = Runnable { if (foreground && !routeOpening) reconcile(retry = true) }
@@ -292,10 +303,12 @@ class MainActivity : Activity() {
         syncBrowserAudio()
         readDeviceVolume()
         console.startFrames()
+        handler.postDelayed(outputHealth, 2000L)
     }
 
     override fun onStop() {
         foreground = false
+        handler.removeCallbacks(outputHealth)
         handler.removeCallbacks(recovery)
         handler.removeCallbacks(deviceRefresh)
         pendingOutputChange = false
@@ -353,9 +366,21 @@ class MainActivity : Activity() {
         if (state.page == Page.MIX) super.onBackPressed() else console.back()
     }
 
+    private fun requestMicAccess(request: Int) {
+        val prefs = getPreferences(MODE_PRIVATE)
+        if (prefs.getBoolean("mic-requested", false) &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null)))
+        } else {
+            prefs.edit().putBoolean("mic-requested", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), request)
+        }
+    }
+
     internal fun toggleInput() {
         if (!hasMicrophone()) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            requestMicAccess(1)
             return
         }
         setInputEnabled(!inputArmed)
@@ -364,23 +389,29 @@ class MainActivity : Activity() {
     }
 
     internal fun toggleMonitor() {
-        if (!hasMicrophone()) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 3)
+        if (wantMonitor) {
+            wantMonitor = false
+            reconcile()
             return
         }
-        wantMonitor = !wantMonitor
-        if (wantMonitor) setInputEnabled(true)
-        reconcile(retry = true)
+        if (!hasMicrophone()) {
+            requestMicAccess(3)
+            return
+        }
+        wantMonitor = true
+        setInputEnabled(true)
+        reconcile()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode !in 1..4 || requestCode == 2) return
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            getPreferences(MODE_PRIVATE).edit().remove("mic-requested").apply()
             setInputEnabled(true)
             if (requestCode == 3) wantMonitor = true
         }
-        reconcile(retry = true)
+        reconcile()
     }
 
     private fun hasMicrophone() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -443,7 +474,9 @@ class MainActivity : Activity() {
         val wantsOutput = foreground && (wantsMediaOutput || useReturn || ((mediaUri != null || browserOwnsMedia) && (appliedRoute?.output ?: -1) >= 0))
         val outputInventory = audioDevices(false)
         val systemRoute = androidMediaRoute()
-        val outputs = rankedOutputs(outputInventory.map { endpoint(it) }, state.outputDevice, systemRoute)
+        val outputs = monitoringOutputs(
+            rankedOutputs(outputInventory.map { endpoint(it) }, state.outputDevice, systemRoute),
+            state.outputDevice, allowed && wantMonitor && candidates.isNotEmpty())
         val preferredSink = outputInventory.firstOrNull { it.id == outputs.firstOrNull()?.id }
         val input = usb ?: resolveInput(candidates, state.inputDevice, preferredSink)
         val fallbackInput = resolveInput(candidates.filter { it.id != input?.id && (usb == null || !isUsb(it)) }, "", preferredSink)
@@ -484,8 +517,12 @@ class MainActivity : Activity() {
         if (next != null && !preserveOutput) audioStatus = "RECOVERING AUDIO"
         console.refresh()
         val effective = next?.let { if (retained != null) it.copy(output = retained, listenMic = it.listenMic && outputs.any { ep -> ep.id == retained && ep.kind.monitorSafe }) else it }
+        val healthyFallback = if (NativeAudio.fault() and 2 == 0) {
+            outputs.firstOrNull { it.id == previousRequest?.output }
+                ?: previousRequest?.output?.takeIf { it == 0 }?.let { Endpoint(0, "", EndpointKind.OTHER) }
+        } else null
         val attempts = effective?.let { routeAttempts(it, outputs, fallbackInput?.id,
-            preferAndroidFallback = state.outputDevice.isEmpty()) }.orEmpty()
+            preferAndroidFallback = state.outputDevice.isEmpty(), previousOutput = healthyFallback) }.orEmpty()
         worker.execute {
             if (ticket != revision) return@execute
             if (next == null) {
@@ -626,11 +663,27 @@ class MainActivity : Activity() {
         reconcile()
     }
 
+    internal val inputAction get() = when {
+        !hasMicrophone() -> "ALLOW MIC"
+        inputEnabled -> "STOP INPUT"
+        else -> "ENABLE INPUT"
+    }
+
+    internal val monitorHint get() = when {
+        monitoring -> "Live monitoring active"
+        wantMonitor && !hasMicrophone() -> "Microphone permission needed"
+        wantMonitor && routeOpening -> "Connecting monitor output…"
+        wantMonitor -> "Monitor pending · choose wired or USB"
+        else -> "Monitor uses wired or USB audio"
+    }
+
     internal fun autoSetup() {
-        state.inputDevice = ""
-        state.outputDevice = ""
-        state.changed(false)
-        reconcile(retry = true)
+        if (state.inputDevice.isNotEmpty() || state.outputDevice.isNotEmpty()) {
+            state.inputDevice = ""
+            state.outputDevice = ""
+            state.changed(false)
+        }
+        reconcile()
     }
 
     internal fun chooseDevice(input: Boolean) {
@@ -970,7 +1023,7 @@ class MainActivity : Activity() {
         resetWebPcm()
         if (returnSelected) setInputEnabled(true)
         reconcile()
-        if (returnSelected && !hasMicrophone()) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 4)
+        if (returnSelected && !hasMicrophone()) requestMicAccess(4)
         console.refresh()
     }
 
