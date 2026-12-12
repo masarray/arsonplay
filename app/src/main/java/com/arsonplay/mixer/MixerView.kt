@@ -614,22 +614,21 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
 
         fxParameter(c, if (bus == 0) "PRE-DELAY" else if (bus == 3) "BASE TIME" else "TIME",
             layout.parameterX(0, columns), centerY, radius, { state.fxTime[bus] },
-            fxTimeMin[bus], fxTimeMax[bus], "${state.fxTime[bus].roundToInt()} ms") {
+            fxTimeMin[bus], fxTimeMax[bus], FxValueUnit.TIME) {
             if (pong) delayTempo.reset()
             state.fxTime[bus] = it
         }
-        val shape = state.fxShape[bus]
         val shapeLabel = when (bus) { 0 -> "DECAY"; 3 -> "DEPTH"; else -> "FEEDBACK" }
-        val shapeText = when (bus) {
-            0 -> String.format(java.util.Locale.US, "%.2f s", .25f + shape * 5f)
-            3 -> String.format(java.util.Locale.US, "%.1f ms", shape)
-            else -> "${(shape * 100f).roundToInt()}%"
+        val shapeUnit = when (bus) {
+            0 -> FxValueUnit.DECAY
+            3 -> FxValueUnit.DEPTH
+            else -> FxValueUnit.PERCENT
         }
         fxParameter(c, shapeLabel, layout.parameterX(1, columns), centerY, radius, { state.fxShape[bus] },
-            0f, fxShapeMax[bus], shapeText) { state.fxShape[bus] = it }
+            0f, fxShapeMax[bus], shapeUnit) { state.fxShape[bus] = it }
         if (bus == 0) {
             fxParameter(c, "DAMPING", layout.parameterX(2, columns), centerY, radius, { state.reverbDamping },
-                0f, 1f, "${(state.reverbDamping * 100f).roundToInt()}%") { state.reverbDamping = it }
+                0f, 1f, FxValueUnit.PERCENT) { state.reverbDamping = it }
         }
 
         val utilityWidth = min(116f, width / 2f)
@@ -638,11 +637,21 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun fxParameter(c: Canvas, label: String, x: Float, y: Float, radius: Float,
-        read: () -> Float, low: Float, high: Float, display: String, set: (Float) -> Unit) {
+        read: () -> Float, low: Float, high: Float, unit: FxValueUnit, set: (Float) -> Unit) {
         val value = read()
         art.text(c, label, x, y - 70f, 10f, LABEL, weight = 600)
         art.fxKnob(c, x, y, radius, ((value - low) / (high - low)).coerceIn(0f, 1f), CYAN)
-        art.fxReadout(c, x, 314f, min(82f, radius * 1.95f), display)
+        val readoutWidth = min(82f, radius * 1.95f)
+        art.fxReadout(c, x, 314f, readoutWidth, unit.text(value))
+        click(x - readoutWidth / 2f, 292f, readoutWidth, 44f) {
+            editFxValue(label, unit, read(), low, high) { next ->
+                if (next != read()) {
+                    set(next)
+                    state.changed()
+                    refresh()
+                }
+            }
+        }
         if (collecting) {
             val target = max(24f, radius * 1.12f)
             var anchor = value
@@ -710,26 +719,46 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun editPongTempo(bpm: Int) {
-        val input = android.widget.EditText(host).apply {
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText(bpm.coerceIn(40, 240).toString())
-            selectAll()
+        editFxValue("Delay tempo", FxValueUnit.BPM, bpm.coerceIn(40, 240).toFloat(), 40f, 240f) { next ->
+            delayTempo.reset()
+            setPongBeat(60000f / next)
         }
-        val dialog = AlertDialog.Builder(host).setTitle("Delay tempo · 40–240 BPM")
+    }
+
+    private fun editFxValue(label: String, unit: FxValueUnit, value: Float, low: Float, high: Float,
+        applyValue: (Float) -> Unit) {
+        val useDecimalComma = java.text.DecimalFormatSymbols.getInstance().decimalSeparator == ','
+        val initial = unit.number(value)
+        val input = android.widget.EditText(host).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                (if (unit.decimals == 0) 0 else android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL)
+            isSingleLine = true
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            setText(if (useDecimalComma) initial.replace('.', ',') else initial)
+        }
+        val range = "${unit.number(low)}–${unit.number(high)} ${unit.symbol}"
+        val dialog = AlertDialog.Builder(host).setTitle(label).setMessage(range)
             .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Apply", null).create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val value = input.text.toString().toIntOrNull()
-                if (value == null || value !in 40..240) {
-                    input.error = "Enter 40–240 BPM"
-                } else {
-                    delayTempo.reset()
-                    setPongBeat(60000f / value)
-                    dialog.dismiss()
-                }
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dialog.show()
+        val apply = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        apply.setOnClickListener {
+            val next = unit.parse(input.text.toString(), low, high)
+            if (next == null) {
+                input.error = "Enter $range"
+            } else {
+                applyValue(next)
+                dialog.dismiss()
             }
         }
-        dialog.show()
+        input.setOnEditorActionListener { _, action, _ ->
+            if (action == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                apply.performClick()
+                true
+            } else false
+        }
+        input.requestFocus()
+        input.selectAll()
     }
 
     private fun strip(c: Canvas, x: Float, channel: Channel, value: Float, meter: StereoMeter, trim: Boolean,

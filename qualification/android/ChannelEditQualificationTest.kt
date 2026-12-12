@@ -5,6 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inspector.WindowInspector
+import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -185,6 +189,22 @@ class ChannelEditQualificationTest {
                     touch(MotionEvent.ACTION_UP, knob, 189f)
                     view.draw(canvas)
                     assertTrue(state.fxTime[0] > reverbTime)
+                    val decay = fxLayout.parameterX(1, 3)
+                    val originalDecay = state.fxShape[0]
+                    tap(decay, 314f)
+                    val dialog = WindowInspector.getGlobalWindowViews().last {
+                        it.findViewById<View>(android.R.id.button1) != null
+                    }
+                    val field = requireNotNull(numericField(dialog))
+                    val apply = dialog.findViewById<View>(android.R.id.button1)
+                    field.setText("9.00")
+                    apply.performClick()
+                    assertEquals(originalDecay, state.fxShape[0], 0f)
+                    assertTrue(field.error != null)
+                    field.setText("2.00")
+                    apply.performClick()
+                    assertEquals(.35f, state.fxShape[0], .0001f)
+                    view.draw(canvas)
                     assertEquals(sendLevel, channel.fx[0], 0f)
                     assertTrue(channel.sendMute[4])
                     context.openFileOutput("fx-reverb.png", 0).use {
@@ -221,4 +241,15 @@ class ChannelEditQualificationTest {
             instrumentation.runOnMainSync { activity.finish() }
         }
     }
+
+    private fun numericField(view: View): EditText? {
+        if (view is EditText) return view
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                numericField(view.getChildAt(index))?.let { return it }
+            }
+        }
+        return null
+    }
+
 }
