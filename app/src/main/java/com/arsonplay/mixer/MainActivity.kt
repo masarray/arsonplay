@@ -43,6 +43,8 @@ internal object NativeAudio {
     external fun pushMedia(buffer: java.nio.ByteBuffer, offset: Int, frames: Int, rate: Int): Int
     external fun close()
     external fun tuneOutputBuffer()
+    external fun disarmMicMonitor()
+    external fun monitorActive(): Boolean
     external fun readAudioHealth(): LongArray
     external fun profileAudio(enabled: Boolean)
     external fun apply(parameters: FloatArray): Boolean
@@ -85,6 +87,7 @@ class MainActivity : Activity() {
     internal var deviceVolume = DeviceVolume(0, 0, 0, false)
         private set
     private val worker = Executors.newSingleThreadExecutor()
+    private val routes = LatestRouteWork(worker)
     private val fileWorker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private val controlDispatch = MixerControlDispatch(MixerControlDispatch.SIZE)
@@ -93,6 +96,7 @@ class MainActivity : Activity() {
     private var wantMonitor = false
     private var inputEnabled = true
     private var requestedRoute: AudioRoute? = null
+    private var pendingNativeTuning = false
     private var appliedRoute: AudioRoute? = null
     private var actualOutputId = -1
     internal var outputChannels = 0
@@ -115,9 +119,13 @@ class MainActivity : Activity() {
     private val outputHealth = object : Runnable {
         override fun run() {
             if (!foreground) return
-            if (!routeOpening && actualOutputId >= 0) {
+            if (!routeOpening && !pendingNativeTuning && actualOutputId >= 0) {
                 val ticket = revision
-                worker.execute { if (ticket == revision) NativeAudio.tuneOutputBuffer() }
+                pendingNativeTuning = true
+                worker.execute {
+                    try { if (ticket == revision) NativeAudio.tuneOutputBuffer() }
+                    finally { handler.post { pendingNativeTuning = false } }
+                }
             }
             handler.postDelayed(this, 2000L)
         }
@@ -145,7 +153,7 @@ class MainActivity : Activity() {
     private var webPcmRetryAfter = 0L
     private val webPcmTimeout = Runnable {
         webPcmRetryAfter = SystemClock.elapsedRealtime() + 1500
-        webPcmStatus = if (webPcmActive) "PCM INTERRUPTED" else "MIXER OUTPUT WAIT"
+        webPcmStatus = if (webPcmActive) "PCM INTERRUPTED · DIRECT" else "MIXER OUTPUT WAIT · DIRECT"
         resetWebPcm()
         console.refresh()
     }
@@ -154,36 +162,39 @@ class MainActivity : Activity() {
 
     private val webMixerAvailable by lazy { BrowserPcmBridge.isSupported() }
     private var requestedWebAudio = WebAudio.Mixer
+    private var webAudioBeforeMute = WebAudio.Mixer
     private var mixerPage = true
     private val webAudio get() = WebPlaybackPolicy.effectiveSource(requestedWebAudio, webMixerAvailable && mixerPage)
     internal val mixerWebSelected get() = webAudio == WebAudio.Mixer
+    private val nativeWebAudible get() = WebPlaybackPolicy.nativeBrowserActive(webPcmActive, mediaOutput)
     internal val browserAudio get() = WebPlaybackPolicy.directAudible(
-        mixerWebSelected || webAudio == WebAudio.Silent, returnReady || webPcmActive)
+        webAudio == WebAudio.Silent, returnReady || nativeWebAudible)
     internal val directWebControls get() = WebPlaybackPolicy.directControls(
-        browserOwnsMedia || mixerWebSelected || webPcmActive, returnReady)
+        browserOwnsMedia || nativeWebAudible, returnReady)
     internal val webMuteAvailable by lazy {
         runCatching { androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MUTE_AUDIO) }
             .getOrDefault(false)
     }
     internal fun toggleWebMute() {
-        if (!webMuteAvailable || returnReady || mixerWebSelected || webPcmActive) return
-        selectWebAudio(if (browserAudio) WebAudio.Silent else WebAudio.Direct)
+        if (!webMuteAvailable || returnReady || nativeWebAudible) return
+        if (webAudio == WebAudio.Silent) selectWebAudio(webAudioBeforeMute)
+        else selectWebAudio(WebAudio.Silent)
     }
     internal val mediaChannel get() = state.channels.firstOrNull { it.nativeId == sourceOwners[0] } ?: state.mediaReserve
     internal val returnSelected get() = webAudio == WebAudio.UsbReturn
     internal val returnChannel get() = state.channels.firstOrNull { it.nativeId == sourceOwners[1] }
     private var returnSignal = false
     private var returnAssigned = false
-    internal val returnReady get() = returnChannel != null && WebPlaybackPolicy.returnReady(appliedRoute?.returnInput == true, capturing, actualOutputId)
+    internal val returnReady get() = returnChannel != null && WebPlaybackPolicy.returnReady(returnSignal, capturing, actualOutputId)
     internal val webStatus get() = if (browserOwnsMedia) {
         if (browserPlayer.error != null) "BROWSER AUDIO · ERROR" else if (browserPlayer.loading) "BROWSER AUDIO · LOADING"
         else if (browserPlaying && !mediaOutput) "BROWSER AUDIO · WAITING OUTPUT"
         else "BROWSER PCM → MAIN"
-    } else if (webPcmActive) {
+    } else if (nativeWebAudible) {
         if (webPcmConfirming) "VERIFYING BROWSER PCM" else "BROWSER PCM → MIXER"
     } else when (webAudio) {
         WebAudio.Silent -> "WEB MUTED"
-        WebAudio.Mixer -> webPcmStatus.ifBlank { "MIXER · WAITING FOR PCM" }
+        WebAudio.Mixer -> webPcmStatus.ifBlank { "CHECKING PCM · DIRECT" }
         WebAudio.Direct -> when {
             returnReady -> "SWITCHING AUDIO SOURCE"
             deviceVolume.adjustable && deviceVolume.index == 0 -> "RAISE BROWSER FADER"
@@ -233,8 +244,16 @@ class MainActivity : Activity() {
     private val deviceChanges = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) =
             devicesChanged(addedDevices.any { it.isSink })
-        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) =
-            devicesChanged(removedDevices.any { it.isSink })
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            if (foreground && removedDevices.any { it.isSink && it.id == actualOutputId }) {
+                NativeAudio.disarmMicMonitor()
+                monitoring = false
+                reconcile(reconsiderOutput = true, retry = true)
+            } else if (foreground && returnSignal && removedDevices.any { it.isSource && it.id == actualInputId }) {
+                returnSignal = false
+                reconcile(retry = true)
+            } else devicesChanged(removedDevices.any { it.isSink })
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -417,13 +436,19 @@ class MainActivity : Activity() {
             return
         }
         setInputEnabled(!inputArmed)
-        if (!inputEnabled) wantMonitor = false
+        if (!inputEnabled) {
+            wantMonitor = false
+            NativeAudio.disarmMicMonitor()
+            monitoring = false
+        }
         reconcile(retry = true)
     }
 
     internal fun toggleMonitor() {
         if (wantMonitor) {
             wantMonitor = false
+            NativeAudio.disarmMicMonitor()
+            monitoring = false
             reconcile()
             return
         }
@@ -504,7 +529,7 @@ class MainActivity : Activity() {
             inputs.firstOrNull { deviceKey(it) == state.inputDevice } ?: inputs.firstOrNull()
         } else null
         val useReturn = usb != null
-        val wantsOutput = foreground && (wantsMediaOutput || useReturn || ((mediaUri != null || browserOwnsMedia) && (appliedRoute?.output ?: -1) >= 0))
+        val wantsOutput = foreground && wantsNativeOutput(wantsMediaOutput || useReturn, actualOutputId >= 0)
         val outputInventory = audioDevices(false)
         val systemRoute = androidMediaRoute()
         val outputs = monitoringOutputs(
@@ -525,9 +550,18 @@ class MainActivity : Activity() {
                 else -> "INPUT OFF"
             }
         }
+        val faultMask = NativeAudio.fault()
+        if (!useReturn || faultMask and 1 != 0) returnSignal = false
+        if (!allowed || faultMask and 1 != 0) {
+            if (monitoring) NativeAudio.disarmMicMonitor()
+            monitoring = false
+            capturing = false
+        }
+        val availableOutputIds = outputs.map { it.id }.toSet()
+        val verifiedOutput = outputStillUsable(actualOutputId, appliedRoute?.output, availableOutputIds, faultMask)
         val verifyOutput = reconsiderOutput && !routeOpening && outputId >= 0 && (outputId == 0 || outputId != actualOutputId)
         if (!retry && !verifyOutput && requestedRoute == next && (next == null || routeOpening || appliedRoute != null)) {
-            mediaOutput = wantsMediaOutput && (appliedRoute?.output ?: -1) >= 0
+            mediaOutput = wantsMediaOutput && verifiedOutput
             applyState()
             console.refresh()
             return
@@ -541,9 +575,13 @@ class MainActivity : Activity() {
         val previousRequest = appliedRoute
         val retained = next?.takeUnless { verifyOutput && it.output > 0 }?.let {
             retainedOutput(previousRequest?.output, oldDesired?.output, it.output,
-            outputs.map { ep -> ep.id }.toSet(), NativeAudio.fault()) }
-        val preserveOutput = retained != null
-        if (!preserveOutput) mediaOutput = false
+                availableOutputIds, faultMask) }
+        val preserveOutput = next != null && verifiedOutput
+        mediaOutput = preserveOutput && wantsMediaOutput
+        if (!preserveOutput) {
+            returnSignal = false
+            if (monitoring) { NativeAudio.disarmMicMonitor(); monitoring = false }
+        }
         if (next == null) { appliedRoute = null; actualInputId = -1; actualOutputId = -1; outputChannels = 0; capturing = false; monitoring = false; returnSignal = false }
         applyState()
         val ticket = ++revision
@@ -557,16 +595,27 @@ class MainActivity : Activity() {
         } else null
         val attempts = effective?.let { routeAttempts(it, outputs, fallbackInput?.id,
             preferAndroidFallback = state.outputDevice.isEmpty(), previousOutput = healthyFallback) }.orEmpty()
-        worker.execute {
-            if (ticket != revision) return@execute
+        routes.submit(onFailure = { failure ->
+            android.util.Log.w("ArSonPlay", "Audio route could not be applied", failure)
+            handler.post {
+                if (foreground && ticket == revision) {
+                    routeOpening = false
+                    audioStatus = "RECOVERING AUDIO"
+                    handler.postDelayed(recovery, recoveryDelay(routeFailures))
+                    routeFailures = (routeFailures + 1).coerceAtMost(4)
+                    console.refresh()
+                }
+            }
+        }) {
+            if (ticket != revision) return@submit
             if (next == null) {
                 NativeAudio.close()
-                return@execute
+                return@submit
             }
             var applied = next
             var result = -1
             for (attempt in attempts) {
-                if (ticket != revision) return@execute
+                if (ticket != revision) return@submit
                 applied = attempt
                 val split = attempt.splitOutput && outputInventory.any { device ->
                     device.id == attempt.output && isUsb(device) &&
@@ -578,16 +627,23 @@ class MainActivity : Activity() {
                     // input on the SAME healthy output, never another output.
                     if (attempt.input >= 0 && NativeAudio.inputDeviceId() < 0 && fallbackInput != null) {
                         val alternate = attempt.copy(input = fallbackInput.id, returnInput = false)
-                        NativeAudio.open(alternate.input, alternate.output, alternate.listenMic, false, split)
-                        applied = alternate
+                        if (NativeAudio.open(alternate.input, alternate.output, alternate.listenMic, false, split) == 0)
+                            applied = alternate
                     }
                     break
                 }
             }
-            val actualOutput = if (result == 0 && applied.output >= 0) NativeAudio.outputDeviceId() else -1
+            // Candidate failures do not invalidate a still-admitted native stream.
+            val nativeFault = NativeAudio.fault()
+            val activeOutput = NativeAudio.outputDeviceId()
+            val keptPrevious = result != 0 && previousRequest != null &&
+                outputStillUsable(activeOutput, previousRequest.output, availableOutputIds, nativeFault)
+            if (keptPrevious) applied = checkNotNull(previousRequest)
+            val actualOutput = if ((result == 0 || keptPrevious) && nativeFault and 2 == 0) activeOutput else -1
             val channelCount = if (actualOutput >= 0) NativeAudio.outputChannelCount() else 0
-            val actualInput = if (result == 0) NativeAudio.inputDeviceId() else -1
-            val actualReturn = result == 0 && NativeAudio.returnActive()
+            val actualInput = if (nativeFault and 1 == 0) NativeAudio.inputDeviceId() else -1
+            val actualReturn = actualInput >= 0 && NativeAudio.returnActive()
+            val actualMonitor = actualOutput >= 0 && actualInput >= 0 && NativeAudio.monitorActive()
             val outputName = outputInventory.firstOrNull { it.id == actualOutput }?.productName
                 ?: "ANDROID OUTPUT"
             val inputName = candidates.firstOrNull { it.id == actualInput }?.productName ?: "INPUT"
@@ -598,23 +654,24 @@ class MainActivity : Activity() {
                     actualInputId = actualInput
                     actualOutputId = actualOutput
                     outputChannels = channelCount
-                    appliedRoute = applied.copy(input = actualInput, returnInput = actualReturn).takeIf { result == 0 }
-                    returnSignal = appliedRoute?.returnInput == true
-                    capturing = result == 0 && actualInput >= 0
-                    monitoring = capturing && applied.listenMic
-                    mediaOutput = result == 0 && actualOutput >= 0 && wantsMediaOutput
+                    appliedRoute = applied.copy(input = actualInput, returnInput = actualReturn, listenMic = actualMonitor)
+                        .takeIf { actualOutput >= 0 || actualInput >= 0 }
+                    returnSignal = actualReturn && actualOutput >= 0
+                    capturing = actualInput >= 0
+                    monitoring = actualMonitor
+                    mediaOutput = actualOutput >= 0 && wantsMediaOutput
                     applyState()
                     audioStatus = when {
-                        result != 0 -> "RECOVERING · ANDROID MEDIA AVAILABLE"
                         monitoring -> "MONITOR · $outputName"
                         mediaOutput -> "MAIN · $outputName"
+                        result != 0 -> "RECOVERING · ANDROID MEDIA AVAILABLE"
                         wantsMediaOutput -> "RECOVERING OUTPUT"
                         capturing -> "LIVE INPUT · $inputName"
                         else -> "READY · ANDROID MEDIA"
                     }
                     // A healthy fallback is not torn down just to retry a missing device.
                     // Retry only when the demanded output (or all native streams) is absent.
-                    if (result != 0 || NativeAudio.fault() != 0 ||
+                    if ((result != 0 && !keptPrevious) || NativeAudio.fault() != 0 ||
                         (wantsMediaOutput && actualOutput < 0) || (next.input >= 0 && actualInput < 0)) {
                         handler.postDelayed(recovery, recoveryDelay(routeFailures))
                         routeFailures = (routeFailures + 1).coerceAtMost(4)
@@ -1001,8 +1058,9 @@ class MainActivity : Activity() {
     }
 
     private fun updateWebPcmStatus(status: String) {
-        if (!mixerWebSelected || webPcmActive || webPcmStatus == status) return
-        webPcmStatus = status
+        val message = "$status · DIRECT"
+        if (!mixerWebSelected || webPcmActive || webPcmStatus == message) return
+        webPcmStatus = message
         console.refresh()
     }
 
@@ -1052,6 +1110,7 @@ class MainActivity : Activity() {
     }
 
     private fun selectWebAudio(source: WebAudio) {
+        if (source == WebAudio.Silent && requestedWebAudio != WebAudio.Silent) webAudioBeforeMute = requestedWebAudio
         requestedWebAudio = source
         webPcmStatus = ""
         webPcmRetryAfter = 0
@@ -1106,12 +1165,22 @@ class MainActivity : Activity() {
     }
 
     private fun applyState() {
+        // Withdraw the old PCM lane before unmuting the WebView. The new
+        // output may recover before the next UI callback or browser packet.
+        if (webPcmActive && !mediaOutput) {
+            webPcmActive = false
+            webPcmConfirming = false
+            webPcmEpoch++
+            browserPlayer.resetWebPlayback(false)
+            webPcmStatus = "PCM INTERRUPTED · DIRECT"
+            scheduleWebPcmTimeout()
+        }
         // Request WebView mute before admitting the active return graph.
         // Restore direct playback after native route publication on loss.
         if (!browserAudio) syncBrowserAudio()
         val accepted = controlDispatch.publish(state, returnSignal, capturing, monitoring, mediaPlaying, browserPlaying,
             hardwareMonitor = outputChannels == 4 && state.outputPatch in firstSplitAux until splitPfl)
-        if (webPcmActive && ((!mediaOutput && !routeOpening) || !accepted)) {
+        if (webPcmActive && !accepted) {
             handler.removeCallbacks(webPcmTimeout)
             handler.post(webPcmTimeout)
         }

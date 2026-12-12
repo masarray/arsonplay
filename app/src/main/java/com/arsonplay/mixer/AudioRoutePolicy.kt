@@ -47,6 +47,14 @@ internal fun routeAttempts(requested: AudioRoute, outputs: List<Endpoint>, alter
 
 internal fun recoveryDelay(failures: Int): Long = 500L shl failures.coerceIn(0, 4)
 
+/** Preserve first sound and keep the native consumer available during source gaps.
+ * A removed or faulted endpoint still needs recovery, including during a gap. */
+internal fun wantsNativeOutput(sourceDemand: Boolean, hadOutput: Boolean): Boolean =
+    sourceDemand || hadOutput
+
+internal fun outputStillUsable(actual: Int, request: Int?, available: Set<Int>, faults: Int): Boolean =
+    actual >= 0 && faults and 2 == 0 && (actual in available || request == 0 && actual == 0)
+
 /** Keep a verified fallback on unrelated input changes. Explicit output
  * changes, removed devices and output faults require a fresh route. */
 internal fun retainedOutput(previous: Int?, previousDesired: Int?, desired: Int,

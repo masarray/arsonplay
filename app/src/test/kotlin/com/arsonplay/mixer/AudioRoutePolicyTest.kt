@@ -65,6 +65,40 @@ class AudioRoutePolicyTest {
         assertNull(retainedOutput(8, 4, 4, setOf(4, 8), 2))
         assertNull(retainedOutput(8, 4, 1, setOf(4, 8, 1), 0))
     }
+    @Test fun sourceFailureDoesNotReleaseAnExistingConsumer() {
+        assertTrue(wantsNativeOutput(false, true))
+        assertTrue(wantsNativeOutput(true, false))
+        assertFalse(wantsNativeOutput(false, false))
+        assertTrue(outputStillUsable(usb.id, usb.id, setOf(usb.id, phone.id), 1))
+        assertFalse(outputStillUsable(usb.id, usb.id, setOf(phone.id), 0))
+        assertFalse(outputStillUsable(usb.id, usb.id, setOf(usb.id), 2))
+    }
+
+    @Test fun stalledRouteOnlyKeepsTheLatestIntentPending() {
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val unblock = java.util.concurrent.CountDownLatch(1)
+        val done = java.util.concurrent.CountDownLatch(1)
+        val applied = mutableListOf<Int>()
+        val routes = LatestRouteWork(executor)
+        try {
+            routes.submit {
+                applied.add(0)
+                entered.countDown()
+                unblock.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            for (i in 1..31) routes.submit { applied.add(i) }
+            routes.submit { applied.add(32); done.countDown() }
+            unblock.countDown()
+            assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(listOf(0, 32), applied)
+        } finally {
+            unblock.countDown()
+            executor.shutdownNow()
+        }
+    }
+
     @Test fun mediaAllocationDoesNotReplaceExistingRouting() {
         val busy = List(12) { "INPUT L/R" } + "LOCAL MEDIA"
         assertEquals(12, mediaSlot(busy, List(13) { true }, 12))

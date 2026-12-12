@@ -84,9 +84,11 @@ public:
     void readAccepted(Controls::Snapshot& values) const noexcept { accepted.readAccepted(values); }
 
     int start(int inputId, int outputId, bool monitorMic, bool returnInput, bool splitOutput) {
-        const bool sameOutput = output && outputRequest == outputId && outputSplitRequest == splitOutput && !(faultMask() & 2);
+        const auto permit = micSafetyEpoch.load(std::memory_order_acquire);
+        const bool sameOutput = output && outputRequest == outputId && (!splitOutput || outputSplitRequest || outputChannels == 4) && !(faultMask() & 2);
         if (sameOutput) {
             configureInput(inputId, returnInput);
+            micPermitEpoch.store(permit, std::memory_order_release);
             includeMicInBus.store(monitorMic && input != nullptr, std::memory_order_release);
             return AAUDIO_OK;
         }
@@ -117,10 +119,6 @@ public:
             outputSplitRequest = splitOutput;
             const auto rate = AAudioStream_getSampleRate(output);
             prepareRender(rate);
-            // Input capture can stay open if device, format and rate match.
-            // If a new output clock requires another rate, only then reopen it.
-            configureInput(inputId, returnInput);
-            includeMicInBus.store(monitorMic && input != nullptr);
             outputRequest = outputId;
             inputEpoch.fetch_add(1, std::memory_order_release);
             outputBurst = nextBurst;
@@ -128,6 +126,11 @@ public:
             lastOutputXruns = AAudioStream_getXRunCount(output);
             outputXrunDelta = 0;
             renderOwner.store(&nextSlot, std::memory_order_release);
+            // The output callback can consume media before a driver opens capture.
+            // Keep the microphone disarmed until the independent input is admitted.
+            configureInput(inputId, returnInput);
+            micPermitEpoch.store(permit, std::memory_order_release);
+            includeMicInBus.store(monitorMic && input != nullptr && !nextSlot.failed.load(std::memory_order_acquire));
             if (nextSlot.failed.load(std::memory_order_acquire)) wakeRouting();
             return AAUDIO_OK;
         }
@@ -246,6 +249,15 @@ public:
         return faults.load(std::memory_order_acquire) |
             (owner && owner->failed.load(std::memory_order_acquire) ? 2u : 0u);
     }
+    void disarmMicMonitor() noexcept {
+        micSafetyEpoch.fetch_add(1, std::memory_order_acq_rel);
+        includeMicInBus.store(false, std::memory_order_release);
+    }
+    bool monitoringMic() const noexcept {
+        return includeMicInBus.load(std::memory_order_acquire) &&
+            micPermitEpoch.load(std::memory_order_acquire) == micSafetyEpoch.load(std::memory_order_acquire);
+    }
+
     int outputDeviceId() const noexcept { return output ? AAudioStream_getDeviceId(output) : -1; }
     int outputChannelCount() const noexcept { return output ? static_cast<int>(outputChannels) : 0; }
     int inputDeviceId() const noexcept { return input ? AAudioStream_getDeviceId(input) : -1; }
@@ -260,6 +272,7 @@ private:
     bool outputSplitRequest = false;
     unsigned streamRate = 48000;
     std::atomic<bool> includeMicInBus{false}, useReturn{false};
+    std::atomic<unsigned> micSafetyEpoch{0}, micPermitEpoch{0};
     std::atomic<bool> captureOnly{false}, captureRendering{false};
     static_assert(std::atomic<bool>::is_always_lock_free);
     bool prepared = false;
@@ -565,7 +578,7 @@ private:
         const auto head = write.load(std::memory_order_acquire);
         if (!inputData && epoch != seenInputEpoch) { tail = head; seenInputEpoch = epoch; }
         const bool returning = useReturn.load(std::memory_order_acquire);
-        const bool monitorMic = includeMicInBus.load(std::memory_order_acquire);
+        const bool monitorMic = outputData ? monitoringMic() : includeMicInBus.load(std::memory_order_acquire);
         const auto available = head - tail;
         if (available > static_cast<unsigned>(frames) * 3u) {
             staleDrops.fetch_add(available - static_cast<unsigned>(frames), std::memory_order_relaxed);
@@ -735,6 +748,12 @@ extern "C" JNIEXPORT jlongArray JNICALL Java_com_arsonplay_mixer_NativeAudio_rea
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_profileAudio(JNIEnv*, jobject, jboolean enabled) {
     monitor.profile(enabled);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_disarmMicMonitor(JNIEnv*, jobject) {
+    monitor.disarmMicMonitor();
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_com_arsonplay_mixer_NativeAudio_monitorActive(JNIEnv*, jobject) {
+    return monitor.monitoringMic();
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_fault(JNIEnv*, jobject) {
     return static_cast<jint>(monitor.faultMask());
