@@ -974,6 +974,8 @@ class MainActivity : Activity() {
         console.refresh()
     }
 
+    internal fun showRecentYouTube() { browser?.showRecentYouTube() }
+
     internal fun placeBrowser(bounds: android.graphics.Rect?) {
         if (bounds == null) {
             browser?.hideFullscreen()
@@ -983,7 +985,7 @@ class MainActivity : Activity() {
         if (!foreground) return
         val pane = browser ?: BrowserPane(this, content, webPlaybackSelected && browserAudio,
             ::openBrowserMedia, ::leaveBrowserMedia, ::toggleBrowserMedia,
-            ::acceptWebPacket, { resetWebPcm() }, ::updateWebPcmStatus).also {
+            ::acceptWebPacket, { resetWebPcm() }, ::updateWebPcmStatus, console::playerMenu).also {
             content.addView(it, FrameLayout.LayoutParams(1, 1))
             browser = it
         }

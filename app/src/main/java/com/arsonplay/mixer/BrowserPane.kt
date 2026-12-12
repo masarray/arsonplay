@@ -1,6 +1,7 @@
 package com.arsonplay.mixer
 
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
 import android.view.Gravity
@@ -31,9 +32,11 @@ internal class BrowserPane(
     private val onMediaToggle: () -> Unit,
     onPcmPacket: (ByteArray, () -> Unit) -> Unit,
     private val onPcmIdle: () -> Unit,
-    onPcmStatus: (String) -> Unit
+    onPcmStatus: (String) -> Unit,
+    private val onPlayerMenu: () -> Unit
 ) : LinearLayout(context) {
     private val history = context.getSharedPreferences("player-browser", Context.MODE_PRIVATE)
+    private val recent = RecentYouTube(history.getString("recent-watch", null))
     private val frame = FrameLayout(context)
     private val address = EditText(context)
     private val loadingBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
@@ -43,8 +46,7 @@ internal class BrowserPane(
     private var web: WebView? = null
     private var fullscreen: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
-    private var currentAddress = history.getString("last-page", null)
-        ?.takeIf(BrowserAddress::isPage) ?: BrowserAddress.home
+    private var currentAddress = recent.lastAddress ?: BrowserAddress.home
     private var ownedAddress: String? = null
     private var failed = false
     private var audible = audible
@@ -54,6 +56,11 @@ internal class BrowserPane(
         .getOrDefault(false)
 
     init {
+        history.getString("last-page", null)?.let { legacy ->
+            if (recent.lastAddress == null) recent.visit(legacy)
+            history.edit().remove("last-page").putString("recent-watch", recent.encode()).apply()
+            currentAddress = recent.lastAddress ?: BrowserAddress.home
+        }
         orientation = VERTICAL
         setBackgroundColor(0xff10181c.toInt())
         val toolbar = LinearLayout(context).apply {
@@ -84,11 +91,13 @@ internal class BrowserPane(
         }
         toolbar.addView(address, LayoutParams(0, dp(34), 1f))
         toolbar.addView(control("GO", "Open address or search") { submit() }, LayoutParams(dp(41), -1))
-        addView(toolbar, LayoutParams(-1, dp(38)))
+        val menu = control("⋮", "Player menu") { onPlayerMenu() }
+        toolbar.addView(menu, LayoutParams(dp(36), -1))
+        addView(toolbar, LayoutParams(-1, dp(36)))
         loadingBar.max = 100
         loadingBar.visibility = View.INVISIBLE
-        addView(loadingBar, LayoutParams(-1, dp(2)))
         addView(frame, LayoutParams(-1, 0, 1f))
+        frame.addView(loadingBar, FrameLayout.LayoutParams(-1, dp(2), Gravity.TOP))
         message.apply {
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(8), dp(12), dp(8))
@@ -196,6 +205,11 @@ internal class BrowserPane(
                 override fun onHideCustomView() { hideFullscreen() }
 
 
+                override fun onReceivedTitle(view: WebView, title: String?) {
+                    val url = view.url ?: return
+                    if (web === view && !failed && title != null && recent.title(url, title)) saveRecent()
+                }
+
                 override fun onProgressChanged(view: WebView, percent: Int) {
                     loadingBar.progress = percent
                     loadingBar.visibility = if (percent < 100 && !failed) View.VISIBLE else View.INVISIBLE
@@ -229,16 +243,29 @@ internal class BrowserPane(
                     updateBack(view)
                 }
 
+                override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                    if (web !== view || failed || url == null || !BrowserAddress.isPage(url)) return
+                    currentAddress = url
+                    if (!address.hasFocus()) address.setText(url)
+                    if (recent.visit(url)) saveRecent()
+                    updateBack(view)
+                }
+
                 override fun onPageCommitVisible(view: WebView, url: String?) {
-                    if (web === view && !failed) pcmBridge.enable(view, captureWanted)
+                    if (web === view && !failed) {
+                        if (url != null && url == view.url && recent.visit(url)) saveRecent()
+                        pcmBridge.enable(view, captureWanted)
+                    }
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (web !== view) return
-                    if (!failed && url != null && BrowserAddress.isPage(url)) {
+                    if (!failed && url != null && url == view.url && BrowserAddress.isPage(url)) {
                         currentAddress = url
                         if (!address.hasFocus()) address.setText(url)
-                        history.edit().putString("last-page", url).apply()
+                        val visited = recent.visit(url)
+                        val titled = view.title?.let { recent.title(url, it) } == true
+                        if (visited || titled) saveRecent()
                         pcmBridge.enable(view, captureWanted)
                     }
                     updateBack(view)
@@ -268,6 +295,22 @@ internal class BrowserPane(
         }
         updateBack(view)
         return view
+    }
+
+    fun showRecentYouTube() {
+        val items = recent.newestFirst()
+        val dialog = AlertDialog.Builder(context).setTitle("Recent YouTube videos")
+        if (items.isEmpty()) {
+            dialog.setMessage("Watched YouTube pages will appear here.").setPositiveButton("OK", null).show()
+        } else {
+            dialog.setItems(items.map(RecentYouTube.Video::label).toTypedArray()) { _, index ->
+                navigate(items[index].address)
+            }.setNegativeButton("Cancel", null).show()
+        }
+    }
+
+    private fun saveRecent() {
+        history.edit().putString("recent-watch", recent.encode()).apply()
     }
 
     private fun updateBack(view: WebView) {
