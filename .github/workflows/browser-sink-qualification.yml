@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   owned-av:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       ARSONPLAY_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
