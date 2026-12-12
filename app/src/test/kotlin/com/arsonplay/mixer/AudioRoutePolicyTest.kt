@@ -24,10 +24,20 @@ class AudioRoutePolicyTest {
     }
 
     @Test fun autoTriesAndroidMediaRoutingBeforeAlternativePhysicalOutputs() {
-        val plans = routeAttempts(AudioRoute(10, tws.id, true), listOf(tws, usb, phone), null,
+        val plans = routeAttempts(AudioRoute(10, tws.id, false), listOf(tws, usb, phone), null,
             preferAndroidFallback = true)
         assertEquals(listOf(tws.id, 0, usb.id, phone.id), plans.map { it.output }.filter { it >= 0 }.distinct())
         assertTrue(plans.filter { it.output == 0 || it.output == phone.id }.none { it.listenMic })
+    }
+
+    @Test fun autoMonitorSelectsWiredOrUsbWithoutOverridingExplicitOutput() {
+        val normal = rankedOutputs(listOf(phone, tws, wired, usb), "", listOf(tws.id))
+        assertEquals(tws, monitoringOutputs(normal, "", false).first())
+        assertEquals(usb, monitoringOutputs(normal, "", true).first())
+        assertEquals(wired, monitoringOutputs(normal.filter { it != usb }, "usb", true).first())
+        val pinned = rankedOutputs(normal, "tws")
+        assertEquals(tws, monitoringOutputs(pinned, "tws", true).first())
+        assertFalse(tws.kind.monitorSafe)
     }
 
     @Test fun preserveOutputIfInputFailsAndAvoidSpeakerFeedback() {
@@ -35,10 +45,18 @@ class AudioRoutePolicyTest {
         val plans = routeAttempts(request, listOf(usb, tws, phone), null)
         assertEquals(request, plans[0])
         assertEquals(AudioRoute(-1, 4, false), plans[1])
-        assertTrue(plans.any { it.output == 8 && it.listenMic })
+        assertTrue(plans.filter { it.output == tws.id }.none { it.listenMic })
         assertTrue(plans.filter { it.output == 1 || it.output == 0 }.none { it.listenMic })
         assertTrue(plans.any { it.input == 10 && it.output == -1 })
         assertEquals(plans.distinct(), plans)
+    }
+    @Test fun failedOutputSwitchPrefersPreviousVerifiedOutputBeforeGenericFallback() {
+        val request = AudioRoute(10, usb.id, true)
+        val plans = routeAttempts(request, listOf(usb, phone, wired), null,
+            preferAndroidFallback = true, previousOutput = wired)
+        assertEquals(listOf(usb.id, wired.id, 0, phone.id),
+            plans.map { it.output }.filter { it >= 0 }.distinct())
+        assertTrue(plans.first { it.output == wired.id }.listenMic)
     }
     @Test fun healthyOutputSurvivesInputChangesAndRetries() {
         assertEquals(8, retainedOutput(8, 4, 4, setOf(4, 8), 1))

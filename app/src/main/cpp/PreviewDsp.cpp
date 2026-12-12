@@ -50,6 +50,14 @@ struct Channel {
 };
 
 class Monitor {
+    struct OutputSlot {
+        Monitor* monitor;
+        unsigned channels = 2;
+        std::atomic<bool> failed{false};
+    };
+    OutputSlot outputA{this}, outputB{this};
+    std::atomic<OutputSlot*> renderOwner{nullptr};
+
 public:
     ~Monitor() {
         stop();
@@ -76,7 +84,7 @@ public:
     void readAccepted(Controls::Snapshot& values) const noexcept { accepted.readAccepted(values); }
 
     int start(int inputId, int outputId, bool monitorMic, bool returnInput, bool splitOutput) {
-        const bool sameOutput = output && outputRequest == outputId && outputSplitRequest == splitOutput && !(faults.load() & 2);
+        const bool sameOutput = output && outputRequest == outputId && outputSplitRequest == splitOutput && !(faultMask() & 2);
         if (sameOutput) {
             configureInput(inputId, returnInput);
             includeMicInBus.store(monitorMic && input != nullptr, std::memory_order_release);
@@ -85,10 +93,14 @@ public:
         if (!output && outputId < 0 && input && inputRequest == inputId &&
             returnInput == useReturn.load() && !(faults.load() & 1)) return AAUDIO_OK;
 
-        // A failed format or endpoint probe does not interrupt the current stream.
+        // Probe and start the candidate with silence. Only the admitted slot
+        // may touch DSP or consume PCM, including during device transitions.
         AAudioStream* nextOutput = nullptr;
+        auto& nextSlot = renderOwner.load() == &outputA ? outputB : outputA;
+        int nextBurst = 0;
         if (outputId >= 0) {
-            const auto result = openOutput(&nextOutput, outputId, splitOutput);
+            const auto result = openOutput(&nextOutput, nextSlot, outputId, splitOutput,
+                                           output && !(faultMask() & 2), nextBurst);
             if (result != AAUDIO_OK) return result;
         }
 
@@ -96,12 +108,12 @@ public:
         // No callback waits; only the serialized worker may wait for quiescence.
         suspendCaptureRender();
         close(output);
+        renderOwner.store(nullptr, std::memory_order_release);
         outputRequest = -1;
-        faults.fetch_and(~2u);
         includeMicInBus.store(false);
         if (nextOutput) {
             output = nextOutput;
-            outputChannels = static_cast<unsigned>(AAudioStream_getChannelCount(output));
+            outputChannels = nextSlot.channels;
             outputSplitRequest = splitOutput;
             const auto rate = AAudioStream_getSampleRate(output);
             prepareRender(rate);
@@ -111,12 +123,11 @@ public:
             includeMicInBus.store(monitorMic && input != nullptr);
             outputRequest = outputId;
             inputEpoch.fetch_add(1, std::memory_order_release);
-            const auto burst = AAudioStream_getFramesPerBurst(output);
-            if (burst > 0) AAudioStream_setBufferSizeInFrames(output, burst * 2);
-            const auto result = AAudioStream_requestStart(output);
-            if (result != AAUDIO_OK) {
-                close(output); outputRequest = -1; resumeCapture(); return result;
-            }
+            outputBurst = nextBurst;
+            maxOutputBuffer = std::min(AAudioStream_getBufferCapacityInFrames(output), outputBurst * 4);
+            lastOutputXruns = AAudioStream_getXRunCount(output);
+            renderOwner.store(&nextSlot, std::memory_order_release);
+            if (nextSlot.failed.load(std::memory_order_acquire)) wakeRouting();
             return AAUDIO_OK;
         }
         if (inputId < 0) { stop(); return AAUDIO_ERROR_UNAVAILABLE; }
@@ -151,9 +162,24 @@ public:
         return AAUDIO_OK;
     }
 
+    // Route worker only. Keep the smallest working buffer for this stream.
+    // A new route starts at two bursts again. Never resize in the callback.
+    void tuneOutputBuffer() noexcept {
+        if (!output || outputBurst <= 0 || (faultMask() & 2)) return;
+        const auto xruns = AAudioStream_getXRunCount(output);
+        if (xruns < 0) return;
+        if (lastOutputXruns >= 0 && xruns > lastOutputXruns) {
+            const auto current = AAudioStream_getBufferSizeInFrames(output);
+            if (current > 0 && current < maxOutputBuffer)
+                AAudioStream_setBufferSizeInFrames(output, std::min(current + outputBurst, maxOutputBuffer));
+        }
+        lastOutputXruns = xruns;
+    }
+
     void stop() noexcept {
         captureOnly.store(false);
         close(output);
+        renderOwner.store(nullptr, std::memory_order_release);
         close(input);
         prepared = false;
         read.store(0); write.store(0);
@@ -177,6 +203,11 @@ public:
     std::atomic<unsigned> actualRate{48000};
     std::atomic<unsigned> faults{0};
     std::atomic<float> mainCompGr{0.f}, mainLimiterGain{1.f};
+    unsigned faultMask() const noexcept {
+        const auto* owner = renderOwner.load(std::memory_order_acquire);
+        return faults.load(std::memory_order_acquire) |
+            (owner && owner->failed.load(std::memory_order_acquire) ? 2u : 0u);
+    }
     int outputDeviceId() const noexcept { return output ? AAudioStream_getDeviceId(output) : -1; }
     int outputChannelCount() const noexcept { return output ? static_cast<int>(outputChannels) : 0; }
     int inputDeviceId() const noexcept { return input ? AAudioStream_getDeviceId(input) : -1; }
@@ -211,6 +242,10 @@ private:
     int pflChannel=-1;
     float master = 0;
     float masterGain = 0;
+
+    int outputBurst = 0;
+    int maxOutputBuffer = 0;
+    int lastOutputXruns = -1;
 
     // Only the route worker owns stream pointers. Input callback is quiesced
     // before its stride is changed. Output owns the ring read cursor.
@@ -286,14 +321,32 @@ private:
         stream = nullptr;
     }
 
-    int openOutput(AAudioStream** candidate, int id, bool splitOutput) {
+    int openOutput(AAudioStream** candidate, OutputSlot& slot, int id, bool splitOutput,
+                   bool hasHealthyOutput, int& burst) {
         aaudio_result_t result = AAUDIO_ERROR_UNAVAILABLE;
         for (int channels : {4, 2}) {
             if (channels == 4 && (!splitOutput || id <= 0)) continue;
             for (const auto mode : {AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, AAUDIO_PERFORMANCE_MODE_NONE}) {
-                result = open(candidate, false, id, 0, outputCallback, mode, channels);
-                if (result == AAUDIO_OK && (id == 0 || AAudioStream_getDeviceId(*candidate) == id) &&
-                    AAudioStream_getSampleRate(*candidate) > 0) return result;
+                slot.channels = static_cast<unsigned>(channels);
+                slot.failed.store(false, std::memory_order_relaxed);
+                result = open(candidate, false, id, 0, outputCallback, mode, channels, &slot);
+                if (result != AAUDIO_OK) { close(*candidate); continue; }
+                if ((id == 0 || AAudioStream_getDeviceId(*candidate) == id) &&
+                    AAudioStream_getSampleRate(*candidate) > 0) {
+                    burst = AAudioStream_getFramesPerBurst(*candidate);
+                    if (burst > 0) AAudioStream_setBufferSizeInFrames(*candidate, burst * 2);
+                    result = AAudioStream_requestStart(*candidate);
+                    if (result == AAUDIO_OK && hasHealthyOutput) {
+                        const auto current = AAudioStream_getState(*candidate);
+                        if (current == AAUDIO_STREAM_STATE_STARTING || current == AAUDIO_STREAM_STATE_OPEN) {
+                            aaudio_stream_state_t nextState = AAUDIO_STREAM_STATE_UNKNOWN;
+                            AAudioStream_waitForStateChange(*candidate, current, &nextState, 100000000);
+                        }
+                        if (AAudioStream_getState(*candidate) != AAUDIO_STREAM_STATE_STARTED)
+                            result = AAUDIO_ERROR_UNAVAILABLE;
+                    }
+                    if (result == AAUDIO_OK && !slot.failed.load(std::memory_order_acquire)) return result;
+                }
                 if (result == AAUDIO_OK) result = AAUDIO_ERROR_UNAVAILABLE;
                 close(*candidate);
             }
@@ -302,7 +355,8 @@ private:
     }
 
     int open(AAudioStream** stream, bool capture, int id, int rate, AAudioStream_dataCallback callback,
-        aaudio_performance_mode_t mode = AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, int channels = 2) {
+        aaudio_performance_mode_t mode = AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, int channels = 2,
+        OutputSlot* slot = nullptr) {
         AAudioStreamBuilder* builder = nullptr;
         auto result = AAudio_createStreamBuilder(&builder);
         if (result != AAUDIO_OK) return result;
@@ -318,8 +372,9 @@ private:
         if (capture) AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_UNPROCESSED);
         if (id > 0) AAudioStreamBuilder_setDeviceId(builder, id);
         if (rate > 0) AAudioStreamBuilder_setSampleRate(builder, rate);
-        AAudioStreamBuilder_setDataCallback(builder, callback, this);
-        AAudioStreamBuilder_setErrorCallback(builder, errorCallback, this);
+        auto* context = slot ? static_cast<void*>(slot) : static_cast<void*>(this);
+        AAudioStreamBuilder_setDataCallback(builder, callback, context);
+        AAudioStreamBuilder_setErrorCallback(builder, slot ? outputErrorCallback : inputErrorCallback, context);
         result = AAudioStreamBuilder_openStream(builder, stream);
         if (capture && result != AAUDIO_OK) {
             AAudioStreamBuilder_setChannelCount(builder, 1);
@@ -335,16 +390,24 @@ private:
         return result;
     }
 
-    static void errorCallback(AAudioStream* stream, void* user, aaudio_result_t) {
+    void wakeRouting() const noexcept {
+        if (faultEvent < 0) return;
+        const uint64_t wake = 1;
+        // Nonblocking eventfd. EAGAIN means it is already readable.
+        while (::write(faultEvent, &wake, sizeof(wake)) < 0 && errno == EINTR) {}
+    }
+
+    static void inputErrorCallback(AAudioStream*, void* user, aaudio_result_t) {
         auto& self = *static_cast<Monitor*>(user);
-        self.faults.fetch_or(AAudioStream_getDirection(stream) == AAUDIO_DIRECTION_INPUT ? 1u : 2u,
-            std::memory_order_release);
-        if (self.faultEvent >= 0) {
-            const uint64_t wake = 1;
-            // AAudio's error callback only wakes routing control. No JNI or
-            // stream teardown on the callback thread. EAGAIN means it is already readable.
-            while (::write(self.faultEvent, &wake, sizeof(wake)) < 0 && errno == EINTR) {}
-        }
+        self.faults.fetch_or(1u, std::memory_order_release);
+        self.wakeRouting();
+    }
+
+    static void outputErrorCallback(AAudioStream*, void* user, aaudio_result_t) {
+        auto& slot = *static_cast<OutputSlot*>(user);
+        slot.failed.store(true, std::memory_order_release);
+        if (slot.monitor->renderOwner.load(std::memory_order_acquire) == &slot)
+            slot.monitor->wakeRouting();
     }
 
     static aaudio_data_callback_result_t inputCallback(AAudioStream*, void* user, void* buffer, int32_t frames) {
@@ -369,8 +432,12 @@ private:
     }
 
     static aaudio_data_callback_result_t outputCallback(AAudioStream*, void* user, void* buffer, int32_t frames) {
-        auto& self = *static_cast<Monitor*>(user);
-        self.render(static_cast<float*>(buffer), frames);
+        auto& slot = *static_cast<OutputSlot*>(user);
+        auto* samples = static_cast<float*>(buffer);
+        if (slot.monitor->renderOwner.load(std::memory_order_acquire) == &slot)
+            slot.monitor->render(samples, frames);
+        else
+            std::fill_n(samples, static_cast<size_t>(frames) * slot.channels, 0.f);
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
 
@@ -479,6 +546,20 @@ private:
                         cue[i].right += r[i] * ch.cueGain;
                     }
                 } else ch.cueGain = 0.f;
+                const bool feedsBus = route >= 4 || monitorMic;
+                std::array<unsigned, 8> activeSends;
+                unsigned activeSendCount = 0;
+                if (feedsBus) {
+                    for (unsigned b = 0; b < activeSends.size(); ++b) {
+                        const auto j = c * 16 + b * 2;
+                        if (sendTarget[j] != 0.f || sendTarget[j + 1] != 0.f ||
+                            std::abs(sendGain[j]) >= 1e-7f || std::abs(sendGain[j + 1]) >= 1e-7f) {
+                            activeSends[activeSendCount++] = b;
+                        } else {
+                            sendGain[j] = sendGain[j + 1] = 0.f;
+                        }
+                    }
+                }
                 for (int i = 0; i < count; ++i) {
                     ch.leftGain += (p[2] - ch.leftGain) * smooth;
                     ch.rightGain += (p[3] - ch.rightGain) * smooth;
@@ -486,14 +567,14 @@ private:
                     const float right = r[i] * ch.rightGain;
                     peak[c * 2] = std::max(peak[c * 2], std::abs(left));
                     peak[c * 2 + 1] = std::max(peak[c * 2 + 1], std::abs(right));
-                    if (route >= 4 || monitorMic) {
-                        for(unsigned b=0;b<8;++b){
-                            const auto j=c*16+b*2;
-                            if(sendTarget[j]==0.f&&sendTarget[j+1]==0.f&&std::abs(sendGain[j])<1e-7f&&std::abs(sendGain[j+1])<1e-7f){sendGain[j]=sendGain[j+1]=0.f;continue;}
-                            sendGain[j]+=(sendTarget[j]-sendGain[j])*smooth;
-                            sendGain[j+1]+=(sendTarget[j+1]-sendGain[j+1])*smooth;
-                            sends[i][b].left+=l[i]*sendGain[j];
-                            sends[i][b].right+=r[i]*sendGain[j+1];
+                    if (feedsBus) {
+                        for (unsigned k = 0; k < activeSendCount; ++k) {
+                            const auto b = activeSends[k];
+                            const auto j = c * 16 + b * 2;
+                            sendGain[j] += (sendTarget[j] - sendGain[j]) * smooth;
+                            sendGain[j + 1] += (sendTarget[j + 1] - sendGain[j + 1]) * smooth;
+                            sends[i][b].left += l[i] * sendGain[j];
+                            sends[i][b].right += r[i] * sendGain[j + 1];
                         }
                         sumL[i] += left;
                         sumR[i] += right;
@@ -544,8 +625,11 @@ extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_open(JNIE
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_close(JNIEnv*, jobject) {
     monitor.stop();
 }
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_tuneOutputBuffer(JNIEnv*, jobject) {
+    monitor.tuneOutputBuffer();
+}
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_fault(JNIEnv*, jobject) {
-    return static_cast<jint>(monitor.faults.load(std::memory_order_acquire));
+    return static_cast<jint>(monitor.faultMask());
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_openFaultEvents(JNIEnv*, jobject) {
     return monitor.duplicateFaultEvents();
