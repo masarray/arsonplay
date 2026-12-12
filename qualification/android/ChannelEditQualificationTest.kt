@@ -236,6 +236,36 @@ class ChannelEditQualificationTest {
                     tap(837f, 22f)
                     tap(178f, 377f)
                     assertTrue(state.editingMain)
+                    tap(462f, 232f)
+                    assertTrue(state.enhancerOn)
+                    fun tubeRed() = (260..352 step 4).sumOf { y ->
+                        (165..280 step 4).sumOf { x -> android.graphics.Color.red(bitmap.getPixel(x, y)) }
+                    }
+                    val initialGlow = tubeRed()
+                    val amount = state.enhancer[0]
+                    val knobX = 403f
+                    touch(MotionEvent.ACTION_DOWN, knobX, 303f)
+                    assertEquals(amount, state.enhancer[0], 0f)
+                    touch(MotionEvent.ACTION_MOVE, knobX, 284f)
+                    touch(MotionEvent.ACTION_UP, knobX, 284f)
+                    assertTrue(state.enhancer[0] > amount)
+                    view.draw(canvas)
+                    assertTrue(tubeRed() > initialGlow)
+                    val meterBitmap = Bitmap.createBitmap(220, 282, Bitmap.Config.ARGB_8888)
+                    val meterCanvas = Canvas(meterBitmap)
+                    val meterHardware = Hardware(activity)
+                    meterCanvas.drawColor(0xff151d21.toInt())
+                    val meter = StereoMeter()
+                    meter.housing(meterCanvas, meterHardware, 5f, 9f)
+                    meter.observe(-21f, -9f, 1000)
+                    meter.housing(meterCanvas, meterHardware, 77f, 9f)
+                    meter.observe(0f, -4f, 1010)
+                    meter.housing(meterCanvas, meterHardware, 149f, 9f)
+                    assertTrue(android.graphics.Color.green(meterBitmap.getPixel(86, 246)) >
+                        android.graphics.Color.green(meterBitmap.getPixel(14, 246)))
+                    context.openFileOutput("meter-glow.png", 0).use {
+                        assertTrue(meterBitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
                     context.openFileOutput("main-graphs.png", 0).use {
                         assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
                     }
@@ -246,6 +276,8 @@ class ChannelEditQualificationTest {
                         assertTrue(state.editingMain)
                         if (page == Page.ENHANCER) {
                             assertEquals(.65f, requireNotNull(NativeAudio.enhancerPreset(1))[0], .0001f)
+                            tap(824f, 62f)
+                            assertTrue(!state.enhancerOn)
                             tap(824f, 62f)
                             assertTrue(state.enhancerOn)
                             context.openFileOutput("main-enhancer.png", 0).use {

@@ -3,6 +3,7 @@ package com.arsonplay.mixer
 import android.app.AlertDialog
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.SystemClock
@@ -43,6 +44,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private var browserSelected = true
     private var focusBrowser = false
     private val analysisResult = FloatArray(96)
+    private val plotCurve = Path()
+    private val plotArea = Path()
     private val auxSpectrum = FloatArray(96)
     private var auxSpectrumReady = false
     private var analysisBusy = false
@@ -1122,19 +1125,32 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 if (active) accent else INK, Paint.Align.LEFT, 700)
             art.text(c, if (active) "ON" else "BYPASS", right - 11f, y + 15f, 8f,
                 if (active) accent else DIM, Paint.Align.RIGHT, 600)
+            click(x, y, width, 157f) { show(page) }
             when (page) {
                 Page.ENHANCER -> {
-                    val center = x + width / 2f
-                    val tubeWidth = min(64f, width * .39f)
-                    art.image(c, enhancerTube(active), center - tubeWidth - 2f, y + 33f, tubeWidth, 86f)
-                    art.image(c, enhancerTube(active), center + 2f, y + 33f, tubeWidth, 86f)
-                    art.text(c, "AMOUNT  ${FxValueUnit.PERCENT.text(state.enhancer[0])}", center, y + 137f,
-                        10f, if (active) accent else LABEL, weight = 600)
+                    click(right - 59f, y, 59f, 29f) {
+                        state.enhancerOn = !state.enhancerOn
+                        state.changed()
+                        refresh()
+                    }
+                    val amount = if (active) state.enhancer[0] else 0f
+                    val wide = width >= 145f
+                    val leftPart = width * if (wide) .52f else .40f
+                    val tubeWidth = min(if (wide) 60f else 38f, leftPart * if (wide) .42f else .88f)
+                    val center = x + leftPart * .52f
+                    if (wide) {
+                        art.enhancerTube(c, center - tubeWidth - 2f, y + 36f, tubeWidth, 111f, amount)
+                        art.enhancerTube(c, center + 2f, y + 36f, tubeWidth, 111f, amount)
+                    } else art.enhancerTube(c, center - tubeWidth / 2f, y + 38f, tubeWidth, 107f, amount)
+                    val keyX = x + (leftPart + width) * .5f
+                    val radius = min(32f, (width - leftPart) * .35f)
+                    fxParameter(c, "AMOUNT", keyX, y + 85f, radius, { state.enhancer[0] },
+                        0f, 1f, FxValueUnit.PERCENT, labelY = y + 43f, valueY = y + 134f,
+                        accent = Tone.GOLD.color, illuminated = true) { state.enhancer[0] = it }
                 }
                 Page.LIMITER -> limiterOverview(c, x + 9f, y + 37f, right - 9f, y + 135f, accent)
                 else -> graph.drawPreview(c, page == Page.EQ, x + 8f, y + 35f, width - 16f, 111f)
             }
-            click(x, y, width, 157f) { show(page) }
         }
     }
 
@@ -1152,13 +1168,29 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val ratio = if (state.limiterOn) (state.limiterCeiling + 24f) / 24f else 1f
         val kneeX = start + (end - start) * ratio
         val kneeY = bottom - (bottom - y) * ratio
-        art.line(c, start, bottom, kneeX, kneeY, color, 1.45f)
-        art.line(c, kneeX, kneeY, end, kneeY, color, 1.45f)
+        drawTransfer(c, start, bottom, kneeX, kneeY, end, y, color, 1.45f)
         art.text(c, "−24", start, bottom + 6f, 7f, LABEL)
         art.text(c, "0 dBFS", right - 4f, bottom + 6f, 7f, LABEL, Paint.Align.RIGHT)
     }
 
-    private fun enhancerTube(on: Boolean) = if (on) "enhancer-kt88-warm.webp" else "enhancer-kt88-cold.webp"
+    private fun drawTransfer(c: Canvas, left: Float, bottom: Float, kneeX: Float, kneeY: Float,
+        right: Float, top: Float, color: Int, stroke: Float) {
+        plotCurve.rewind()
+        plotCurve.moveTo(left, bottom)
+        plotCurve.lineTo(kneeX, kneeY)
+        plotCurve.lineTo(right, kneeY)
+        drawFilledCurve(c, left, right, top, bottom, color, stroke)
+    }
+
+    private fun drawFilledCurve(c: Canvas, left: Float, right: Float, top: Float, bottom: Float,
+        color: Int, stroke: Float) {
+        plotArea.set(plotCurve)
+        plotArea.lineTo(right, bottom)
+        plotArea.lineTo(left, bottom)
+        plotArea.close()
+        art.graphFill(c, plotArea, top, bottom, color)
+        art.graphStroke(c, plotCurve, color, stroke)
+    }
 
     private fun drawEnhancer(c: Canvas) {
         val on = state.enhancerOn
@@ -1184,9 +1216,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val tubeWell = if (wide) 158f else 0f
         if (wide) {
             art.rounded(c, 21f, 88f, 147f, 330f, 5f, 0xff080f12.toInt())
-            val tube = enhancerTube(on)
-            art.image(c, tube, 30f, 110f, 52f, 161f)
-            art.image(c, tube, 85f, 110f, 52f, 161f)
+            val amount = if (on) state.enhancer[0] else 0f
+            art.enhancerTube(c, 30f, 110f, 52f, 161f, amount)
+            art.enhancerTube(c, 85f, 110f, 52f, 161f, amount)
         }
         val bankLeft = left + tubeWell + 6f
         val step = (right - bankLeft - 7f) / 3f
@@ -1274,10 +1306,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val cx = x0 + (x1 - x0) * f
         val cy = y1 - (y1 - y0) * f
         art.line(c, x0, y1, x1, y0, 0xff63777f.toInt(), .7f)
-        if (state.limiterOn) {
-            art.line(c, x0, y1, cx, cy, CYAN, 2f)
-            art.line(c, cx, cy, x1, cy, CYAN, 2f)
-        } else art.line(c, x0, y1, x1, y0, CYAN, 2f)
+        drawTransfer(c, x0, y1, if (state.limiterOn) cx else x1,
+            if (state.limiterOn) cy else y0, x1, y0, Tone.COPPER.color, 1.8f)
         art.handle(c, cx, cy, Tone.COPPER.color, "C", true, false)
         drag(x0, y0, x1 - x0, y1 - y0) { x, _ ->
             state.limiterCeiling = (((x - x0) / (x1 - x0)) * 90f - 90f).coerceIn(-24f, 0f)
@@ -1754,8 +1784,10 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         if (auxSpectrumReady) {
             val step = (width - 8f) / (auxSpectrum.size - 1)
             fun y(i: Int) = 176f - ((auxSpectrum[i] + 90f) / 90f).coerceIn(0f, 1f) * 110f
-            for (i in 1 until auxSpectrum.size)
-                art.line(c, x + 4f + (i - 1) * step, y(i - 1), x + 4f + i * step, y(i), CYAN, 1.5f)
+            plotCurve.rewind()
+            plotCurve.moveTo(x + 4f, y(0))
+            for (i in 1 until auxSpectrum.size) plotCurve.lineTo(x + 4f + i * step, y(i))
+            drawFilledCurve(c, x + 4f, x + width - 4f, 66f, 176f, CYAN, 1.5f)
         }
         val bandWidth = (width - 12f) / 3f
         val labels = listOf("100 Hz", "1 kHz", "8 kHz")

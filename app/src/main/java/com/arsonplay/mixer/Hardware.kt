@@ -10,6 +10,8 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -129,6 +131,105 @@ internal class Hardware(context: Context) {
         c.restore()
     }
 
+    private val graphGradients = HashMap<Int, LinearGradient>()
+    private val graphMatrix = Matrix()
+    private val tubeHalo = RadialGradient(0f, 0f, 1f,
+        intArrayOf(0xffff872d.toInt(), 0x60f46a19, 0x00f46a19),
+        floatArrayOf(0f, .43f, 1f), Shader.TileMode.CLAMP)
+
+    fun graphFill(c: Canvas, area: Path, top: Float, bottom: Float, color: Int) {
+        val shader = graphGradients.getOrPut(color) {
+            LinearGradient(0f, 0f, 0f, 1f, intArrayOf(tint(color, 117), tint(color, 58), tint(color, 3)),
+                floatArrayOf(0f, .52f, 1f), Shader.TileMode.CLAMP)
+        }
+        graphMatrix.setScale(1f, bottom - top)
+        graphMatrix.postTranslate(0f, top)
+        shader.setLocalMatrix(graphMatrix)
+        paint.color = Color.WHITE
+        paint.shader = shader
+        c.drawPath(area, paint)
+        paint.shader = null
+    }
+
+    fun graphStroke(c: Canvas, path: Path, color: Int, width: Float) {
+        paint.style = Paint.Style.STROKE
+        paint.strokeJoin = Paint.Join.ROUND
+        paint.strokeWidth = width + 3.2f
+        paint.color = tint(color, 40)
+        c.drawPath(path, paint)
+        paint.strokeWidth = width
+        paint.color = color
+        c.drawPath(path, paint)
+        paint.style = Paint.Style.FILL
+        paint.strokeJoin = Paint.Join.MITER
+    }
+
+    fun enhancerTube(c: Canvas, x: Float, y: Float, width: Float, height: Float, amount: Float) {
+        if (amount > 0f) {
+            c.save()
+            c.translate(x + width * .5f, y + height * .58f)
+            c.scale(width * .68f, height * .56f)
+            paint.color = Color.WHITE
+            paint.alpha = (105f * amount).roundToInt()
+            paint.shader = tubeHalo
+            c.drawCircle(0f, 0f, 1f, paint)
+            paint.shader = null
+            c.restore()
+        }
+        image(c, "enhancer-kt88-cold.webp", x, y, width, height)
+        if (amount > 0f) image(c, "enhancer-kt88-warm.webp", x, y, width, height,
+            alpha = (255f * amount).roundToInt())
+    }
+
+    private val meterSource = Rect()
+    private val meterAtlas by lazy { buildMeterAtlas() }
+
+    fun meterLane(c: Canvas, x: Float, y: Float, height: Float, lit: Int, peak: Int) {
+        val atlas = meterAtlas
+        val cell = 20
+        val top = 20 - lit
+        fun slice(column: Int, first: Int, end: Int) {
+            if (first >= end) return
+            meterSource.set(column * 16, first * cell, (column + 1) * 16, end * cell)
+            destination.set(x - 1.75f, y + first * height / 20f, x + 6.85f, y + end * height / 20f)
+            paint.alpha = 255
+            c.drawBitmap(atlas, meterSource, destination, paint)
+        }
+        slice(0, 0, top)
+        slice(1, top, 20)
+        if (peak > lit) slice(1, 20 - peak, 21 - peak)
+    }
+
+    private fun buildMeterAtlas(): Bitmap {
+        val bitmap = Bitmap.createBitmap(32, 400, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val led = Paint(Paint.ANTI_ALIAS_FLAG)
+        val colors = meterColors
+        for (row in colors.indices) {
+            val y = (19 - row) * 20f
+            led.color = 0xff16252d.toInt()
+            canvas.drawRoundRect(3.5f, y + 3f, 12.8f, y + 19.6f, 1.1f, 1.1f, led)
+            val color = colors[row]
+            val cx = 24.2f
+            val halo = RadialGradient(0f, 0f, 1f,
+                intArrayOf(tint(color, 155), tint(color, 70), tint(color, 0)),
+                floatArrayOf(0f, .58f, 1f), Shader.TileMode.CLAMP)
+            canvas.save()
+            canvas.translate(cx, y + 10.5f)
+            canvas.scale(8f, 10.4f)
+            led.color = Color.WHITE
+            led.shader = halo
+            canvas.drawCircle(0f, 0f, 1f, led)
+            led.shader = null
+            canvas.restore()
+            led.color = color
+            canvas.drawRoundRect(19.5f, y + 3f, 28.8f, y + 19.6f, 1.1f, 1.1f, led)
+            led.color = 0x5cffffff
+            canvas.drawRect(20.5f, y + 4f, 27.8f, y + 6f, led)
+        }
+        return bitmap
+    }
+
     private val glow = HashMap<Int, RadialGradient>()
 
     private fun bitmap(name: String) = images.getOrPut(name) {
@@ -160,7 +261,7 @@ internal class Hardware(context: Context) {
         c.drawText(text, x, y - (paint.ascent() + paint.descent()) * .5f, paint)
     }
 
-    fun image(c: Canvas, name: String, x: Float, y: Float, w: Float, h: Float, fit: Boolean = true) {
+    fun image(c: Canvas, name: String, x: Float, y: Float, w: Float, h: Float, fit: Boolean = true, alpha: Int = 255) {
         val bitmap = bitmap(name)
         if (fit) {
             val scale = min(w / bitmap.width, h / bitmap.height)
@@ -170,8 +271,9 @@ internal class Hardware(context: Context) {
         } else {
             destination.set(x, y, x + w, y + h)
         }
-        paint.alpha = 255
+        paint.alpha = alpha
         c.drawBitmap(bitmap, null, destination, paint)
+        paint.alpha = 255
     }
 
     fun background(c: Canvas, width: Float) {
@@ -252,20 +354,6 @@ internal class StereoMeter {
     private val held = IntArray(2)
     private val release = LongArray(2)
     private val db = FloatArray(2) { -120f }
-    private val ramp = intArrayOf(
-        0xff087146.toInt(), 0xff12a757.toInt(), 0xff46df42.toInt(), 0xffa5ee30.toInt(),
-        0xffe3e522.toInt(), 0xffffa627.toInt(), 0xffff6230.toInt(), 0xfff92d30.toInt()
-    )
-    private val colors = IntArray(20) { i ->
-        val p = i.toFloat() / 19 * (ramp.size - 1)
-        val a = ramp[p.toInt()]
-        val b = ramp[(p.toInt() + 1).coerceAtMost(ramp.lastIndex)]
-        val mix = p - p.toInt()
-        fun mixChannel(q: Int, r: Int) = (q + (r - q) * mix).roundToInt()
-        Color.rgb(mixChannel(Color.red(a), Color.red(b)), mixChannel(Color.green(a), Color.green(b)),
-            mixChannel(Color.blue(a), Color.blue(b)))
-    }
-
     fun clear() {
         held.fill(0)
         release.fill(0)
@@ -307,23 +395,29 @@ internal class StereoMeter {
     fun lane(c: Canvas, h: Hardware, x: Float, y: Float, height: Float, side: Int) {
         val lit = cells(db[side])
         val peak = held[side]
-        val pitch = height / 20
+        val clipping = db[side] >= -.1f
+        if (clipping) h.rounded(c, x - 2f, y - 11.2f, x + 7.1f, y - 3.6f, 1.3f, 0x66ff4d26)
         h.rounded(c, x - 1.3f, y - 10.4f, x + 6.4f, y - 4.4f, .8f, 0xff58332f.toInt())
         h.rounded(c, x -.55f, y - 9.65f, x + 5.65f, y - 5.15f, .6f,
-            if (db[side] >= -.1f) 0xffff462a.toInt() else 0xff221b1c.toInt())
-        for (row in 0 until 20) {
-            val bottom = y + height - row * pitch
-            val on = row < lit || row == peak - 1
-            val color = if (on) colors[row] else 0xff16252d.toInt()
-            h.rect(c, x, bottom - pitch + 1.65f, x + 5.09f, bottom, color)
-            h.rect(c, x, bottom - pitch + 1.65f, x + .78f, bottom, 0x56000000)
-            h.rect(c, x + 4.4f, bottom - pitch + 1.65f, x + 5.09f, bottom, 0x5a000000)
-            h.rect(c, x + .8f, bottom - pitch + 2.25f, x + 4.4f, bottom - pitch + 3.05f,
-                if (on) 0x25ffffff else 0x0cffffff)
-        }
+            if (clipping) 0xffff462a.toInt() else 0xff221b1c.toInt())
+        h.meterLane(c, x, y, height, lit, peak)
     }
 
     private companion object {
         val scale = arrayOf("0", "−12", "−24", "−36", "−48", "−60")
     }
+}
+
+private val meterRamp = intArrayOf(
+    0xff087146.toInt(), 0xff12a757.toInt(), 0xff46df42.toInt(), 0xffa5ee30.toInt(),
+    0xffe3e522.toInt(), 0xffffa627.toInt(), 0xffff6230.toInt(), 0xfff92d30.toInt()
+)
+private val meterColors = IntArray(20) { i ->
+    val p = i.toFloat() / 19 * (meterRamp.size - 1)
+    val a = meterRamp[p.toInt()]
+    val b = meterRamp[(p.toInt() + 1).coerceAtMost(meterRamp.lastIndex)]
+    val mix = p - p.toInt()
+    fun mixChannel(q: Int, r: Int) = (q + (r - q) * mix).roundToInt()
+    Color.rgb(mixChannel(Color.red(a), Color.red(b)), mixChannel(Color.green(a), Color.green(b)),
+        mixChannel(Color.blue(a), Color.blue(b)))
 }

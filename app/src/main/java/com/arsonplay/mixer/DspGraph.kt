@@ -25,9 +25,8 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
     private val previews = Array(2) { Path() }
     private var previewsDirty = true
     private val previewScreenPath = Path()
-    private val previewWetArea = Path()
+    private val previewAreas = Array(2) { Path() }
     private val previewWetScreenArea = Path()
-    private val previewCompShade = LinearGradient(0f, 194f, 0f, 306f, 0x694693b0, 0x14173440, Shader.TileMode.CLAMP)
     private val previewSurfaces = arrayOf(
         LinearGradient(0f, 49f, 0f, 179f, 0xff202c32.toInt(), 0xff0e1519.toInt(), Shader.TileMode.CLAMP),
         LinearGradient(0f, 188f, 0f, 318f, 0xff202c32.toInt(), 0xff0e1519.toInt(), Shader.TileMode.CLAMP)
@@ -187,6 +186,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             else "OUT dBFS", if (eq) 36f else 10f, 57f, 7.6f, DIM, Paint.Align.LEFT)
         c.save()
         c.clipRect(plot.left - .5f, plot.top - .5f, plot.right + .5f, plot.bottom + .5f)
+        h.graphFill(c, area, plot.top, plot.bottom, if (isGate) Tone.GREEN.color else CYAN)
         if (eq) {
             if (live && state.channel.rta && spectrumReady) drawSpectrum(c)
             for (i in bands.indices) {
@@ -194,7 +194,6 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
                 stroke(c, bands[i], h.tint(state.channel.bands[i].tone.color, 110), .65f)
             }
         } else {
-            fill(c, area, shade[0])
             if (isGate && live) drawGateHistory(c)
             if (!isGate && live) drawGainHistory(c)
         }
@@ -205,7 +204,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             h.line(c, plot.left, plot.bottom, plot.right, plot.top, 0x79617b83, .8f)
             paint.pathEffect = null
         }
-        stroke(c, response, if (eq) INK else if (isGate) 0xff80d8b3.toInt() else CYAN, 2f)
+        h.graphStroke(c, response, if (eq) INK else if (isGate) 0xff80d8b3.toInt() else CYAN, 2f)
         c.restore()
         for (i in 0 until handleCount) {
             val active = if (eq) i == state.band else i == 0
@@ -233,10 +232,9 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
                     threshold + (input - threshold) / channel.comp[1] else input
                 point(previews[1], i, x, (-output / 90f).coerceIn(0f, 1f))
             }
-            previewWetArea.set(previews[1])
-            previewWetArea.lineTo(1f, 1f)
-            previewWetArea.lineTo(0f, 1f)
-            previewWetArea.close()
+            for (i in previews.indices) {
+                closeArea(previewAreas[i], previews[i], 0f, 1f, 1f)
+            }
             previewsDirty = false
         }
         val h = hardware
@@ -252,10 +250,8 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         h.line(c, left, top, left + width, top, 0xff3b494e.toInt(), .75f)
         previewTransform.setScale(end - start, height)
         previewTransform.postTranslate(start, plotTop)
-        if (!eq && state.channel.compOn) {
-            previewWetArea.transform(previewTransform, previewWetScreenArea)
-            fill(c, previewWetScreenArea, previewCompShade)
-        }
+        previewAreas[if (eq) 0 else 1].transform(previewTransform, previewWetScreenArea)
+        h.graphFill(c, previewWetScreenArea, plotTop, bottom, CYAN)
         for (i in 0..6) {
             val y = plotTop + height * i / 6f
             h.line(c, start, y, end, y, if (i == 3) 0xff48585e.toInt() else 0xff2b383e.toInt(), .7f)
@@ -275,7 +271,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         }
         // Transform the normalized path without stretching the line width.
         previews[if (eq) 0 else 1].transform(previewTransform, previewScreenPath)
-        stroke(c, previewScreenPath, if (eq) INK else CYAN, 1.3f)
+        h.graphStroke(c, previewScreenPath, if (eq) INK else CYAN, 1.3f)
     }
 
     private fun updateEq() {
@@ -296,6 +292,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             }
             point(response, i, x, toY(total, -18f, 18f))
         }
+        closeArea(area, response, plot.left, plot.right, plot.bottom)
         channel.bands.forEachIndexed { i, band ->
             val color = band.tone.color
             bands[i].lineTo(plot.right, zero)
@@ -326,12 +323,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             val input = minDb * (1 - xPositions[i])
             point(response, i, toX(xPositions[i]), toY(transfer(input), minDb, 0f))
         }
-        area.set(response)
-        area.lineTo(plot.right, plot.bottom)
-        area.lineTo(plot.left, plot.bottom)
-        area.close()
-        val color = if (gate) 0x9c30896b.toInt() else 0x9c3584a6.toInt()
-        shade[0] = LinearGradient(0f, plot.top, 0f, plot.bottom, color, 0x08194e68, Shader.TileMode.CLAMP)
+        closeArea(area, response, plot.left, plot.right, plot.bottom)
         val second = if (gate) threshold else threshold + (0 - threshold) * .83f
         handleX[0] = toX(1f - threshold / minDb)
         handleY[0] = toY(transfer(threshold), minDb, 0f)
@@ -420,7 +412,17 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             val db = reduction[(reductionWrite+i)%reduction.size]
             point(telemetry,i,toX(i.toFloat()/reduction.lastIndex),plot.top+min(58f,plot.height()*.21f)*db/24f)
         }
-        stroke(c,telemetry,0xffd28b60.toInt(),1f)
+        val end = plot.top + min(58f, plot.height() * .21f)
+        closeArea(secondary, telemetry, plot.left, plot.right, end)
+        hardware.graphFill(c, secondary, plot.top, end, Tone.COPPER.color)
+        hardware.graphStroke(c, telemetry, Tone.COPPER.color, 1f)
+    }
+
+    private fun closeArea(target: Path, curve: Path, left: Float, right: Float, baseline: Float) {
+        target.set(curve)
+        target.lineTo(right, baseline)
+        target.lineTo(left, baseline)
+        target.close()
     }
 
     private fun point(path: Path, index: Int, x: Float, y: Float) {
