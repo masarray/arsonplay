@@ -12,6 +12,7 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.graphics.Typeface
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -47,8 +48,57 @@ internal class Hardware(context: Context) {
         0xff41464a.toInt(), 0xff262a2d.toInt(), Shader.TileMode.CLAMP)
     private val fxGlass = LinearGradient(0f, 0f, 0f, 30f,
         0xff254654.toInt(), 0xff132630.toInt(), Shader.TileMode.CLAMP)
-    private val fxRotor = LinearGradient(-.36f, -.75f, .42f, .76f,
-        0xff586065.toInt(), 0xff24292e.toInt(), Shader.TileMode.CLAMP)
+    private val fxKnobBody by lazy(::renderFxKnobBody)
+
+    private fun renderFxKnobBody(): Bitmap {
+        // Bake the machining and lighting once. The arc and pointer are drawn live.
+        val size = 256
+        val extent = 1.16f
+        val body = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(body)
+        val finish = Paint(Paint.ANTI_ALIAS_FLAG)
+        c.translate(size / 2f, size / 2f)
+        c.scale(size / (2f * extent), size / (2f * extent))
+
+        fun surface(radius: Float, shader: Shader, x: Float = 0f, y: Float = 0f) {
+            finish.color = Color.WHITE
+            finish.shader = shader
+            c.drawCircle(x, y, radius, finish)
+            finish.shader = null
+        }
+
+        surface(1.02f, RadialGradient(.035f, .13f, 1.02f,
+            intArrayOf(0xb0000000.toInt(), 0x83000000.toInt(), 0x26000000, Color.TRANSPARENT),
+            floatArrayOf(0f, .73f, .91f, 1f), Shader.TileMode.CLAMP), .035f, .13f)
+        finish.color = 0xff0c1013.toInt()
+        c.drawCircle(0f, .045f, .87f, finish)
+
+        surface(.855f, SweepGradient(0f, 0f, intArrayOf(
+            0xff39444c.toInt(), 0xff7d8c93.toInt(), 0xff252d33.toInt(), 0xff13181c.toInt(),
+            0xff687882.toInt(), 0xffafbac0.toInt(), 0xff414d54.toInt(), 0xff39444c.toInt()),
+            floatArrayOf(0f, .17f, .29f, .43f, .62f, .69f, .84f, 1f)))
+        finish.color = 0xff151b20.toInt()
+        c.drawCircle(0f, 0f, .79f, finish)
+        surface(.765f, SweepGradient(0f, 0f, intArrayOf(
+            0xff313940.toInt(), 0xff505b63.toInt(), 0xff252c33.toInt(), 0xff2d363c.toInt(),
+            0xff6c7880.toInt(), 0xff384149.toInt(), 0xff46515a.toInt(), 0xff313940.toInt()),
+            floatArrayOf(0f, .13f, .28f, .46f, .63f, .78f, .9f, 1f)))
+        surface(.765f, RadialGradient(-.21f, -.42f, 1.14f,
+            intArrayOf(0x36d5e2e7, Color.TRANSPARENT, 0x7c070a0d),
+            floatArrayOf(0f, .58f, 1f), Shader.TileMode.CLAMP))
+
+        finish.style = Paint.Style.STROKE
+        finish.strokeWidth = .004f
+        for (i in 1..104) {
+            // Vary the catch light so adjacent cuts do not form a regular pinstripe.
+            val radius = i * .0073f
+            val alpha = 10 + i * 73 % 21
+            finish.color = if (i % 3 == 0) Color.argb(alpha, 205, 223, 231)
+                else Color.argb(alpha, 5, 8, 12)
+            c.drawCircle(0f, 0f, radius, finish)
+        }
+        return body
+    }
 
     fun fxPanel(c: Canvas, left: Float, right: Float) {
         rounded(c, left - 1f, 46f, right + 1f, 388f, 5f, 0xff0a0c0d.toInt())
@@ -67,31 +117,36 @@ internal class Hardware(context: Context) {
         c.save()
         c.translate(x, y)
         c.scale(radius, radius)
-        c.save()
-        c.rotate(45f)
-        for (i in 0..24) {
-            val lit = i / 24f <= amount
-            if (lit) line(c, 0f, .95f, 0f, 1.06f, tint(accent, 70), .065f)
-            line(c, 0f, .96f, 0f, if (i % 4 == 0) 1.055f else 1.025f,
-                if (lit) accent else 0xff505b60.toInt(), .028f)
-            c.rotate(11.25f)
-        }
-        c.restore()
-        fun disc(radius: Float, color: Int, offset: Float = 0f) {
+        val body = fxKnobBody
+        destination.set(-1.16f, -1.16f, 1.16f, 1.16f)
+        paint.alpha = 255
+        c.drawBitmap(body, null, destination, paint)
+
+        // Canvas angles start at the right. Match the pointer's lower-left zero stop.
+        val start = 135f
+        val sweep = 270f * amount
+        val ring = 1.015f
+        fun arc(length: Float, width: Float, color: Int) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeWidth = width
             paint.color = color
-            c.drawCircle(0f, offset, radius, paint)
+            c.drawArc(-ring, -ring, ring, ring, start, length, false, paint)
         }
-        disc(.89f, 0x85000000.toInt(), .07f)
-        disc(.88f, 0xff202529.toInt())
-        disc(.83f, 0xff111517.toInt())
-        disc(.76f, 0xff636970.toInt())
-        paint.color = Color.WHITE
-        paint.shader = fxRotor
-        c.drawCircle(0f, 0f, .72f, paint)
-        paint.shader = null
-        c.rotate(225f + amount * 270f)
-        disc(.064f, 0xff1b2023.toInt(), -.56f)
-        disc(.036f, 0xffe4eff3.toInt(), -.56f)
+        arc(270f, .078f, 0xff161c20.toInt())
+        arc(270f, .032f, 0xff50606a.toInt())
+        if (sweep > 0f) {
+            arc(sweep, .13f, tint(accent, 18))
+            arc(sweep, .088f, tint(accent, 55))
+            arc(sweep, .038f, accent)
+        }
+        paint.style = Paint.Style.FILL
+        paint.strokeCap = Paint.Cap.BUTT
+
+        c.rotate(225f + sweep)
+        rounded(c, -.052f, -.736f, .052f, -.488f, .04f, 0x9706090c.toInt())
+        rounded(c, -.029f, -.71f, .029f, -.512f, .026f, accent)
+        rounded(c, -.012f, -.692f, .012f, -.546f, .012f, 0xffe4fbff.toInt())
         c.restore()
     }
 
