@@ -38,6 +38,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private var downX = 0f
     private var downY = 0f
     private var parentPage = Page.EDIT
+    private var sonKuParent = Page.PLAYER
     private var showEqControls = false
     private var browserSelected = true
     private var focusBrowser = false
@@ -124,6 +125,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             if (meterPage && (active || meterMode != newMode)) {
                 updateMeters()
                 invalidate()
+            } else if (state.page == Page.SONKU) {
+                invalidate()
             } else if (state.page in graphPages) {
                 val rateChanged = graph.setRate(if (active) NativeAudio.renderRate() else 48000)
                 if (state.page != Page.EQ) {
@@ -201,6 +204,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             Page.LIMITER -> drawLimiter(c)
             Page.METERS -> drawMeters(c)
             Page.PLAYER -> drawPlayer(c)
+            Page.SONKU -> drawBrowserSonKu(c)
             Page.IO -> drawIo(c)
             Page.SESSION -> drawSession(c)
             Page.MONITOR -> drawMonitor(c)
@@ -248,6 +252,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     fun back() = show(when (state.page) {
         Page.CHANNEL_AUX, Page.CHANNEL_FX -> Page.EDIT
         Page.FX_EDIT -> fxEditorBack
+        Page.SONKU -> sonKuParent
         Page.AUX_EQ -> Page.AUX
         in graphPages -> parentPage
         else -> Page.MIX
@@ -277,6 +282,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 graph.beginIfHandle(downX, downY, state.page)
                 held?.begin?.invoke()
                 held?.drag?.invoke(downX, downY)
+                if (held?.click != null) invalidate()
             }
             MotionEvent.ACTION_POINTER_DOWN -> if (held?.fader == true || secondaryFaders.size() > 0) {
                 val x = x(changeIndex)
@@ -334,7 +340,16 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
 
     private fun key(c: Canvas, name: String, x: Float, y: Float, w: Float, h: Float,
         active: Boolean = false, style: String = "standard", action: () -> Unit) {
-        art.key(c, name, x, y, w, h, active, style)
+        val pressed = held?.let { it.click != null && it.bounds.contains(x + w / 2f, y + h / 2f) } == true
+        val accent = when (name) {
+            "PEQ", "ROUTING", "IO", "AUX", "AUX SENDS" -> Tone.TEAL.color
+            "COMP", "GAIN", "GATE" -> Tone.GOLD.color
+            "FX", "FX SENDS", "FX EDIT", "8D SONKU" -> Tone.PURPLE.color
+            "LIM", "LIMITER", "RESET", "BYPASS" -> Tone.COPPER.color
+            "BACK", "MENU", "PLAYER", "PLAY" -> Tone.BLUE.color
+            else -> Tone.GREEN.color
+        }
+        art.key(c, name, x, y, w, h, active || pressed, style, accent)
         click(x, y, w, h, action)
     }
 
@@ -848,12 +863,18 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         click(left, 49f, width, 130f) { show(Page.EQ) }
         click(left, 188f, width, 130f) { show(Page.COMP) }
 
-        key(c, "ROUTING", railX, 48f, rail, 42f, style = "wide") { host.chooseInput(channel) }
-        key(c, "PEQ", railX, 98f, rail, 42f, channel.eqOn, "wide") { show(Page.EQ) }
-        key(c, "COMP", railX, 148f, rail, 42f, channel.compOn, "wide") { show(Page.COMP) }
-        key(c, "GATE", railX, 198f, rail, 42f, channel.gateOn, "wide") { show(Page.GATE) }
-        key(c, "AUX SENDS", railX, 248f, rail, 42f, style = "wide") { show(Page.CHANNEL_AUX) }
-        key(c, "FX SENDS", railX, 298f, rail, 42f, style = "wide") { show(Page.CHANNEL_FX) }
+        val browser = channel === host.browserChannel
+        val spacing = if (browser) 43f else 50f
+        val keyHeight = if (browser) 37f else 42f
+        key(c, "ROUTING", railX, 48f, rail, keyHeight, style = "wide") { host.chooseInput(channel) }
+        key(c, "PEQ", railX, 48f + spacing, rail, keyHeight, channel.eqOn, "wide") { show(Page.EQ) }
+        key(c, "COMP", railX, 48f + 2 * spacing, rail, keyHeight, channel.compOn, "wide") { show(Page.COMP) }
+        key(c, "GATE", railX, 48f + 3 * spacing, rail, keyHeight, channel.gateOn, "wide") { show(Page.GATE) }
+        key(c, "AUX SENDS", railX, 48f + 4 * spacing, rail, keyHeight, style = "wide") { show(Page.CHANNEL_AUX) }
+        key(c, "FX SENDS", railX, 48f + 5 * spacing, rail, keyHeight, style = "wide") { show(Page.CHANNEL_FX) }
+        if (browser) key(c, "8D SONKU", railX, 48f + 6 * spacing, rail, keyHeight, state.browserSonKuOn, "wide") {
+            openBrowserSonKu(Page.EDIT)
+        }
 
         val controlsLeft = if (width >= 330f) {
             art.image(c, "hardware-stereo/mute-${if (channel.mute) "on" else "off"}.png", left, 331f, 42f, 27.75f)
@@ -1077,25 +1098,37 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             state.main.level = it; state.changed(); invalidate()
         }) { show(Page.EQ) }
         val left = 128f
-        val width = canvasWidth - left - 20f
-        val bw = min(150f, width * .23f)
-        val x = canvasWidth - 20f - 2 * bw - 12f
-        val labels = arrayOf("PARAMETRIC EQ", "COMPRESSOR", "LIMITER")
-        val notes = arrayOf("3 bands · frequency / gain / Q", "Stereo linked · threshold / ratio / timing", "Sample peak · ceiling / release")
-        val pages = arrayOf(Page.EQ, Page.COMP, Page.LIMITER)
-        for (i in pages.indices) {
-            val y = 65f + i * 92f
-            art.text(c, labels[i], left, y + 12f, if (width < 350) 10f else 14f, Tone.COPPER.color, Paint.Align.LEFT, 600)
-            if (width >= 350) art.text(c, notes[i], left, y + 38f, 11f, LABEL, Paint.Align.LEFT)
-            key(c, "EDIT", x, y, bw, 43f, style = "wide") { show(pages[i]) }
-            val on = when(i) { 0 -> state.main.eqOn; 1 -> state.main.compOn; else -> state.limiterOn }
-            key(c, if (on) "ON" else "OFF", x + bw + 12f, y, bw, 43f, on, "wide") {
-                when(i) { 0 -> state.main.eqOn = !state.main.eqOn; 1 -> state.main.compOn = !state.main.compOn; else -> state.limiterOn = !state.limiterOn }
-                state.changed(); refresh()
-            }
+        val width = canvasWidth - left - 12f
+        val rate = if (host.metersLive) NativeAudio.renderRate() else 48000
+        graph.setRate(rate.takeIf { it > 0 } ?: 48000)
+        for (i in mainGraphPages.indices) {
+            val top = 47f + i * 113f
+            val page = mainGraphPages[i]
+            val active = when (page) { Page.EQ -> state.main.eqOn; Page.COMP -> state.main.compOn; else -> state.limiterOn }
+            art.text(c, if (page == Page.LIMITER) "LIM" else if (page == Page.EQ) "PEQ" else "COMP",
+                left + 1f, top + 10f, 11f, if (active) Tone.COPPER.color else LABEL, Paint.Align.LEFT, 700)
+            art.text(c, if (active) "ON" else "BYPASS", left + width - 2f, top + 10f, 8f,
+                if (active) CYAN else DIM, Paint.Align.RIGHT)
+            if (page == Page.LIMITER) {
+                val y = top + 23f
+                val end = left + width - 7f
+                val bottom = y + 69f
+                val start = left + 20f
+                art.rect(c, left, top + 20f, left + width, top + 104f, 0xff10191d.toInt())
+                for (tick in 0..4) {
+                    val x = start + (end - start) * tick / 4f
+                    val lineY = y + (bottom - y) * tick / 4f
+                    art.line(c, x, y, x, bottom, 0xff283940.toInt(), .7f)
+                    art.line(c, start, lineY, end, lineY, 0xff283940.toInt(), .7f)
+                }
+                val ratio = if (active) ((state.limiterCeiling + 90f) / 90f).coerceIn(0f, 1f) else 1f
+                val x = start + (end - start) * ratio
+                val ceiling = bottom - (bottom - y) * ratio
+                art.line(c, start, bottom, x, ceiling, CYAN, 1.4f)
+                art.line(c, x, ceiling, end, ceiling, CYAN, 1.4f)
+            } else graph.drawPreview(c, page == Page.EQ, left, top + 20f, width, 84f)
+            click(left, top, width, 105f) { show(page) }
         }
-        art.text(c, if (width < 350) "PEQ → COMP → LIMITER" else "NATIVE MAIN · PEQ → COMP → FADER → LIMITER",
-            left, 360f, if (width < 350) 9f else 11f, CYAN, Paint.Align.LEFT)
     }
 
     private fun dynamicsButtons(c: Canvas, x: Float, width: Float, limiter: Boolean) {
@@ -1360,6 +1393,58 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         }
     }
 
+    private fun openBrowserSonKu(from: Page) {
+        sonKuParent = from
+        show(Page.SONKU)
+    }
+
+    private fun drawBrowserSonKu(c: Canvas) {
+        editorHeader(c, "8D SONKU / BROWSER", host.browserSonKuStatus)
+        val channel = host.browserChannel
+        val stripWidth = if (canvasWidth < 500f) 90f else 116f
+        strip(c, 0f, channel, channel.level, meters[state.channels.indexOf(channel)], false,
+            width = stripWidth, source = host.browserStripSource,
+            set = { channel.level = it; state.changed(); invalidate() }) { back() }
+        val left = stripWidth + 10f
+        val right = canvasWidth - 8f
+        val width = right - left
+        val center = (left + right) / 2f
+        val roomWidth = min(width, 486f)
+        val imageLeft = center - roomWidth / 2f
+        val roomHeight = roomWidth * 9f / 16f
+        val roomTop = 55f + (278f - roomHeight) / 2f
+        art.image(c, "sonku-room.webp", imageLeft, roomTop, roomWidth, roomHeight)
+        val orbitY = roomTop + roomHeight * .72f
+        val rx = roomWidth * .30f
+        val ry = roomHeight * .13f
+        val angle = host.browserSonKuAngle
+        art.paint.color = art.tint(CYAN, 150)
+        art.paint.strokeWidth = 1.4f
+        art.paint.style = Paint.Style.STROKE
+        c.drawOval(center - rx, orbitY - ry, center + rx, orbitY + ry, art.paint)
+        art.paint.style = Paint.Style.FILL
+        art.paint.color = 0xff203f4e.toInt()
+        c.drawCircle(center, orbitY, 12f, art.paint)
+        art.paint.color = CYAN
+        c.drawCircle(center, orbitY, 4f, art.paint)
+        if (angle >= 0) {
+            val radians = Math.toRadians(angle.toDouble())
+            val x = center + kotlin.math.sin(radians).toFloat() * rx
+            val y = orbitY - kotlin.math.cos(radians).toFloat() * ry
+            art.paint.color = art.tint(CYAN, 66)
+            c.drawCircle(x, y, 14f, art.paint)
+            art.paint.color = CYAN
+            c.drawCircle(x, y, 6f, art.paint)
+        }
+        val status = if (angle >= 0) "AZ ${angle % 360}° · ORBIT ACTIVE" else host.browserSonKuStatus
+        art.text(c, status, center, 330f, 10f, CYAN, weight = 600)
+        key(c, "8D SONKU", center - 59f, 343f, 118f, 40f, state.browserSonKuOn, "wide") {
+            state.browserSonKuOn = !state.browserSonKuOn
+            state.changed()
+            refresh()
+        }
+    }
+
     private fun drawPlayerMic(c: Canvas, width: Float) {
         val channel = state.channels[state.selected].takeIf { it.input.startsWith("INPUT ") }
             ?: state.channels.firstOrNull { it.input.startsWith("INPUT ") }
@@ -1384,13 +1469,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             actions += "Page text size" to { host.chooseBrowserTextSize() }
             actions += "Mixer" to { show(Page.MIX) }
             actions += "Open audio player" to { host.switchToFile(); browserSelected = false; refresh() }
-            if (host.browserOwnsMedia) {
-                actions += (if (state.sonKuOn) "8D SonKu · ON" else "8D SonKu · OFF") to {
-                    state.sonKuOn = !state.sonKuOn; state.changed(); refresh()
-                }
-            } else {
-                actions += "Audio source" to { host.chooseWebAudio() }
-            }
+            actions += "8D SonKu" to { openBrowserSonKu(Page.PLAYER) }
+            if (!host.browserOwnsMedia) actions += "Audio source" to { host.chooseWebAudio() }
             actions += (if (focusBrowser) "Show Mic and Browser faders" else "Expand browser") to {
                 focusBrowser = !focusBrowser; refresh()
             }
@@ -1691,7 +1771,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val deckPages = setOf(Page.MIX, Page.GAIN, Page.AUX, Page.FX)
         val sendPages = setOf(Page.AUX, Page.FX)
         val graphPages = setOf(Page.EQ, Page.COMP, Page.GATE, Page.LIMITER)
-        val meterPages = deckPages + setOf(Page.METERS, Page.EDIT, Page.PLAYER, Page.CHANNEL_AUX, Page.CHANNEL_FX, Page.FX_EDIT)
+        val mainGraphPages = arrayOf(Page.EQ, Page.COMP, Page.LIMITER)
+        val meterPages = deckPages + setOf(Page.METERS, Page.EDIT, Page.PLAYER, Page.SONKU, Page.CHANNEL_AUX, Page.CHANNEL_FX, Page.FX_EDIT)
         val auxNames = arrayOf("AUX 1", "AUX 2", "AUX 3", "AUX 4")
         val fxNames = arrayOf("FX 1 REVERB", "FX 2 DELAY", "FX 3 ROOM", "FX 4 CHORUS")
         val fxShortNames = arrayOf("REVERB", "DELAY", "ROOM", "CHORUS")

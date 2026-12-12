@@ -70,6 +70,9 @@ internal object NativeAudio {
     external fun returnActive(): Boolean
     external fun setSonKuEnabled(enabled: Boolean)
     external fun sonKuStatus(): Int
+    external fun setBrowserSonKuEnabled(enabled: Boolean)
+    external fun browserSonKuAzimuth(): Int
+    external fun browserSonKuStatus(): Int
 }
 
 class MainActivity : Activity() {
@@ -195,6 +198,16 @@ class MainActivity : Activity() {
             else -> "USB RETURN → MIXER"
         }
     }
+    internal val browserSonKuAngle get() = if (state.browserSonKuOn && browserPlaying && mediaOutput)
+        NativeAudio.browserSonKuAzimuth() else -1
+    internal val browserSonKuStatus get() = when {
+        !state.browserSonKuOn -> "BYPASS"
+        !browserPlaying || !mediaOutput -> "WAITING FOR BROWSER PCM"
+        NativeAudio.browserSonKuStatus() == 2 -> "BYPASS · SOURCE RATE"
+        browserSonKuAngle >= 0 -> "ORBIT ACTIVE"
+        else -> "PREPARING BROWSER PCM"
+    }
+
     internal val sonKuStatus get() = when {
         !state.sonKuOn -> "BYPASS"
         !mediaPlaying -> "READY · PLAYER ONLY"
@@ -1126,6 +1139,7 @@ class MainActivity : Activity() {
             handler.post(webPcmTimeout)
         }
         NativeAudio.setSonKuEnabled(state.sonKuOn)
+        NativeAudio.setBrowserSonKuEnabled(state.browserSonKuOn)
         syncBrowserAudio()
     }
 

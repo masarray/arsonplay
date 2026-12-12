@@ -23,5 +23,7 @@ unsigned pushDecoded(const float* stereo,unsigned frames,unsigned rate) noexcept
 void setPlaying(bool enabled) noexcept;
 unsigned pending() noexcept;
 void setSpatialEnabled(bool enabled) noexcept;
+media::SpatialStatus spatialStatus() noexcept;
+int azimuth() noexcept;
 void render(StereoFrame* output,unsigned count,unsigned rate) noexcept;
 }

@@ -766,7 +766,15 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_drainFaul
 }
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setSonKuEnabled(JNIEnv*, jobject, jboolean enabled) {
     arsonplay::media::setSpatialEnabled(enabled);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setBrowserSonKuEnabled(JNIEnv*, jobject, jboolean enabled) {
     arsonplay::browser::setSpatialEnabled(enabled);
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_browserSonKuAzimuth(JNIEnv*, jobject) {
+    return arsonplay::browser::azimuth();
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_browserSonKuStatus(JNIEnv*, jobject) {
+    return static_cast<jint>(arsonplay::browser::spatialStatus());
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_sonKuStatus(JNIEnv*, jobject) {
     return static_cast<jint>(arsonplay::media::spatialStatus());

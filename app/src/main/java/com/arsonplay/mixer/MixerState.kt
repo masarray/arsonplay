@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 internal enum class Page(val title: String) {
     MIX("MIX"), GAIN("INPUT GAIN"), AUX("AUX SENDS"), FX("FX SENDS"),
-    METERS("METER OVERVIEW"), PLAYER("PLAYER"), EDIT("CHANNEL EDIT"),
+    METERS("METER OVERVIEW"), PLAYER("PLAYER"), SONKU("8D SONKU"), EDIT("CHANNEL EDIT"),
     EQ("PARAMETRIC EQ"), COMP("COMPRESSOR"), LIMITER("LIMITER"), GATE("NOISE GATE / EXPANDER"),
     CHANNEL_AUX("AUX SENDS"), CHANNEL_FX("FX SENDS"), FX_EDIT("FX EDIT"),
     IO("ROUTING / SMART I/O"), SESSION("SNAPSHOTS"), MONITOR("MONITOR MIX"), AUX_EQ("AUX OUTPUT EQ")
@@ -156,6 +156,7 @@ internal class MixerState(context: Context) {
     var fxBus = 0
     var demo = false
     var sonKuOn = false
+    var browserSonKuOn = false
     var editingMain = false
     var limiterOn = false
     var limiterTruePeak = false
@@ -292,7 +293,7 @@ internal class MixerState(context: Context) {
         .put("page", page.name).put("bank", bank).put("selected", selected).put("band", band)
         .put("auxBus", auxBus).put("fxBus", fxBus).put("explicitDemo", demo)
         .put("inputDevice", inputDevice).put("outputDevice", outputDevice).put("outputPatch", outputPatch)
-        .put("sonKuOn", sonKuOn)
+        .put("sonKuOn", sonKuOn).put("browserSonKuOn", browserSonKuOn)
         .put("editingMain", editingMain).put("limiterOn", limiterOn)
         .put("limiterTruePeak", limiterTruePeak).put("limiterCeiling", limiterCeiling).put("limiterRelease", limiterRelease)
         .put("auxBuses", JSONArray(auxBuses.toList())).put("fxBuses", JSONArray(fxBuses.toList()))
@@ -327,6 +328,7 @@ internal class MixerState(context: Context) {
             outputPatch = patch
         }
         sonKuOn = data.optBoolean("sonKuOn", false)
+        browserSonKuOn = data.optBoolean("browserSonKuOn", false)
         if (main.id !in protected) {
             limiterOn = data.optBoolean("limiterOn", false)
             limiterTruePeak = data.optBoolean("limiterTruePeak")
