@@ -27,7 +27,7 @@ import androidx.webkit.WebViewFeature
 import kotlin.math.roundToInt
 
 internal class BrowserPane(
-    context: Context, private val root: FrameLayout, audible: Boolean,
+    context: Context, private val root: FrameLayout,
     private val onMediaOpen: (String) -> Unit,
     private val onMediaLeave: () -> Unit,
     private val onMediaToggle: () -> Unit,
@@ -37,6 +37,15 @@ internal class BrowserPane(
     private val onMixerPage: (Boolean) -> Unit,
     private val onPlayerMenu: () -> Unit
 ) : LinearLayout(context) {
+    companion object {
+        // Verify renderer-wide mute before attaching or loading any page.
+        internal fun muteRendererOutput(view: WebView): Boolean = runCatching {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) return false
+            WebViewCompat.setAudioMuted(view, true)
+            WebViewCompat.isAudioMuted(view)
+        }.getOrDefault(false)
+    }
+
     private val history = context.getSharedPreferences("player-browser", Context.MODE_PRIVATE)
     private val recent = RecentYouTube(history.getString("recent-watch", null))
     private val frame = FrameLayout(context)
@@ -60,7 +69,6 @@ internal class BrowserPane(
     private val rendererRecovery = Runnable {
         if (isShown && web == null && ownedAddress == null && failed) navigate(currentAddress)
     }
-    private var audible = audible
     private var captureWanted = false
     private val pcmBridge = BrowserPcmBridge(context, onPcmPacket, onPcmIdle, status = onPcmStatus)
     private val canMute = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO) }
@@ -195,15 +203,13 @@ internal class BrowserPane(
             return
         }
         if (ownedAddress != null) {
-            // Keep ownership marked until the host updates the desired web mute.
-            // This avoids recursively reopening a renderer from deviceAudio().
             onMediaLeave()
             ownedAddress = null
         }
         acceptAddress(url)
         address.setText(url, false)
-        if (!canMute && !audible) {
-            showError("Web playback is paused · choose Direct in the Browser menu to resume")
+        if (!canMute) {
+            showError("Update Android System WebView to use Browser with the mixer")
             return
         }
         failed = false
@@ -211,10 +217,9 @@ internal class BrowserPane(
         val view = web ?: try {
             createWebView()
         } catch (_: RuntimeException) {
-            showError("Android System WebView unavailable · tap to retry")
+            showError("Mixer-safe WebView unavailable · update WebView or tap to retry")
             return
         }
-        if (canMute) WebViewCompat.setAudioMuted(view, !audible)
         pcmBridge.enable(view, captureWanted)
         view.loadUrl(url)
     }
@@ -223,6 +228,10 @@ internal class BrowserPane(
     @Suppress("DEPRECATION")
     private fun createWebView(): WebView {
         val view = WebView(context)
+        if (!muteRendererOutput(view)) {
+            view.destroy()
+            throw IllegalStateException("WebView audio isolation unavailable")
+        }
         web = view
         frame.addView(view, 0, FrameLayout.LayoutParams(-1, -1))
         view.apply {
@@ -424,23 +433,7 @@ internal class BrowserPane(
         web?.let { pcmBridge.enable(it, enabled) }
     }
 
-    fun deviceAudio(enabled: Boolean) {
-        if (audible == enabled) return
-        audible = enabled
-        if (ownedAddress != null) return
-        val view = web
-        if (canMute && view != null) {
-            WebViewCompat.setAudioMuted(view, !enabled)
-        } else if (enabled) {
-            navigate(currentAddress)
-        } else {
-            release()
-            showError("Web playback is paused · choose Direct in the Browser menu to resume")
-        }
-    }
-
     fun pause() {
-        deviceAudio(false)
         hideFullscreen()
         web?.onPause()
     }
@@ -454,7 +447,6 @@ internal class BrowserPane(
         old?.let {
             pcmBridge.detach(it)
             onPcmIdle()
-            if (canMute) runCatching { WebViewCompat.setAudioMuted(it, true) }
             frame.removeView(it)
             it.stopLoading()
             it.destroy()

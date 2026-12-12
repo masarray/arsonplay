@@ -84,6 +84,8 @@ class WebViewPcmQualificationTest {
                 }, {}, setOf(origin))
                 pcm = bridge
                 view = WebView(host).also { web ->
+                    assertTrue("Production audio guard must seal the renderer before load",
+                        BrowserPane.muteRendererOutput(web))
                     host.addContentView(web, ViewGroup.LayoutParams(-1, -1))
                     web.settings.javaScriptEnabled = true
                     web.settings.mediaPlaybackRequiresUserGesture = false
@@ -95,7 +97,6 @@ class WebViewPcmQualificationTest {
                     }
                     bridge.install(web)
                     bridge.enable(web, true)
-                    WebViewCompat.setAudioMuted(web, true)
                     web.webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                             if (request.url.toString() == "$origin/qualification.html") {
@@ -137,6 +138,9 @@ class WebViewPcmQualificationTest {
             waitFor("MAIN mute must silence MAIN while browser channel remains live") {
                 sourcePeak() > .02f && mainPeak() < .0001f
             }
+            inst.runOnMainSync {
+                assertTrue("MAIN mute must never unseal the renderer", WebViewCompat.isAudioMuted(requireNotNull(view)))
+            }
             params[master + 24] = 0f
             assertTrue(dispatch.publish(params))
             waitFor("MAIN unmute must restore PCM") { mainPeak() > .02f }
@@ -144,6 +148,9 @@ class WebViewPcmQualificationTest {
             assertTrue(dispatch.publish(params))
             waitFor("Browser fader must control both channel and MAIN") {
                 sourcePeak() < .001f && mainPeak() < .001f && admitted.get() > beforeMute + 16
+            }
+            inst.runOnMainSync {
+                assertTrue("Browser fader must never unseal the renderer", WebViewCompat.isAudioMuted(requireNotNull(view)))
             }
             Log.i("ArSonPlayQualification", "PASS WebView stereo PCM, both native meters, WebView output mute, MAIN mute and browser fader")
         } finally {
