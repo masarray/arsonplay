@@ -7,7 +7,7 @@ import java.util.Locale
 internal class RecentYouTube(saved: String?) {
     data class Video(val id: String, val title: String = "") {
         val address: String get() = "${BrowserAddress.home}watch?v=$id"
-        val label: String get() = title.ifBlank { "YouTube · $id" }
+        val label: String get() = title.ifBlank { "Video · $id" }
     }
 
     private val videos = ArrayDeque<Video>(limit)

@@ -149,7 +149,8 @@ class MainActivity : Activity() {
 
     private val webMixerAvailable by lazy { BrowserPcmBridge.isSupported() }
     private var requestedWebAudio = WebAudio.Mixer
-    private val webAudio get() = WebPlaybackPolicy.effectiveSource(requestedWebAudio, webMixerAvailable)
+    private var mixerPage = true
+    private val webAudio get() = WebPlaybackPolicy.effectiveSource(requestedWebAudio, webMixerAvailable && mixerPage)
     internal val mixerWebSelected get() = webAudio == WebAudio.Mixer
     internal val browserAudio get() = WebPlaybackPolicy.directAudible(
         mixerWebSelected || webAudio == WebAudio.Silent, returnReady || webPcmActive)
@@ -174,13 +175,13 @@ class MainActivity : Activity() {
         else if (browserPlaying && !mediaOutput) "BROWSER AUDIO · WAITING OUTPUT"
         else "BROWSER PCM → MAIN"
     } else if (webPcmActive) {
-        if (webPcmConfirming) "VERIFYING YOUTUBE PCM" else "YOUTUBE PCM → MIXER"
+        if (webPcmConfirming) "VERIFYING BROWSER PCM" else "BROWSER PCM → MIXER"
     } else when (webAudio) {
         WebAudio.Silent -> "WEB MUTED"
         WebAudio.Mixer -> webPcmStatus.ifBlank { "MIXER · WAITING FOR PCM" }
         WebAudio.Direct -> when {
             returnReady -> "SWITCHING AUDIO SOURCE"
-            deviceVolume.adjustable && deviceVolume.index == 0 -> "RAISE YOUTUBE FADER"
+            deviceVolume.adjustable && deviceVolume.index == 0 -> "RAISE BROWSER FADER"
             else -> "DIRECT · NO MIXER PCM"
         }
         WebAudio.UsbReturn -> when {
@@ -917,7 +918,7 @@ class MainActivity : Activity() {
                 }
             })
         }
-        AlertDialog.Builder(this).setTitle("YouTube / Web volume")
+        AlertDialog.Builder(this).setTitle("Browser volume")
             .setMessage(if (volume.fixed) "Volume is controlled by the connected device."
                 else "Adjusts Android media volume.")
             .setView(seek).setPositiveButton("Done", null).show()
@@ -1027,7 +1028,21 @@ class MainActivity : Activity() {
         console.refresh()
     }
 
-    internal fun showRecentYouTube() { browser?.showRecentYouTube() }
+    private fun browserMixerPageChanged(eligible: Boolean) {
+        if (mixerPage == eligible) return
+        val previous = webAudio
+        mixerPage = eligible
+        if (previous == webAudio) return
+        webPcmStatus = ""
+        webPcmRetryAfter = 0
+        resetWebPcm()
+        syncBrowserAudio()
+        console.refresh()
+    }
+
+    internal fun showRecentVideos() { browser?.showRecentVideos() }
+
+    internal fun chooseBrowserTextSize() { browser?.chooseTextSize() }
 
     internal fun placeBrowser(bounds: android.graphics.Rect?) {
         if (bounds == null) {
@@ -1038,7 +1053,7 @@ class MainActivity : Activity() {
         if (!foreground) return
         val pane = browser ?: BrowserPane(this, content, webPlaybackSelected && browserAudio,
             ::openBrowserMedia, ::leaveBrowserMedia, ::toggleBrowserMedia,
-            ::acceptWebPacket, { resetWebPcm() }, ::updateWebPcmStatus, console::playerMenu).also {
+            ::acceptWebPacket, { resetWebPcm() }, ::updateWebPcmStatus, ::browserMixerPageChanged, console::playerMenu).also {
             content.addView(it, FrameLayout.LayoutParams(1, 1))
             browser = it
         }

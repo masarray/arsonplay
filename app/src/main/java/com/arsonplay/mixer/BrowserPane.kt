@@ -16,7 +16,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.EditText
+import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -33,21 +34,27 @@ internal class BrowserPane(
     onPcmPacket: (ByteArray, () -> Unit) -> Unit,
     private val onPcmIdle: () -> Unit,
     onPcmStatus: (String) -> Unit,
+    private val onMixerPage: (Boolean) -> Unit,
     private val onPlayerMenu: () -> Unit
 ) : LinearLayout(context) {
     private val history = context.getSharedPreferences("player-browser", Context.MODE_PRIVATE)
     private val recent = RecentYouTube(history.getString("recent-watch", null))
     private val frame = FrameLayout(context)
-    private val address = EditText(context)
+    private val address = AutoCompleteTextView(context)
+    private val textSizes = intArrayOf(80, 90, 100, 110)
+    private var textSize = history.getInt("page-text-zoom", 90).takeIf { it in textSizes } ?: 90
     private val loadingBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
     private val message = TextView(context)
     private lateinit var previous: TextView
     private lateinit var reload: TextView
+    private lateinit var go: TextView
     private var web: WebView? = null
     private var fullscreen: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var currentAddress = recent.lastAddress ?: BrowserAddress.home
     private var ownedAddress: String? = null
+    private var mixerPage: Boolean? = null
+    private var reportPagePending = false
     private var failed = false
     private var audible = audible
     private var captureWanted = false
@@ -76,6 +83,18 @@ internal class BrowserPane(
         toolbar.addView(reload, LayoutParams(dp(39), -1))
         address.apply {
             setSingleLine()
+            setSelectAllOnFocus(true)
+            threshold = 1
+            setDropDownBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xff1a2429.toInt()))
+            setAdapter(object : ArrayAdapter<String>(context, android.R.layout.simple_dropdown_item_1line,
+                BrowserAddress.suggestions) {
+                override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
+                    (super.getView(position, convertView, parent) as TextView).apply {
+                        setTextColor(Color.WHITE)
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+                    }
+            })
+            setOnItemClickListener { _, _, _, _ -> submit() }
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             setTextColor(Color.WHITE)
@@ -84,14 +103,15 @@ internal class BrowserPane(
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(dp(7), 0, dp(3), 0)
             setBackgroundColor(0xff10181c.toInt())
-            setText(currentAddress)
+            setText(currentAddress, false)
             setOnEditorActionListener { _, action, _ ->
                 if (action == EditorInfo.IME_ACTION_GO) { submit(); true } else false
             }
         }
         toolbar.addView(address, LayoutParams(0, dp(34), 1f))
-        toolbar.addView(control("GO", "Open address or search") { submit() }, LayoutParams(dp(41), -1))
-        val menu = control("⋮", "Player menu") { onPlayerMenu() }
+        go = control("GO", "Open address or search") { submit() }
+        toolbar.addView(go, LayoutParams(dp(41), -1))
+        val menu = control("⋮", "Browser menu") { onPlayerMenu() }
         toolbar.addView(menu, LayoutParams(dp(36), -1))
         addView(toolbar, LayoutParams(-1, dp(36)))
         loadingBar.max = 100
@@ -109,6 +129,12 @@ internal class BrowserPane(
         frame.addView(message, FrameLayout.LayoutParams(-1, -1))
         isFocusableInTouchMode = true
         navigate(currentAddress)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        reload.visibility = if (w >= dp(240)) View.VISIBLE else View.GONE
+        go.visibility = if (w >= dp(180)) View.VISIBLE else View.GONE
     }
 
     private fun dp(value: Int) = (resources.displayMetrics.density * value).roundToInt()
@@ -130,8 +156,23 @@ internal class BrowserPane(
             return
         }
         context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(address.windowToken, 0)
+        address.dismissDropDown()
         address.clearFocus()
         navigate(url)
+    }
+
+    private fun acceptAddress(url: String) {
+        currentAddress = url
+        val eligible = BrowserAddress.mixerPage(url)
+        if (eligible == mixerPage) return
+        mixerPage = eligible
+        // Defer initial notification until the host has attached this pane.
+        if (reportPagePending) return
+        reportPagePending = true
+        post {
+            reportPagePending = false
+            onMixerPage(mixerPage == true)
+        }
     }
 
     private fun navigate(url: String) {
@@ -141,7 +182,7 @@ internal class BrowserPane(
             release()
             ownedAddress = url
             failed = false
-            address.setText(url)
+            address.setText(url, false)
             previous.isEnabled = true
             previous.alpha = 1f
             updateMediaStatus("Preparing mixer audio", false)
@@ -154,10 +195,10 @@ internal class BrowserPane(
             onMediaLeave()
             ownedAddress = null
         }
-        currentAddress = url
-        address.setText(url)
+        acceptAddress(url)
+        address.setText(url, false)
         if (!canMute && !audible) {
-            showError("Web playback is paused · choose Direct in the Player menu to resume")
+            showError("Web playback is paused · choose Direct in the Browser menu to resume")
             return
         }
         failed = false
@@ -183,6 +224,7 @@ internal class BrowserPane(
             setBackgroundColor(0xff10181c.toInt())
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.textZoom = textSize
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.allowFileAccessFromFileURLs = false
@@ -238,15 +280,15 @@ internal class BrowserPane(
                     onPcmIdle()
                     failed = false
                     message.visibility = View.GONE
-                    if (url != null && BrowserAddress.isPage(url)) currentAddress = url
-                    if (!address.hasFocus()) address.setText(currentAddress)
+                    if (url != null && BrowserAddress.isPage(url)) acceptAddress(url)
+                    if (!address.hasFocus()) address.setText(currentAddress, false)
                     updateBack(view)
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                     if (web !== view || failed || url == null || !BrowserAddress.isPage(url)) return
-                    currentAddress = url
-                    if (!address.hasFocus()) address.setText(url)
+                    acceptAddress(url)
+                    if (!address.hasFocus()) address.setText(url, false)
                     if (recent.visit(url)) saveRecent()
                     updateBack(view)
                 }
@@ -261,8 +303,8 @@ internal class BrowserPane(
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (web !== view) return
                     if (!failed && url != null && url == view.url && BrowserAddress.isPage(url)) {
-                        currentAddress = url
-                        if (!address.hasFocus()) address.setText(url)
+                        acceptAddress(url)
+                        if (!address.hasFocus()) address.setText(url, false)
                         val visited = recent.visit(url)
                         val titled = view.title?.let { recent.title(url, it) } == true
                         if (visited || titled) saveRecent()
@@ -297,11 +339,21 @@ internal class BrowserPane(
         return view
     }
 
-    fun showRecentYouTube() {
+    fun chooseTextSize() {
+        AlertDialog.Builder(context).setTitle("Page text size")
+            .setSingleChoiceItems(textSizes.map { "$it%" }.toTypedArray(), textSizes.indexOf(textSize)) { dialog, index ->
+                textSize = textSizes[index]
+                history.edit().putInt("page-text-zoom", textSize).apply()
+                web?.settings?.textZoom = textSize
+                dialog.dismiss()
+            }.show()
+    }
+
+    fun showRecentVideos() {
         val items = recent.newestFirst()
-        val dialog = AlertDialog.Builder(context).setTitle("Recent YouTube videos")
+        val dialog = AlertDialog.Builder(context).setTitle("Recent videos")
         if (items.isEmpty()) {
-            dialog.setMessage("Watched YouTube pages will appear here.").setPositiveButton("OK", null).show()
+            dialog.setMessage("Recently watched supported videos appear here.").setPositiveButton("OK", null).show()
         } else {
             dialog.setItems(items.map(RecentYouTube.Video::label).toTypedArray()) { _, index ->
                 navigate(items[index].address)
@@ -373,7 +425,7 @@ internal class BrowserPane(
             navigate(currentAddress)
         } else {
             release()
-            showError("Web playback is paused · choose Direct in the Player menu to resume")
+            showError("Web playback is paused · choose Direct in the Browser menu to resume")
         }
     }
 

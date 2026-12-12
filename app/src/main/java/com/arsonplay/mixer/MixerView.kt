@@ -1129,7 +1129,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         }
     }
 
-    private fun playerLayout() = PlayerLayout.resolve(canvasWidth, browserSelected && focusBrowser)
+    private fun playerLayout() = if (browserSelected) PlayerLayout.resolve(canvasWidth, focusBrowser)
+        else PlayerLayout.file(canvasWidth)
 
     private fun drawPlayer(c: Canvas) {
         val layout = playerLayout()
@@ -1138,11 +1139,13 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             click(76f, 2f, min(250f, canvasWidth - 152f), 39f) { playerMenu() }
         } else if (layout.strips) {
             key(c, "MIX", 5f, 2f, 60f, 37f) { show(Page.MIX) }
-            key(c, "BACK", canvasWidth - 65f, 2f, 60f, 37f) { back() }
+            key(c, "BACK", 70f, 2f, 60f, 37f) { back() }
         }
         val channel = if (browserSelected) { if (host.browserOwnsMedia || host.mixerWebSelected || host.webPcmActive) host.browserChannel else host.returnChannel } else host.mediaChannel
         if (layout.strips) {
-            if (layout.selected) {
+            if (browserSelected) {
+                drawPlayerMic(c, layout.stripWidth)
+            } else if (layout.selected) {
                 val selected = state.channels[state.selected].takeUnless { it === channel }
                     ?: state.channels.first { it !== channel }
                 strip(c, 0f, selected, selected.level, meters[state.channels.indexOf(selected)], false,
@@ -1150,10 +1153,11 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     state.selected = state.channels.indexOf(selected); state.editingMain = false; show(Page.EDIT)
                 }
             }
-            if (browserSelected && host.directWebControls) drawWebVolume(c, layout.sourceX)
+            if (browserSelected && host.directWebControls) drawWebVolume(c, layout.sourceX, layout.stripWidth)
             else if (channel != null) {
                 strip(c, layout.sourceX, channel, channel.level, meters[state.channels.indexOf(channel)], false,
-                    label = if (host.browserOwnsMedia && browserSelected) "BROWSER" else if (browserSelected) "YOUTUBE" else channel.name,
+                    label = if (browserSelected) "BROWSER" else channel.name,
+                    width = layout.stripWidth,
                     tone = if (browserSelected) Tone.RUBY else channel.tone,
                     source = if (browserSelected) {
                         if (host.browserOwnsMedia || host.webPcmActive) "PCM → MIXER"
@@ -1166,11 +1170,12 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     } else host.chooseInput(channel)
                 }
             } else if (browserSelected) {
-                drawWebVolume(c, layout.sourceX)
+                drawWebVolume(c, layout.sourceX, layout.stripWidth)
             }
-            strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false,
-                source = if (browserSelected && host.directWebControls) "NATIVE PCM ONLY" else "STEREO BUS",
-                set = { state.main.level = it; state.changed(); invalidate() }) { showMain() }
+            if (!browserSelected) {
+                strip(c, canvasWidth - 116f, state.main, state.main.level, meters.last(), false,
+                    set = { state.main.level = it; state.changed(); invalidate() }) { showMain() }
+            }
         }
         val left = layout.left
         val right = layout.right
@@ -1196,11 +1201,27 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         }
     }
 
+    private fun drawPlayerMic(c: Canvas, width: Float) {
+        val channel = state.channels[state.selected].takeIf { it.input.startsWith("INPUT ") }
+            ?: state.channels.firstOrNull { it.input.startsWith("INPUT ") }
+        val target = channel ?: state.channels.firstOrNull { it.input == "UNASSIGNED" } ?: state.channels.first()
+        val index = state.channels.indexOf(target)
+        strip(c, 0f, target, target.level, if (channel != null) meters[index] else emptyMeter, false,
+            label = "MIC", source = channel?.let { sourceLabel(it) } ?: "ASSIGN INPUT",
+            tone = Tone.GREEN, keys = channel != null, width = width, faderEnabled = channel != null,
+            readout = if (channel == null) "—" else null,
+            set = { target.level = it; state.changed(); invalidate() }) {
+            if (channel == null) host.chooseInput(target)
+            else { state.selected = index; state.editingMain = false; show(Page.EDIT) }
+        }
+    }
+
     // Secondary functions are contextual, not a permanent row stealing video area.
     fun playerMenu() {
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (browserSelected) {
-            actions += "Recent YouTube videos" to { host.showRecentYouTube() }
+            actions += "Recent videos" to { host.showRecentVideos() }
+            actions += "Page text size" to { host.chooseBrowserTextSize() }
             actions += "Mixer" to { show(Page.MIX) }
             actions += "Open audio player" to { host.switchToFile(); browserSelected = false; refresh() }
             if (host.browserOwnsMedia) {
@@ -1211,21 +1232,21 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 actions += "Audio source" to { host.chooseWebAudio() }
                 actions += "Android device volume (direct only)" to { host.showDeviceVolume() }
             }
-            actions += (if (focusBrowser) "Show mixer strips" else "Expand video") to {
+            actions += (if (focusBrowser) "Show Mic and Browser faders" else "Expand browser") to {
                 focusBrowser = !focusBrowser; refresh()
             }
         } else {
-            actions += "Open YouTube" to { host.switchToWeb(); browserSelected = true; refresh() }
+            actions += "Open browser" to { host.switchToWeb(); browserSelected = true; refresh() }
         }
-        AlertDialog.Builder(host).setTitle(if (browserSelected) "Player · ${host.webStatus}" else "Player")
+        AlertDialog.Builder(host).setTitle(if (browserSelected) "Browser · ${host.webStatus}" else "Player")
             .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }
             .show()
     }
 
-    private fun drawWebVolume(c: Canvas,x: Float) {
+    private fun drawWebVolume(c: Canvas, x: Float, width: Float) {
         val volume = host.deviceVolume
         strip(c, x, state.main, 0f, emptyMeter, false,
-            label = "YOUTUBE", source = if (!host.browserAudio) "WEB MUTED" else if (volume.fixed) "DEVICE VOLUME" else "ANDROID VOL · NO PCM",
+            label = "BROWSER", width = width, source = if (!host.browserAudio) "WEB MUTED" else if (volume.fixed) "DEVICE VOLUME" else "ANDROID VOL · NO PCM",
             tone = Tone.RUBY, keys = false,
             readout = if (volume.fixed) "DEVICE" else "${volume.percent}%",
             position = volume.faderPosition,

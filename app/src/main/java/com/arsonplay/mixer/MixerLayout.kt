@@ -13,7 +13,7 @@ internal fun mixerStripWidth(deckWidth: Float, start: Float, inputCount: Int): F
     ((deckWidth - start - 6f * inputCount) / (inputCount + 1)).coerceAtMost(138f)
 
 /** Canonical PLAYER geometry, shared by Canvas and embedded browser bounds. */
-internal data class PlayerLayout(val strips: Boolean, val selected: Boolean, val sourceX: Float, val left: Float, val right: Float) {
+internal data class PlayerLayout(val strips: Boolean, val selected: Boolean, val sourceX: Float, val left: Float, val right: Float, val stripWidth: Float = 116f) {
     fun browserBounds(originX: Float, scale: Float, width: Int, height: Int, safe: IntArray): BrowserBounds {
         val browserLeft = if (strips) (originX + left * scale).roundToInt() else safe[0]
         val browserRight = if (strips) (originX + right * scale).roundToInt() else width - safe[2]
@@ -24,7 +24,14 @@ internal data class PlayerLayout(val strips: Boolean, val selected: Boolean, val
         const val top = 49f
         const val bottom = 388f
         fun resolve(width: Float, wide: Boolean): PlayerLayout {
-            val strips = width >= 540f && !wide
+            if (wide) return PlayerLayout(false, false, 0f, 5f, width - 5f)
+            val strip = (width * .19f).coerceAtMost(116f)
+            val source = strip + 6f
+            return PlayerLayout(true, true, source, source + strip + 8f, width - 5f, strip)
+        }
+
+        fun file(width: Float): PlayerLayout {
+            val strips = width >= 540f
             val selected = strips && width >= 740f
             val source = if (selected) 122f else 0f
             return PlayerLayout(strips, selected, source, if (strips) source+124f else 5f,

@@ -24,6 +24,23 @@ class BrowserAddressTest {
         assertEquals("https://www.google.com/search?q=live+mixer", BrowserAddress.resolve("live mixer"))
     }
 
+    @Test fun serviceSuggestionsOpenTheirWebPlayerAndPreserveOrdinarySearch() {
+        assertEquals("https://open.spotify.com/", BrowserAddress.resolve("spotify"))
+        assertEquals("https://music.apple.com/", BrowserAddress.resolve("Apple Music"))
+        assertEquals(BrowserAddress.home, BrowserAddress.resolve("YOUTUBE"))
+        assertEquals("https://soundcloud.com/", BrowserAddress.resolve("SoundCloud"))
+        assertEquals("https://www.google.com/search?q=spotify+playlist", BrowserAddress.resolve("spotify playlist"))
+        assertEquals("https://example.com/", BrowserAddress.resolve("example.com/"))
+    }
+
+    @Test fun mixerEligibilityIsRestrictedToSupportedOrigins() {
+        org.junit.Assert.assertTrue(BrowserAddress.mixerPage("https://m.youtube.com/watch?v=123"))
+        org.junit.Assert.assertTrue(BrowserAddress.mixerPage("https://www.youtube.com:443/"))
+        assertFalse(BrowserAddress.mixerPage("https://open.spotify.com/"))
+        assertFalse(BrowserAddress.mixerPage("https://m.youtube.com:9999/"))
+        assertFalse(BrowserAddress.mixerPage("https://m.youtube.com.example.org/"))
+    }
+
     @Test
     fun keepsNavigationOnHttpsWithNoEmbeddedCredentials() {
         for (value in listOf("file:///etc/passwd", "javascript:alert(1)", "intent://example.com",
