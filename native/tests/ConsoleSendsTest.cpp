@@ -73,5 +73,28 @@ int main(){
         assert(std::abs(out[5].right - right) < .001f);
         assert(out[4].left == 0.f && out[4].right == 0.f);
     }
+    // A shorter pre-delay starts earlier; the diffuse tail remains stereo.
+    auto decayEnergy = [&](float decay, float damping) {
+        fx.prepare(48000);
+        const float setting[] = {20.f, 250.f, 31.f, 18.f, decay, .38f, .29f, 2.f};
+        fx.setParameters(setting, damping);
+        for (int i = 0; i < 16000; ++i) fx.process(in, targets, out);
+        in[4] = {.5f, 0.f};
+        fx.process(in, targets, out);
+        in[4] = {};
+        int start = -1;
+        float energy = 0;
+        float opposite = 0;
+        for (int i = 1; i < 34000; ++i) {
+            fx.process(in, targets, out);
+            if (start < 0 && std::abs(out[4].left) > .08f) start = i;
+            opposite = std::max(opposite, std::abs(out[4].right));
+            if (i > 12000) energy += out[4].left * out[4].left + out[4].right * out[4].right;
+        }
+        assert(start >= 959 && start <= 961 && opposite > .001f);
+        return energy;
+    };
+    assert(decayEnergy(.6f, .45f) > decayEnergy(.1f, .45f));
+    assert(decayEnergy(.6f, .1f) > decayEnergy(.6f, .95f));
     std::cout<<"Console AUX isolation, four stereo wet returns, adjustable delay, feedback and L/R/L ping-pong PASS\n";
 }

@@ -18,7 +18,14 @@ internal class MixerControlDispatch(size: Int) {
         private const val TONE_STRIDE = 8
         private const val PFL = TONE + (CHANNELS + 1) * TONE_STRIDE
         private const val TRUE_PEAK = PFL + 1
-        const val SIZE = TRUE_PEAK + 1
+        private const val LIVE_MUTE_MASK = TRUE_PEAK + 1
+        private const val LIVE_FX_MUTE = LIVE_MUTE_MASK + 1
+        private const val MONITOR_SOURCE = LIVE_FX_MUTE + 1
+        private const val MONITOR_ME = MONITOR_SOURCE + 1
+        private const val MONITOR_BAND = MONITOR_ME + 1
+        private const val AUX_EQ = MONITOR_BAND + 1
+        private const val REVERB_DAMPING = AUX_EQ + 12
+        const val SIZE = REVERB_DAMPING + 1
     }
     val owners = intArrayOf(100, 0, 100, 102)
     private val parameters = FloatArray(size)
@@ -56,7 +63,7 @@ internal class MixerControlDispatch(size: Int) {
 
     /** UI model is an editable projection. Rejected audio intent is restored
      * from native accepted values before persistence, not silently kept as UI truth. */
-    fun publish(state: MixerState, returning: Boolean, capturing: Boolean, monitoring: Boolean, mediaPlaying: Boolean, browserPlaying: Boolean): Boolean {
+    fun publish(state: MixerState, returning: Boolean, capturing: Boolean, monitoring: Boolean, mediaPlaying: Boolean, browserPlaying: Boolean, hardwareMonitor: Boolean): Boolean {
         state.channels.forEachIndexed { index, channel ->
             val i = index * STRIDE
             parameters[i] = Channel.inputs.indexOf(channel.input).coerceAtLeast(0).toFloat()
@@ -116,6 +123,13 @@ internal class MixerControlDispatch(size: Int) {
         state.fxShape.copyInto(parameters, FX_PARAMS + 4)
         parameters[PFL] = state.pflChannel.toFloat()
         parameters[TRUE_PEAK] = if (state.limiterTruePeak) 1f else 0f
+        parameters[LIVE_MUTE_MASK] = state.effectiveMuteMask().toFloat()
+        parameters[LIVE_FX_MUTE] = if (state.muteFx) 1f else 0f
+        parameters[MONITOR_SOURCE] = if (hardwareMonitor) (state.monitorMic + 1).toFloat() else 0f
+        parameters[MONITOR_ME] = state.monitorMe
+        parameters[MONITOR_BAND] = state.monitorBand
+        state.auxEq.copyInto(parameters, AUX_EQ)
+        parameters[REVERB_DAMPING] = state.reverbDamping
         val accepted = publish(parameters)
         if (!accepted && hasAccepted) restore(state)
         return accepted
@@ -169,6 +183,11 @@ internal class MixerControlDispatch(size: Int) {
         for (b in state.busMute.indices) state.busMute[b] = last[BUS_MUTES + b] > .5f
         last.copyInto(state.fxTime, 0, FX_PARAMS, FX_PARAMS + 4)
         last.copyInto(state.fxShape, 0, FX_PARAMS + 4, FX_PARAMS + 8)
+        state.muteFx = last[LIVE_FX_MUTE] > .5f
+        state.monitorMe = last[MONITOR_ME]
+        state.monitorBand = last[MONITOR_BAND]
+        last.copyInto(state.auxEq, 0, AUX_EQ, AUX_EQ + 12)
+        state.reverbDamping = last[REVERB_DAMPING]
     }
 
     private fun writeTone(channel: Channel, slot: Int) {

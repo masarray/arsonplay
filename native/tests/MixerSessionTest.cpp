@@ -70,6 +70,30 @@ int main(){
             assert(render[stereo] == render[dry + 2] && render[stereo + 1] == render[dry + 3] && render[wet] == 1.f);
         }
     }
+    in[MixerSession::sends] = 0.f;
+    in[MixerSession::sends + 1] = 0.f;
+    in[MixerSession::sends + 8] = 0.f;
+    in[MixerSession::sends + 4] = 0.f;
+    in[MixerSession::buses + 16] = 5.f;
+    assert(session.replace(in));
+    assert(controls.readChanged(render, seen));
+    const MixerSession::Change live[] = {
+        {MixerSession::monitorSource, 1.f}, {MixerSession::monitorMe, -6.f},
+        {MixerSession::monitorBand, -12.f}, {MixerSession::liveFxMute, 1.f}
+    };
+    assert(session.patch(live, 4));
+    assert(controls.readChanged(render, seen));
+    assert(render[2] == 1.f && render[MixerSession::dspStride+2] == 1.f);  // MAIN contribution remains dry.
+    assert(std::abs(render[MixerSession::renderSends] - .50119f) < .001f);
+    assert(std::abs(render[MixerSession::renderSends + 16] - .25119f) < .001f);
+    assert(render[MixerSession::renderSends + 2] == 1.f);
+    assert(render[MixerSession::renderBuses+4] == 0.f && render[MixerSession::renderBuses] == 1.f);
+    const MixerSession::Change group[] = {{MixerSession::liveMuteMask, 1.f}};
+    assert(session.patch(group, 1));
+    assert(controls.readChanged(render, seen));
+    assert(render[2] == 0.f && render[MixerSession::renderSends] == 0.f);
+    assert(session.accepted()[27] == 0.f && session.accepted()[MixerSession::busMutes + 4] == 0.f);
+
     std::array<arsonplay::StereoFrame, 8> buses{};
     buses[2] = {.31f, -.47f};
     const arsonplay::StereoFrame main{.6f, -.8f}, cue{-.19f, .23f};

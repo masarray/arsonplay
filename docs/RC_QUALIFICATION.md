@@ -6,6 +6,10 @@ Use the FIELD artifact from the Android workflow. Its application ID is `com.ars
 
 The Android workflow can sign exact `main` artifacts from a manual dispatch with `stable_rc_signing`. Configure repository secrets `ARSONPLAY_RC_KEYSTORE_B64`, `ARSONPLAY_RC_STORE_PASSWORD`, and `ARSONPLAY_RC_KEY_PASSWORD`. Set repository variables `ARSONPLAY_RC_KEY_ALIAS` and `ARSONPLAY_RC_CERT_SHA256` to the alias and verified SHA-256 fingerprint of the dedicated RC certificate. Keep the keystore and password outside Git. The job validates the certificate before artifact upload. Default FIELD debug artifacts use ephemeral signing. Install two versions signed by the pinned certificate and confirm the current mix and a saved snapshot survive the upgrade.
 
+## RC6 audio profiling
+
+In Smart I/O, start **Profile Audio** after the route becomes active. Run a 30-minute mix with the intended mic, media, FX and RTA in use. Stop profiling and use **Copy Diagnostics**. Record the actual input and output, output buffer, xrun delta and sampled callback p99. The route apply time includes worker and UI handoff and is distinct from audible dropout. Measure the dropout and round-trip latency externally by recording a wired or USB loopback. Repeat for each device, route, and USB reconnect. Assign an existing AUX mix to USB 3/4 for Monitor Mix and verify that changing Me/Band leaves MAIN 1/2 unchanged.
+
 ## Physical acceptance
 
 | Test | Pass evidence |

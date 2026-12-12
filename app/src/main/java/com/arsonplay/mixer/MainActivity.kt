@@ -43,6 +43,8 @@ internal object NativeAudio {
     external fun pushMedia(buffer: java.nio.ByteBuffer, offset: Int, frames: Int, rate: Int): Int
     external fun close()
     external fun tuneOutputBuffer()
+    external fun readAudioHealth(): LongArray
+    external fun profileAudio(enabled: Boolean)
     external fun apply(parameters: FloatArray): Boolean
     external fun applyChanges(changes: FloatArray, count: Int): Boolean
     external fun readAcceptedControls(parameters: FloatArray)
@@ -99,6 +101,9 @@ class MainActivity : Activity() {
     private var routeOpening = false
     private var routeFailures = 0
     private var pendingOutputChange = false
+    private var lastRouteApplyMs = -1L
+    private var profileAudio = false
+    internal val audioProfileEnabled get() = profileAudio
     private val deviceRefresh = Runnable {
         val reconsiderOutput = pendingOutputChange
         pendingOutputChange = false
@@ -310,6 +315,8 @@ class MainActivity : Activity() {
     override fun onStop() {
         foreground = false
         handler.removeCallbacks(outputHealth)
+        profileAudio = false
+        NativeAudio.profileAudio(false)
         handler.removeCallbacks(recovery)
         handler.removeCallbacks(deviceRefresh)
         pendingOutputChange = false
@@ -346,18 +353,43 @@ class MainActivity : Activity() {
         startActivityForResult(intent, if (export) 5 else 6)
     }
 
+    internal fun toggleAudioProfile() {
+        profileAudio = !profileAudio
+        NativeAudio.profileAudio(profileAudio)
+        console.refresh()
+    }
+
     internal fun copyDiagnostics() {
         val provider = androidx.webkit.WebViewCompat.getCurrentWebViewPackage(this)
-        val report = listOf(
+        val ticket = revision
+        val lines = listOf(
             "ArSonPlay ${packageManager.getPackageInfo(packageName, 0).versionName}",
             "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}",
             "WebView ${provider?.packageName.orEmpty()} ${provider?.versionName.orEmpty()} · mixer capability $webMixerAvailable",
             "Input: ${activeDeviceName(true)} · Output: ${activeDeviceName(false)} · $outputChannels ch · ${NativeAudio.renderRate()} Hz",
-            "Player: $webStatus · Output patch: ${state.outputPatch}"
-        ).joinToString("\n")
-        getSystemService(android.content.ClipboardManager::class.java)
-            .setPrimaryClip(android.content.ClipData.newPlainText("ArSonPlay diagnostics", report))
-        android.widget.Toast.makeText(this, "Diagnostics copied", android.widget.Toast.LENGTH_SHORT).show()
+            "Player: $webStatus · Output patch: ${state.outputPatch}",
+            "Last successful route apply: ${lastRouteApplyMs.takeIf { it >= 0 }?.let { "$it ms" } ?: "n/a"}"
+        )
+        worker.execute {
+            val health = NativeAudio.readAudioHealth()
+            handler.post {
+                if (!foreground) return@post
+                val extra = if (revision != ticket) listOf("Route changed during diagnostics; copy again for matching counters.")
+                else {
+                    fun show(value: Long) = if (value < 0L) "n/a" else value.toString()
+                    val p99 = when (health[8]) { -1L -> "n/a"; 105L -> "≥100%"; else -> "≤${health[8]}%" }
+                    listOf(
+                        "Output burst: ${show(health[0])} frames · buffer: ${show(health[1])} frames",
+                        "Output XRuns: ${show(health[2])} · observed increase on current stream: ${health[3]}",
+                        "Capture frames since engine start · ring overflow: ${health[4]} · stale skipped: ${health[5]} · missing in render: ${health[6]}",
+                        "Callback profile · ${health[7]} samples · p99 of buffer period: $p99 · over budget: ${health[9]}"
+                    )
+                }
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("ArSonPlay diagnostics", (lines + extra).joinToString("\n")))
+                android.widget.Toast.makeText(this, "Diagnostics copied", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     @Deprecated("Activity callback")
@@ -515,6 +547,7 @@ class MainActivity : Activity() {
         if (next == null) { appliedRoute = null; actualInputId = -1; actualOutputId = -1; outputChannels = 0; capturing = false; monitoring = false; returnSignal = false }
         applyState()
         val ticket = ++revision
+        val routeStarted = SystemClock.elapsedRealtime()
         if (next != null && !preserveOutput) audioStatus = "RECOVERING AUDIO"
         console.refresh()
         val effective = next?.let { if (retained != null) it.copy(output = retained, listenMic = it.listenMic && outputs.any { ep -> ep.id == retained && ep.kind.monitorSafe }) else it }
@@ -561,6 +594,7 @@ class MainActivity : Activity() {
             handler.post {
                 if (ticket == revision) {
                     routeOpening = false
+                    if (result == 0) lastRouteApplyMs = SystemClock.elapsedRealtime() - routeStarted
                     actualInputId = actualInput
                     actualOutputId = actualOutput
                     outputChannels = channelCount
@@ -1075,7 +1109,8 @@ class MainActivity : Activity() {
         // Request WebView mute before admitting the active return graph.
         // Restore direct playback after native route publication on loss.
         if (!browserAudio) syncBrowserAudio()
-        val accepted = controlDispatch.publish(state, returnSignal, capturing, monitoring, mediaPlaying, browserPlaying)
+        val accepted = controlDispatch.publish(state, returnSignal, capturing, monitoring, mediaPlaying, browserPlaying,
+            hardwareMonitor = outputChannels == 4 && state.outputPatch in firstSplitAux until splitPfl)
         if (webPcmActive && ((!mediaOutput && !routeOpening) || !accepted)) {
             handler.removeCallbacks(webPcmTimeout)
             handler.post(webPcmTimeout)

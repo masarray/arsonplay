@@ -14,6 +14,99 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ChannelEditQualificationTest {
+    @Test fun recallsSceneWithoutOverwritingSafeChannelPatchOrNavigation() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        instrument.runOnMainSync {
+            val base = instrument.targetContext
+            val context = object : android.content.ContextWrapper(base) {
+                override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences =
+                    base.getSharedPreferences("scene-qualification", mode)
+            }
+            val prefs = context.getSharedPreferences("scene-qualification", 0)
+            prefs.edit().clear().commit()
+            val state = MixerState(context)
+            state.channels[0].level = -18f
+            state.channels[1].level = -21f
+            state.outputPatch = 5
+            state.saveSnapshot(1, "Soundcheck")
+            state.outputPatch = 0
+            state.channels[0].level = -6f
+            state.channels[1].level = -4f
+            state.selected = 1
+            state.safeChannels.add(state.channels[0].id)
+            state.recallSnapshot(1)
+            assertEquals(-6f, state.channels[0].level, 0f)
+            assertEquals(-21f, state.channels[1].level, 0f)
+            assertEquals(0, state.outputPatch)
+            assertEquals(1, state.selected)
+            assertEquals(1, state.activeScene)
+            assertEquals("Soundcheck", state.sceneName(1))
+            val saved = state.exportSession()
+            assertTrue(state.importSession(saved))
+            assertTrue(state.channels[0].id in state.safeChannels)
+            assertTrue(state.protectOutput)
+            state.protectOutput = false
+            state.recallSnapshot(1)
+            assertEquals(5, state.outputPatch)
+        }
+    }
+
+    @Test fun twoFadersContinueIndependentlyWhenFirstFingerLifts() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val activity = instrument.startActivitySync(
+            Intent(instrument.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ) as MainActivity
+        try {
+            instrument.runOnMainSync {
+                val state = MixerState(activity)
+                state.page = Page.MIX
+                state.bank = 0
+                state.viewGroup = -1
+                val view = MixerView(activity, state)
+                try {
+                    view.layout(0, 0, 873, 393)
+                    view.draw(Canvas(Bitmap.createBitmap(873, 393, Bitmap.Config.ARGB_8888)))
+                    val down = SystemClock.uptimeMillis()
+                    fun send(action: Int, vararg points: Triple<Int, Float, Float>) {
+                        val props = points.map { (id, _, _) -> MotionEvent.PointerProperties().apply {
+                            this.id = id
+                            toolType = MotionEvent.TOOL_TYPE_FINGER
+                        } }.toTypedArray()
+                        val coords = points.map { (_, x, y) -> MotionEvent.PointerCoords().apply {
+                            this.x = x
+                            this.y = y
+                            pressure = 1f
+                            size = .1f
+                        } }.toTypedArray()
+                        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, points.size,
+                            props, coords, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+                        view.onTouchEvent(event)
+                        event.recycle()
+                    }
+                    send(MotionEvent.ACTION_DOWN, Triple(0, 92f, 144f))
+                    send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                        Triple(0, 92f, 144f), Triple(1, 218f, 160f))
+                    val first = state.channels[0].level
+                    val second = state.channels[1].level
+                    send(MotionEvent.ACTION_MOVE, Triple(0, 92f, 240f), Triple(1, 218f, 265f))
+                    assertTrue(state.channels[0].level < first)
+                    assertTrue(state.channels[1].level < second)
+                    send(MotionEvent.ACTION_POINTER_UP, Triple(0, 92f, 240f), Triple(1, 218f, 265f))
+                    val released = state.channels[0].level
+                    val held = state.channels[1].level
+                    send(MotionEvent.ACTION_MOVE, Triple(1, 218f, 290f))
+                    send(MotionEvent.ACTION_UP, Triple(1, 218f, 290f))
+                    assertEquals(released, state.channels[0].level, 0f)
+                    assertTrue(state.channels[1].level < held)
+                } finally {
+                    view.dispose()
+                }
+            }
+        } finally {
+            instrument.runOnMainSync { activity.finish() }
+        }
+    }
+
     @Test fun opensChannelProcessingFromBothGraphs() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext

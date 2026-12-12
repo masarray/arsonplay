@@ -183,7 +183,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         h.rounded(c, touchBounds.left, touchBounds.top, touchBounds.right, touchBounds.bottom, 2f, 0xff36474f.toInt())
         h.rounded(c, touchBounds.left + .8f, touchBounds.top + .8f, touchBounds.right - .8f,
             touchBounds.bottom - .8f, 1.6f, 0xff111a1e.toInt())
-        h.text(c, if (eq) (if (state.channel.rta && live && spectrumReady) "RTA PRE · LIVE" else "PEQ · RESPONSE")
+        h.text(c, if (eq) (if (state.channel.rta && live && spectrumReady) (if (state.editingMain) "RTA POST · LIVE" else "RTA PRE · LIVE") else "PEQ · RESPONSE")
             else "OUT dBFS", if (eq) 36f else 10f, 57f, 7.6f, DIM, Paint.Align.LEFT)
         c.save()
         c.clipRect(plot.left - .5f, plot.top - .5f, plot.right + .5f, plot.bottom + .5f)
