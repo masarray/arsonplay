@@ -412,7 +412,10 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             val db = reduction[(reductionWrite+i)%reduction.size]
             point(telemetry,i,toX(i.toFloat()/reduction.lastIndex),plot.top+min(58f,plot.height()*.21f)*db/24f)
         }
-        stroke(c,telemetry,0xffd28b60.toInt(),1f)
+        val end = plot.top + min(58f, plot.height() * .21f)
+        closeArea(secondary, telemetry, plot.left, plot.right, end)
+        hardware.graphFill(c, secondary, plot.top, end, Tone.COPPER.color)
+        hardware.graphStroke(c, telemetry, Tone.COPPER.color, 1f)
     }
 
     private fun closeArea(target: Path, curve: Path, left: Float, right: Float, baseline: Float) {
