@@ -10,6 +10,12 @@ The Android workflow can sign exact `main` artifacts from a manual dispatch with
 
 In Smart I/O, start **Profile Audio** after the route becomes active. Run a 30-minute mix with the intended mic, media, FX and RTA in use. Stop profiling and use **Copy Diagnostics**. Record the actual input and output, output buffer, xrun delta and sampled callback p99. The route apply time includes worker and UI handoff and is distinct from audible dropout. Measure the dropout and round-trip latency externally by recording a wired or USB loopback. Repeat for each device, route, and USB reconnect. Assign an existing AUX mix to USB 3/4 for Monitor Mix and verify that changing Me/Band leaves MAIN 1/2 unchanged.
 
+## Offline Browser audio check
+
+Open **Player → Browser menu → Browser audio check**. Use the **Browser PCM → mixer** audio source and start with a low listening level. Press **Play stereo test** and watch Browser and MAIN meters as the bundled signal cycles left, right, then stereo. Lower the Browser fader, restore it, and mute MAIN. On the MAIN output patch, each control must silence the tone. Verify that a failed or unsupported Browser source stays silent and that the mic or local file remains independently usable. Use **Smart I/O → Copy Diagnostics** to capture the active route and Browser status without including site URLs. Stop the test or press Browser Back to return to the previous page.
+
+This checks the installed WebView version and actual mixer route without network, account, or microphone permission. Qualify public streaming pages separately.
+
 ## Physical acceptance
 
 | Test | Pass evidence |

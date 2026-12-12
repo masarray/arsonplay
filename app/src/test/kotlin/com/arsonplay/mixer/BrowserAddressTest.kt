@@ -33,6 +33,13 @@ class BrowserAddressTest {
         assertEquals("https://example.com/", BrowserAddress.resolve("example.com/"))
     }
 
+    @Test fun mixerCheckOriginIsScopedToTheBundledPage() {
+        org.junit.Assert.assertTrue(BrowserAddress.mixerPage(BrowserAddress.checkUrl))
+        assertFalse(BrowserAddress.mixerPage(BrowserAddress.checkOrigin + "/other.html"))
+        assertFalse(BrowserAddress.isDirectAudio(BrowserAddress.checkOrigin + "/tone.wav"))
+        assertFalse(BrowserAddress.mixerPage("https://arsonplay-check.invalid.example.org/check.html"))
+    }
+
     @Test fun mixerEligibilityIsRestrictedToSupportedOrigins() {
         org.junit.Assert.assertTrue(BrowserAddress.mixerPage("https://m.youtube.com/watch?v=123"))
         org.junit.Assert.assertTrue(BrowserAddress.mixerPage("https://www.youtube.com:443/"))

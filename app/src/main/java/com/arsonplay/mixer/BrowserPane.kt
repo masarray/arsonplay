@@ -274,7 +274,7 @@ internal class BrowserPane(
             pcmBridge.install(this)
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                    pcmBridge.intercept(request.url)
+                    pcmBridge.intercept(request.url) ?: interceptMixerCheck(request)
 
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     if (!request.isForMainFrame) return false
@@ -356,6 +356,22 @@ internal class BrowserPane(
         }
         updateBack(view)
         return view
+    }
+
+    fun openMixerCheck() = navigate(BrowserAddress.checkUrl)
+
+    private fun interceptMixerCheck(request: WebResourceRequest): WebResourceResponse? {
+        val url = request.url
+        if (!BrowserAddress.checkHost.equals(url.host, ignoreCase = true)) return null
+        // Only bundled resources are served on this origin, with no network fallback.
+        if (request.method == "GET" && url.scheme == "https" && url.port in listOf(-1, 443)) {
+            when (url.encodedPath) {
+                "/check.html" -> return WebResourceResponse("text/html", "UTF-8", context.assets.open("browser-check.html"))
+                "/check.js" -> return WebResourceResponse("application/javascript", "UTF-8", context.assets.open("browser-check.js"))
+            }
+        }
+        return WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(),
+            java.io.ByteArrayInputStream(byteArrayOf()))
     }
 
     fun chooseTextSize() {

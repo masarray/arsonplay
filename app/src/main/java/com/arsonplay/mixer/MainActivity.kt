@@ -1075,6 +1075,8 @@ class MainActivity : Activity() {
         console.refresh()
     }
 
+    internal fun openBrowserAudioCheck() { browser?.openMixerCheck() }
+
     internal fun showRecentVideos() { browser?.showRecentVideos() }
 
     internal fun chooseBrowserTextSize() { browser?.chooseTextSize() }
