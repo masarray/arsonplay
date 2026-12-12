@@ -223,6 +223,13 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private val delayTempo = DelayTempo()
+    private var fxEditorBack = Page.FX
+
+    private fun openFxEditor(bus: Int, from: Page) {
+        state.fxBus = bus
+        fxEditorBack = from
+        show(Page.FX_EDIT)
+    }
 
     private fun show(page: Page) {
         delayTempo.reset()
@@ -240,7 +247,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
 
     fun back() = show(when (state.page) {
         Page.CHANNEL_AUX, Page.CHANNEL_FX -> Page.EDIT
-        Page.FX_EDIT -> Page.FX
+        Page.FX_EDIT -> fxEditorBack
         Page.AUX_EQ -> Page.AUX
         in graphPages -> parentPage
         else -> Page.MIX
@@ -463,7 +470,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 if (aux) Tone.TEAL else Tone.PURPLE, keys = false, width = stripWidth,
                 muteLit = state.busMute[busIndex] || !aux && state.muteFx, muteAction = { toggleBusMute(busIndex) },
                 set = { v -> levels[bus] = v; state.changed(); invalidate() }) {
-                if (aux) show(Page.AUX_EQ) else show(Page.FX_EDIT)
+                if (aux) show(Page.AUX_EQ) else openFxEditor(bus, Page.FX)
             }
             val width = min(106f, sendWidth() - 12f)
             val kx = deckWidth + (sendWidth() - width) * .5f
@@ -477,7 +484,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             val pre = (if (aux) state.auxPre else state.fxPre)[bus]
             key(c, if (pre) "PRE FADER" else "POST FADER", kx, 271f, width, 42f, style = "wide") { sendPosition(aux, bus) }
             key(c, if (aux) "SEND EDIT" else "FX EDIT", kx, 326f, width, 42f, style = "wide") {
-                show(if (aux) Page.CHANNEL_AUX else Page.FX_EDIT)
+                if (aux) show(Page.CHANNEL_AUX) else openFxEditor(bus, Page.FX)
             }
         } else {
             strip(c, x, state.main, state.main.level, meters.last(), false, width = stripWidth, set = { v ->
@@ -531,8 +538,16 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         for (bus in names.indices) {
             val y = 62f + 70f * bus
             val sendIndex = bus + offset
-            art.text(c, names[bus], left, y + 17f, if (canvasWidth < 500f) 7.5f else 11f, INK, Paint.Align.LEFT)
-            art.text(c, if (pre[bus]) "PRE" else "POST", left, y + 34f, 8f, LABEL, Paint.Align.LEFT)
+            if (aux) {
+                art.text(c, names[bus], left, y + 17f, if (canvasWidth < 500f) 8f else 11f, INK, Paint.Align.LEFT)
+                art.text(c, if (pre[bus]) "PRE" else "POST", left, y + 34f, 8f, LABEL, Paint.Align.LEFT)
+            } else {
+                val button = sliderX - left - 4f
+                key(c, fxShortNames[bus], left, y + 2f, button, 42f, style = "wide") {
+                    openFxEditor(bus, Page.CHANNEL_FX)
+                }
+                art.text(c, if (pre[bus]) "PRE" else "POST", left + button * .5f, y + 56f, 8f, LABEL)
+            }
             horizontal(c, "SEND", sliderX, y, sliderWidth, 1f - FaderLaw.position(levels[bus], false),
                 0f, 1f, formatDb(levels[bus], false)) { position ->
                 levels[bus] = FaderLaw.value(1f - position, false)
@@ -554,18 +569,35 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val bus = state.fxBus
         val index = bus + 4
         val pong = bus == PONG_BUS
-        editorHeader(c, if (pong) "FX 2 / STEREO PING PONG" else fxNames[bus], "FX RETURN")
+        val layout = FxPhoneLayout.resolve(canvasWidth)
+        val left = layout.left
+        val width = layout.width
+        editorHeader(c, "FX EDIT / ${if (pong) "PING PONG" else fxShortNames[bus]}", "GLOBAL PARAMETERS")
         strip(c, 0f, state.main, state.fxBuses[bus], sendMeters[index], false, "FX ${bus + 1}", "FX RETURN",
-            Tone.PURPLE, keys = false, muteLit = state.busMute[index], muteAction = { toggleBusMute(index) },
-            set = { v -> state.fxBuses[bus] = v; state.changed(); invalidate() }) { show(Page.FX) }
-        val left = 133f
-        val width = canvasWidth - left - 20f
-        if (pong) drawPongTempo(c, left, width)
-        horizontal(c, if (bus == 0) "PRE-DELAY" else "TIME", left, if (pong) 130f else 90f, width, state.fxTime[bus], fxTimeMin[bus], fxTimeMax[bus],
+            Tone.PURPLE, keys = false, width = layout.returnWidth, muteLit = state.busMute[index] || state.muteFx,
+            muteAction = { toggleBusMute(index) },
+            set = { v -> state.fxBuses[bus] = v; state.changed(); invalidate() }) { back() }
+        for (i in fxShortNames.indices) {
+            key(c, fxShortNames[i], left + i * (layout.tabWidth + 4f), 50f, layout.tabWidth, 40f,
+                i == bus, "wide") {
+                state.fxBus = i
+                delayTempo.reset()
+                state.changed(false)
+                refresh()
+            }
+        }
+
+        art.rounded(c, left, 96f, layout.right, 338f, 4f, 0xff151e23.toInt())
+        if (pong) drawPongTempo(c, left + 6f, width - 12f)
+        else if (canvasWidth < 510f) art.text(c, "GLOBAL PARAMETERS", left + 12f, 113f, 9f, LABEL, Paint.Align.LEFT)
+        val columns = if (bus == 0) 3 else 2
+        val columnWidth = if (columns == 3) layout.parameterWidth else (width - 6f) / columns
+        val controlsTop = if (pong) 151f else 130f
+        fxParameter(c, if (bus == 0) "PRE-DELAY" else if (bus == 3) "BASE TIME" else "TIME", left,
+            columnWidth, controlsTop, state.fxTime[bus], fxTimeMin[bus], fxTimeMax[bus],
             "${state.fxTime[bus].roundToInt()} ms") {
             if (pong) delayTempo.reset()
             state.fxTime[bus] = it
-            state.changed()
         }
         val shape = state.fxShape[bus]
         val shapeLabel = when (bus) { 0 -> "DECAY"; 3 -> "DEPTH"; else -> "FEEDBACK" }
@@ -574,34 +606,70 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             3 -> String.format(java.util.Locale.US, "%.1f ms", shape)
             else -> "${(shape * 100f).roundToInt()}%"
         }
-        horizontal(c, shapeLabel, left, if (pong) 200f else 168f, width, shape, 0f, fxShapeMax[bus], shapeText) {
-            state.fxShape[bus] = it; state.changed()
+        fxParameter(c, shapeLabel, left + columnWidth + 6f, columnWidth, controlsTop,
+            shape, 0f, fxShapeMax[bus], shapeText) { state.fxShape[bus] = it }
+        if (bus == 0) {
+            fxParameter(c, "DAMPING", left + 2f * (columnWidth + 6f), columnWidth, controlsTop,
+                state.reverbDamping, 0f, 1f, "${(state.reverbDamping * 100f).roundToInt()}%") { state.reverbDamping = it }
         }
-        if (bus == 0) horizontal(c, "DAMPING", left, 230f, width, state.reverbDamping, 0f, 1f,
-            "${(state.reverbDamping * 100f).roundToInt()}%") { state.reverbDamping = it; state.changed() }
-        key(c, "RESET", left, if (bus == 0) 296f else if (pong) 276f else 251f, min(width, 106f), 43f, style = "wide") {
-            if (pong) {
-                delayTempo.reset()
-                state.pongDivision = DelayDivision.EIGHTH
-            }
-            if (bus == 0) state.reverbDamping = .55f
-            state.fxTime[bus] = fxTimeDefault[bus]
-            state.fxShape[bus] = fxShapeDefault[bus]
+        val buttonWidth = min(108f, (width - 8f) / 2f)
+        key(c, "PRESETS", left, 346f, buttonWidth, 43f, style = "wide") { chooseFxPreset(bus) }
+        key(c, "RESET", layout.right - buttonWidth, 346f, buttonWidth, 43f, style = "wide") { applyFxPreset(bus, null) }
+    }
+
+    private fun fxParameter(c: Canvas, label: String, left: Float, width: Float, top: Float,
+        value: Float, low: Float, high: Float, display: String, set: (Float) -> Unit) {
+        val center = left + width / 2
+        art.text(c, label, center, top + 9f, 10f, LABEL)
+        art.text(c, display, center, top + 27f, 14f, CYAN, weight = 600)
+        val start = top + 49f
+        val end = 319f
+        art.rounded(c, center - 3f, start - 7f, center + 3f, end + 7f, 3f, android.graphics.Color.BLACK)
+        for (i in 0..4) {
+            val y = start + (end - start) * i / 4f
+            art.line(c, center + 9f, y, center + 15f, y, 0xff485258.toInt())
+        }
+        val y = end - (end - start) * ((value - low) / (high - low)).coerceIn(0f, 1f)
+        art.image(c, "dsp-thumbs/teal_cyan.png", center - 15f, y - 9f, 30f, 18f)
+        drag(left + 3f, start - 10f, width - 6f, end - start + 20f, fader = true) { _, py ->
+            set(low + ((end - py) / (end - start)).coerceIn(0f, 1f) * (high - low))
             state.changed()
             invalidate()
         }
     }
 
+    private data class FxPreset(val name: String, val time: Float, val shape: Float, val damping: Float = .55f,
+        val division: DelayDivision = DelayDivision.EIGHTH)
+
+    private fun chooseFxPreset(bus: Int) {
+        val presets = fxPresets[bus]
+        AlertDialog.Builder(host).setTitle("${fxShortNames[bus]} presets")
+            .setItems(presets.map { it.name }.toTypedArray()) { _, i -> applyFxPreset(bus, presets[i]) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun applyFxPreset(bus: Int, preset: FxPreset?) {
+        if (bus == PONG_BUS) {
+            delayTempo.reset()
+            state.pongDivision = preset?.division ?: DelayDivision.EIGHTH
+        }
+        if (bus == 0) state.reverbDamping = preset?.damping ?: .55f
+        state.fxTime[bus] = preset?.time ?: fxTimeDefault[bus]
+        state.fxShape[bus] = preset?.shape ?: fxShapeDefault[bus]
+        state.changed()
+        refresh()
+    }
+
     private fun drawPongTempo(c: Canvas, x: Float, width: Float) {
         val button = min(106f, (width - 16f) / 3f)
         val bpm = (60000f / state.pongDivision.beatMs(state.fxTime[PONG_BUS])).roundToInt()
-        key(c, "TAP", x, 62f, button, 42f, style = "wide") {
+        key(c, "TAP", x, 106f, button, 39f, style = "wide") {
             delayTempo.tap(SystemClock.uptimeMillis())?.let(::setPongBeat)
         }
-        key(c, if (bpm in 40..240) "$bpm BPM" else "SET BPM", x + button + 8f, 62f, button, 42f, style = "wide") {
+        key(c, if (bpm in 40..240) "$bpm BPM" else "SET BPM", x + button + 8f, 106f, button, 39f, style = "wide") {
             editPongTempo(bpm)
         }
-        key(c, "DIV ${state.pongDivision.label}", x + 2f * (button + 8f), 62f, button, 42f, style = "wide") {
+        key(c, "DIV ${state.pongDivision.label}", x + 2f * (button + 8f), 106f, button, 39f, style = "wide") {
             val choices = DelayDivision.entries
             AlertDialog.Builder(host).setTitle("Delay subdivision")
                 .setSingleChoiceItems(choices.map { it.label }.toTypedArray(), state.pongDivision.ordinal) { dialog, index ->
@@ -1165,7 +1233,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             c.save()
             c.translate(x, 93f)
             c.scale(laneScale, 1f)
-            art.rounded(c, -11f, -15f, 11f, 269f, 3f, 0xff294550.toInt())
+            art.rounded(c, -11f, -15f, 11f, 269f, 3f, android.graphics.Color.BLACK)
             art.rounded(c, -10.2f, -14.2f, 10.2f, 268.2f, 2.7f, 0xff0b1217.toInt())
             if (i < 22) {
                 meter.lane(c, art, -8f, 0f, 262f, 0)
@@ -1576,6 +1644,14 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val meterPages = deckPages + setOf(Page.METERS, Page.EDIT, Page.PLAYER, Page.CHANNEL_AUX, Page.CHANNEL_FX, Page.FX_EDIT)
         val auxNames = arrayOf("AUX 1", "AUX 2", "AUX 3", "AUX 4")
         val fxNames = arrayOf("FX 1 REVERB", "FX 2 DELAY", "FX 3 ROOM", "FX 4 CHORUS")
+        val fxShortNames = arrayOf("REVERB", "DELAY", "ROOM", "CHORUS")
+        val fxPresets = listOf(
+            listOf(FxPreset("Vocal plate", 32f, .36f, .58f), FxPreset("Warm hall", 55f, .61f, .75f)),
+            listOf(FxPreset("Vocal slap", 112f, .12f, division = DelayDivision.SIXTEENTH),
+                FxPreset("Stereo dotted echo", 375f, .40f, division = DelayDivision.DOTTED_EIGHTH)),
+            listOf(FxPreset("Tight room", 19f, .19f), FxPreset("Wide room", 48f, .36f)),
+            listOf(FxPreset("Light chorus", 15f, .9f), FxPreset("Deep chorus", 24f, 4.2f))
+        )
         val vocalPreset = floatArrayOf(-2f, 2f, 1f)
         val meterLabels = (1..12).map(Int::toString) + listOf("MEDIA", "WEB", "15", "16") + listOf("FX1", "FX2", "FX3", "FX4", "A1", "A2", "L", "R")
     }
