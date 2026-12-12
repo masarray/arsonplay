@@ -60,7 +60,8 @@ internal class Hardware(context: Context) {
         val half = width * .5f
         rounded(c, x - half, y - 13f, x + half, y + 13f, 3f, Color.BLACK)
         rounded(c, x - half + 1f, y - 12f, x + half - 1f, y + 12f, 2f, 0xff0a151a.toInt())
-        text(c, value, x, y, 13f, CYAN, weight = 600)
+        text(c, value, x - 4f, y, if (width < 62f) 11f else 13f, CYAN, weight = 600)
+        text(c, "⌄", x + half - 8f, y, 9f, DIM)
     }
 
     fun fxKnob(c: Canvas, x: Float, y: Float, radius: Float, amount: Float, accent: Int) {

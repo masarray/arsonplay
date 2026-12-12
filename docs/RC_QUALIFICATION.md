@@ -16,6 +16,10 @@ Open **Player → Browser menu → Browser audio check**. Use the **Browser PCM 
 
 This checks the installed WebView version and actual mixer route without network, account, or microphone permission. Qualify public streaming pages separately.
 
+## FX parameter entry
+
+Open **FX → FX EDIT**, then tap a value below a knob. Enter 2.00 s for Reverb Decay and 38% for Delay Feedback (type the number only). Verify the knob, readout, and audible effect reflect the edit. Attempt an out-of-range value, then cancel. The current effect setting should remain as it was. Save a session, relaunch, and confirm that the edited values return.
+
 ## Physical acceptance
 
 | Test | Pass evidence |
