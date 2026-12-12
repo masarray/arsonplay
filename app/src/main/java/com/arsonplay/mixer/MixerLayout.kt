@@ -41,3 +41,18 @@ internal data class PlayerLayout(val strips: Boolean, val selected: Boolean, val
 }
 
 internal data class BrowserBounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
+
+
+// Keep the return strip within reach while all four processors remain visible.
+internal data class FxPhoneLayout(val returnWidth: Float, val left: Float, val right: Float) {
+    val width get() = right - left
+    val tabWidth get() = (width - 12f) / 4f
+    val parameterWidth get() = (width - 12f) / 3f
+
+    companion object {
+        fun resolve(width: Float): FxPhoneLayout {
+            val strip = (width * .25f).coerceIn(88f, 116f)
+            return FxPhoneLayout(strip, strip + 8f, width - 8f)
+        }
+    }
+}

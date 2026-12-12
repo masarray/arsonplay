@@ -170,6 +170,24 @@ class ChannelEditQualificationTest {
                     tap(833f, 88f)
                     assertTrue(channel.sendMute[4])
                     assertTrue(!channel.mute)
+                    val sendLevel = channel.fx[0]
+                    tap(164f, 88f)
+                    assertEquals(Page.FX_EDIT, state.page)
+                    assertEquals(0, state.fxBus)
+                    val fxLayout = FxPhoneLayout.resolve(873f)
+                    val reverbTime = state.fxTime[0]
+                    tap(fxLayout.left + fxLayout.parameterWidth / 2f, 195f)
+                    assertTrue(state.fxTime[0] != reverbTime)
+                    assertEquals(sendLevel, channel.fx[0], 0f)
+                    assertTrue(channel.sendMute[4])
+                    tap(fxLayout.left + (fxLayout.tabWidth + 4f) * 1.5f, 70f)
+                    assertEquals(PONG_BUS, state.fxBus)
+                    context.openFileOutput("fx-edit.png", 0).use {
+                        assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                    tap(837f, 22f)
+                    assertEquals(Page.CHANNEL_FX, state.page)
+                    assertEquals(channel.id, state.channel.id)
                     tap(837f, 22f)
                     assertEquals(Page.EDIT, state.page)
                     tap(360f, 380f)

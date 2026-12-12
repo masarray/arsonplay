@@ -189,9 +189,9 @@ internal class StereoMeter {
     private fun cells(value: Float) = ((value.roundToInt() + 60).coerceIn(0, 60) * 20 + 30) / 60
 
     fun housing(c: Canvas, h: Hardware, x: Float, y: Float) {
-        h.rounded(c, x, y, x + 59.387f, y + 263, 4.24f, 0xff252a2d.toInt())
+        h.rounded(c, x, y, x + 59.387f, y + 263, 4.24f, Color.BLACK)
         h.rounded(c, x + .8f, y + .8f, x + 58.58f, y + 262.2f, 3.5f, 0xff0a1013.toInt())
-        h.rounded(c, x + 1f, y + 1f, x + 32f, y + 262f, 3.5f, 0xff26343b.toInt())
+        h.rounded(c, x + 1f, y + 1f, x + 32f, y + 262f, 3.5f, Color.BLACK)
         h.rounded(c, x + 1.8f, y + 1.8f, x + 31.2f, y + 261.2f, 3.2f, 0xff091116.toInt())
         lane(c, h, x + 7.6f, y + 15.9f, 235f, 0)
         lane(c, h, x + 18.6f, y + 15.9f, 235f, 1)
