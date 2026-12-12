@@ -144,6 +144,7 @@ internal class MixerState(context: Context) {
     val fxPre = BooleanArray(4)
     val busMute = BooleanArray(8)
     val fxTime = fxTimeDefault.copyOf()
+    var pongDivision = DelayDivision.EIGHTH
     val fxShape = fxShapeDefault.copyOf()
     var page = Page.MIX
     var bank = 0
@@ -242,6 +243,7 @@ internal class MixerState(context: Context) {
         .put("limiterTruePeak", limiterTruePeak).put("limiterCeiling", limiterCeiling).put("limiterRelease", limiterRelease)
         .put("auxBuses", JSONArray(auxBuses.toList())).put("fxBuses", JSONArray(fxBuses.toList()))
         .put("busMute", JSONArray(busMute.toList()))
+        .put("pongDivision", pongDivision.name)
         .put("fxTime", JSONArray(fxTime.toList())).put("fxShape", JSONArray(fxShape.toList()))
         .put("auxPre", JSONArray(auxPre.toList())).put("fxPre", JSONArray(fxPre.toList()))
 
@@ -280,6 +282,7 @@ internal class MixerState(context: Context) {
         }
         data.read("auxBuses", auxBuses, -60f, 10f, 0f)
         data.read("fxBuses", fxBuses, -60f, 10f, 0f)
+        pongDivision = DelayDivision.entries.find { it.name == data.optString("pongDivision") } ?: DelayDivision.EIGHTH
         busMute.indices.forEach { busMute[it] = data.optJSONArray("busMute")?.optBoolean(it) ?: false }
         for (i in 0..3) {
             fxTime[i] = data.optJSONArray("fxTime")?.number(i, fxTimeDefault[i], fxTimeMin[i], fxTimeMax[i]) ?: fxTimeDefault[i]
@@ -302,7 +305,7 @@ private fun JSONObject.read(key: String, target: FloatArray, min: Float, max: Fl
 
 internal val fxTimeDefault = floatArrayOf(71f, 250f, 31f, 18f)
 internal val fxTimeMin = floatArrayOf(40f, 40f, 12f, 8f)
-internal val fxTimeMax = floatArrayOf(145f, 650f, 80f, 30f)
+internal val fxTimeMax = floatArrayOf(145f, PONG_MAX_MS, 80f, 30f)
 internal val fxShapeDefault = floatArrayOf(.55f, .38f, .29f, 2f)
 internal val fxShapeMax = floatArrayOf(.72f, .72f, .65f, 6f)
 

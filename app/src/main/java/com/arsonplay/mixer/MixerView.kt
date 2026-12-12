@@ -215,7 +215,10 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         postInvalidateOnAnimation()
     }
 
+    private val delayTempo = DelayTempo()
+
     private fun show(page: Page) {
+        delayTempo.reset()
         if (page in graphPages) parentPage = Page.EDIT
         if (page !in setOf(Page.EDIT, Page.EQ, Page.COMP, Page.LIMITER)) state.editingMain = false
         showEqControls = false
@@ -509,25 +512,86 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private fun drawFxEdit(c: Canvas) {
         val bus = state.fxBus
         val index = bus + 4
-        editorHeader(c, fxNames[bus], "FX RETURN")
+        val pong = bus == PONG_BUS
+        editorHeader(c, if (pong) "FX 2 / STEREO PING PONG" else fxNames[bus], "FX RETURN")
         strip(c, 0f, state.main, state.fxBuses[bus], sendMeters[index], false, "FX ${bus + 1}", "FX RETURN",
             Tone.PURPLE, keys = false, muteLit = state.busMute[index], muteAction = { toggleBusMute(index) },
             set = { v -> state.fxBuses[bus] = v; state.changed(); invalidate() }) { show(Page.FX) }
         val left = 133f
         val width = canvasWidth - left - 20f
-        horizontal(c, "TIME", left, 90f, width, state.fxTime[bus], fxTimeMin[bus], fxTimeMax[bus],
-            "${state.fxTime[bus].roundToInt()} ms") { state.fxTime[bus] = it; state.changed() }
+        if (pong) drawPongTempo(c, left, width)
+        horizontal(c, "TIME", left, if (pong) 130f else 90f, width, state.fxTime[bus], fxTimeMin[bus], fxTimeMax[bus],
+            "${state.fxTime[bus].roundToInt()} ms") {
+            if (pong) delayTempo.reset()
+            state.fxTime[bus] = it
+            state.changed()
+        }
         val shape = state.fxShape[bus]
-        horizontal(c, if (bus == 3) "DEPTH" else "FEEDBACK", left, 168f, width, shape, 0f, fxShapeMax[bus],
+        horizontal(c, if (bus == 3) "DEPTH" else "FEEDBACK", left, if (pong) 200f else 168f, width, shape, 0f, fxShapeMax[bus],
             if (bus == 3) String.format(java.util.Locale.US, "%.1f ms", shape) else "${(shape * 100f).roundToInt()}%") {
             state.fxShape[bus] = it; state.changed()
         }
-        key(c, "RESET", left, 251f, min(width, 106f), 43f, style = "wide") {
+        key(c, "RESET", left, if (pong) 276f else 251f, min(width, 106f), 43f, style = "wide") {
+            if (pong) {
+                delayTempo.reset()
+                state.pongDivision = DelayDivision.EIGHTH
+            }
             state.fxTime[bus] = fxTimeDefault[bus]
             state.fxShape[bus] = fxShapeDefault[bus]
             state.changed()
             invalidate()
         }
+    }
+
+    private fun drawPongTempo(c: Canvas, x: Float, width: Float) {
+        val button = min(106f, (width - 16f) / 3f)
+        val bpm = (60000f / state.pongDivision.beatMs(state.fxTime[PONG_BUS])).roundToInt()
+        key(c, "TAP", x, 62f, button, 42f, style = "wide") {
+            delayTempo.tap(SystemClock.uptimeMillis())?.let(::setPongBeat)
+        }
+        key(c, if (bpm in 40..240) "$bpm BPM" else "SET BPM", x + button + 8f, 62f, button, 42f, style = "wide") {
+            editPongTempo(bpm)
+        }
+        key(c, "DIV ${state.pongDivision.label}", x + 2f * (button + 8f), 62f, button, 42f, style = "wide") {
+            val choices = DelayDivision.entries
+            AlertDialog.Builder(host).setTitle("Delay subdivision")
+                .setSingleChoiceItems(choices.map { it.label }.toTypedArray(), state.pongDivision.ordinal) { dialog, index ->
+                    val beat = state.pongDivision.beatMs(state.fxTime[PONG_BUS])
+                    delayTempo.reset()
+                    state.pongDivision = choices[index]
+                    setPongBeat(beat)
+                    dialog.dismiss()
+                }.show()
+        }
+    }
+
+    private fun setPongBeat(beatMs: Float) {
+        state.fxTime[PONG_BUS] = state.pongDivision.delayMs(beatMs)
+        state.changed()
+        refresh()
+    }
+
+    private fun editPongTempo(bpm: Int) {
+        val input = android.widget.EditText(host).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(bpm.coerceIn(40, 240).toString())
+            selectAll()
+        }
+        val dialog = AlertDialog.Builder(host).setTitle("Delay tempo · 40–240 BPM")
+            .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Apply", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = input.text.toString().toIntOrNull()
+                if (value == null || value !in 40..240) {
+                    input.error = "Enter 40–240 BPM"
+                } else {
+                    delayTempo.reset()
+                    setPongBeat(60000f / value)
+                    dialog.dismiss()
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun strip(c: Canvas, x: Float, channel: Channel, value: Float, meter: StereoMeter, trim: Boolean,

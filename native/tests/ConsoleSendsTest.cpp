@@ -20,12 +20,13 @@ int main(){
         in = {};
         targets[0] = 1.f;
         for (int i = 0; i < 2000; ++i) fx.process(in, targets, out);
-        in[bus] = {.5f, -.35f};
+        in[bus] = bus == 5 ? StereoFrame{.5f, .5f} : StereoFrame{.5f, -.35f};
         fx.process(in, targets, out);
         assert(out[bus].left == 0.f && out[bus].right == 0.f);
         in[bus] = {};
         float left = 0.f, right = 0.f;
-        for (int i = 0; i < 13000; ++i) {
+        const int duration = bus == 5 ? 26000 : 13000;
+        for (int i = 0; i < duration; ++i) {
             fx.process(in, targets, out);
             assert(std::isfinite(out[bus].left) && std::isfinite(out[bus].right));
             left = std::max(left, std::abs(out[bus].left));
@@ -41,7 +42,7 @@ int main(){
     const float params[] = {71.f, 100.f, 31.f, 18.f, .55f, 0.f, .29f, 2.f};
     fx.setParameters(params);
     for (int i = 0; i < 24000; ++i) fx.process(in, targets, out);
-    in[5] = {.5f, -.35f};
+    in[5] = {.5f, .5f};
     fx.process(in, targets, out);
     in[5] = {};
     int onset = -1;
@@ -51,5 +52,23 @@ int main(){
         if (i >= 6000) assert(std::abs(out[5].left) < .0001f && std::abs(out[5].right) < .0001f);
     }
     assert(onset >= 4799 && onset <= 4801);
-    std::cout<<"Console AUX isolation, four stereo wet returns, adjustable delay and feedback PASS\n";
+    assert(std::abs(out[5].right) < .0001f);
+
+    // 120 BPM at quarter-note subdivision. Dry remains outside this wet return.
+    fx.prepare(48000);
+    const float quarter[] = {71.f, 500.f, 31.f, 18.f, .55f, .5f, .29f, 2.f};
+    fx.setParameters(quarter);
+    for (int i = 0; i < 2000; ++i) fx.process(in, targets, out);
+    in[5] = {.5f, .5f};
+    fx.process(in, targets, out);
+    in[5] = {};
+    for (int i = 1; i <= 72000; ++i) {
+        fx.process(in, targets, out);
+        const float left = i == 24000 ? .5f : i == 72000 ? .125f : 0.f;
+        const float right = i == 48000 ? .25f : 0.f;
+        assert(std::abs(out[5].left - left) < .001f);
+        assert(std::abs(out[5].right - right) < .001f);
+        assert(out[4].left == 0.f && out[4].right == 0.f);
+    }
+    std::cout<<"Console AUX isolation, four stereo wet returns, adjustable delay, feedback and L/R/L ping-pong PASS\n";
 }
