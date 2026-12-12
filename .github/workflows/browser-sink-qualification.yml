@@ -59,7 +59,9 @@ jobs:
             adb shell am instrument -w -r -e class com.arsonplay.mixer.YouTubeFieldProbe com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/youtube-probe.txt
             adb logcat -d -s ArSonPlayQualification:I > qualification/results/logcat.txt
             grep 'YOUTUBE PUBLIC PROBE' qualification/results/logcat.txt
-            grep -F 'OK (3 tests)' qualification/results/instrumentation.txt
+            grep -F 'OK (2 tests)' qualification/results/instrumentation.txt
+            adb shell am instrument -w -r -e class com.arsonplay.mixer.BrowserAudioCheckQualificationTest com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/browser-check.txt
+            grep -F 'OK (1 test)' qualification/results/browser-check.txt
             adb shell am instrument -w -r -e class com.arsonplay.mixer.ChannelEditQualificationTest com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/channel-edit.txt
             grep -F 'OK (3 tests)' qualification/results/channel-edit.txt
             adb exec-out run-as com.arsonplay.mixer cat files/channel-edit.png > qualification/results/channel-edit.png
