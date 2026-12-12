@@ -640,9 +640,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     private fun fxParameter(c: Canvas, label: String, x: Float, y: Float, radius: Float,
         read: () -> Float, low: Float, high: Float, display: String, set: (Float) -> Unit) {
         val value = read()
-        art.text(c, label, x, y - 79f, 10f, INK, weight = 600)
+        art.text(c, label, x, y - 70f, 10f, LABEL, weight = 600)
         art.fxKnob(c, x, y, radius, ((value - low) / (high - low)).coerceIn(0f, 1f), CYAN)
-        art.text(c, display, x, 347f, 14f, CYAN, weight = 600)
+        art.fxReadout(c, x, 314f, min(82f, radius * 1.95f), display)
         if (collecting) {
             val target = max(24f, radius * 1.12f)
             var anchor = value
