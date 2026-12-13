@@ -1799,7 +1799,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 if (enabled && (controls.room != 0 || i < 7)) teal else 0xff4e6769.toInt(), 1.5f)
             art.image(c, "sonku/sonku_v12_pan_slider.webp", x - 5f, trackY - 11f, 10f, 22f)
             drag(railX - 3f, trackY - 8f, railWidth + 6f, 22f) { currentX, _ ->
-                if (controls.set(dial, low + (currentX - railX) / railWidth * (high - low)))
+                val currentLow = controls.min(dial)
+                val currentHigh = controls.max(dial)
+                if (controls.set(dial, currentLow + (currentX - railX) / railWidth * (currentHigh - currentLow)))
                     commitBrowserSonKu()
             }
         }
