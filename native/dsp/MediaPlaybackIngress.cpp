@@ -7,13 +7,69 @@
 
 namespace arsonplay {
 namespace {
+// One Android UI writer, one Browser PCM producer. Copy only on a new
+// revision. A concurrent edit leaves the previous scene active until the
+// next block, with no retry loop and no access from the render callback.
+class BrowserSpatialSettings {
+public:
+    bool publish(const browser::SpatialControls& values) noexcept {
+        for (const auto value : values) if (!std::isfinite(value)) return false;
+        if (values[9]<0.f || values[9]>1.f || values[10]<0.f || values[10]>1.f ||
+            values[11]<0.f || values[11]>3.f || values[12]<0.f || values[12]>3.f) return false;
+        if (!armix::sonku::valid(decode(values))) return false;
+        revision_.fetch_add(1);
+        for (size_t i=0; i<values.size(); ++i) values_[i].store(values[i]);
+        revision_.fetch_add(1);
+        return true;
+    }
+
+    void apply(dsp::SonKuInsert& spatial, unsigned& applied) const noexcept {
+        const auto revision = revision_.load();
+        if (revision == applied || revision % 2 != 0) return;
+        browser::SpatialControls values{};
+        for (size_t i=0; i<values.size(); ++i) values[i] = values_[i].load();
+        if (revision_.load() != revision) return;
+        spatial.applySettings(decode(values));
+        applied = revision;
+    }
+
+private:
+    static armix::sonku::Settings decode(const browser::SpatialControls& values) noexcept {
+        auto settings = armix::sonku::p99::DefaultOrbitStage::settings();
+        settings.revolutionSeconds = values[0];
+        settings.stereoSpreadDegrees = values[1];
+        settings.headYawDegrees = values[2];
+        settings.outputTrim = std::pow(10.f, values[3] / 20.f);
+        settings.sourceDistanceMeters = values[4];
+        settings.directElevationDegrees = values[5];
+        settings.hrtfElevationTrimDegrees = values[6];
+        settings.roomAmount = values[7];
+        settings.ambience = values[8];
+        settings.moving = values[9] == 1.f;
+        settings.clockwise = values[10] == 1.f;
+        settings.spacePreset = static_cast<int>(values[11]);
+        settings.sceneVoicing = static_cast<int>(values[12]);
+        settings.startAzimuthDegrees = values[13];
+        return settings;
+    }
+
+    std::atomic<unsigned> revision_{0};
+    std::array<std::atomic<float>, browser::SpatialControls{}.size()> values_{};
+};
+
+BrowserSpatialSettings browserSpatialSettings;
+
 class MediaLane {
 public:
+    explicit MediaLane(const BrowserSpatialSettings* controls = nullptr) : settings(controls) {}
+
     PcmSource queue;
     dsp::SonKuInsert spatial;
     std::atomic<bool> enabled{false};
     std::atomic<media::SpatialStatus> status{media::SpatialStatus::Waiting};
     std::atomic<int> azimuth{-1};
+    const BrowserSpatialSettings* settings = nullptr;
+    unsigned appliedSettings = 0;
     unsigned preparedRate=0;
     bool prepared=false;
     std::atomic<unsigned> liveTarget{0};
@@ -34,6 +90,7 @@ public:
         }
         if(requested&&preparedRate!=rate){
             preparedRate=rate;prepared=spatial.prepare(rate);
+            appliedSettings = 0;
             status.store(prepared?media::SpatialStatus::Ready:media::SpatialStatus::UnsupportedRate,std::memory_order_release);
         }
         std::array<float,block> left{},right{};
@@ -42,7 +99,10 @@ public:
             left[i]=std::isfinite(stereo[2*i])?stereo[2*i]:0.f;
             right[i]=std::isfinite(stereo[2*i+1])?stereo[2*i+1]:0.f;
         }
-        if(prepared)spatial.process(left.data(),right.data(),static_cast<int>(count),requested);
+        if (prepared) {
+            if (requested && settings) settings->apply(spatial, appliedSettings);
+            spatial.process(left.data(), right.data(), static_cast<int>(count), requested);
+        }
         azimuth.store(requested && prepared ? static_cast<int>(std::fmod(spatial.azimuth() + 360., 360.)) : -1,
             std::memory_order_relaxed);
         for(unsigned i=0;i<count;++i){clean[2*i]=left[i];clean[2*i+1]=right[i];}
@@ -50,7 +110,8 @@ public:
     }
 };
 static_assert(std::atomic<media::SpatialStatus>::is_always_lock_free);
-MediaLane playerLane,browserLane;
+MediaLane playerLane;
+MediaLane browserLane{&browserSpatialSettings};
 }
 namespace media {
 void resetDecoded() noexcept {playerLane.reset();}
@@ -63,6 +124,7 @@ unsigned pushDecoded(const float* pcm,unsigned n,unsigned rate) noexcept {return
 void render(StereoFrame* out,unsigned n,unsigned rate) noexcept {playerLane.queue.render(out,n,rate);}
 }
 namespace browser {
+bool setSpatialControls(const SpatialControls& values) noexcept { return browserSpatialSettings.publish(values); }
 bool pushLive(const float* pcm, unsigned frames, unsigned rate) noexcept {
     // Bound live latency. File decoders may fill the deeper playback buffer.
     // Only this lane's producer writes, so available room can't shrink here.

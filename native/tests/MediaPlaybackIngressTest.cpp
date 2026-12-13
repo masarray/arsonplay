@@ -88,6 +88,18 @@ int main() {
     }
     assert(delta > 1. && browser::azimuth() >= 0);
     assert(browser::spatialStatus() == media::SpatialStatus::Ready && media::pending() == queued);
+    // Update the Browser processor while both sources own queued PCM.
+    const browser::SpatialControls fixed{12.f, 127.f, 24.f, -12.f, 2.7f, 7.f, 2.f, .4f, .63f, 0.f, 1.f, 3.f, 1.f, -60.f};
+    assert(browser::setSpatialControls(fixed));
+    assert(browser::pushLive(live.data(), packet, 48000));
+    assert(browser::azimuth() == 300 && media::pending() == queued);
+    auto invalid = fixed;
+    invalid[4] = .5f;
+    assert(!browser::setSpatialControls(invalid));
+    browser::resetDecoded();
+    browser::render(out.data(), n, 48000);
+    assert(browser::pushLive(live.data(), packet, 48000));
+    assert(browser::azimuth() == 300);
     browser::resetDecoded();
     browser::render(out.data(), n, 96000);
     assert(browser::pushLive(live.data(), packet, 96000));

@@ -297,12 +297,33 @@ class ChannelEditQualificationTest {
                     state.editingMain = false
                     view.refresh()
                     view.draw(canvas)
-                    tap(494f, 363f)
+                    tap(840f, 62f)
                     assertTrue(state.browserSonKuOn)
                     assertTrue(!state.sonKuOn)
+                    tap(660f, 111f)
+                    assertTrue(!state.browserSonKu.orbit)
+                    tap(660f, 111f)
+                    assertTrue(state.browserSonKu.orbit)
+                    tap(678f, 167f)
+                    assertEquals(1, state.browserSonKu.room)
+                    tap(685f, 206f)
+                    assertTrue(state.browserSonKu[SonKuDial.DISTANCE] < 2.7f)
+                    val spatial = state.exportSession()
+                    state.browserSonKu.selectPreset(0)
+                    assertTrue(state.importSession(spatial))
+                    assertEquals(1, state.browserSonKu.room)
+                    state.browserSonKu.selectPreset(0)
+                    view.draw(canvas)
                     context.openFileOutput("browser-sonku.png", 0).use {
                         assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
                     }
+                    val phone = Bitmap.createBitmap(568, 393, Bitmap.Config.ARGB_8888)
+                    view.layout(0, 0, phone.width, phone.height)
+                    view.draw(Canvas(phone))
+                    context.openFileOutput("browser-sonku-compact.png", 0).use {
+                        assertTrue(phone.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                    phone.recycle()
                 } finally {
                     view.dispose()
                 }

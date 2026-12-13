@@ -72,6 +72,7 @@ internal object NativeAudio {
     external fun setSonKuEnabled(enabled: Boolean)
     external fun sonKuStatus(): Int
     external fun setBrowserSonKuEnabled(enabled: Boolean)
+    external fun setBrowserSonKuControls(values: FloatArray)
     external fun browserSonKuAzimuth(): Int
     external fun browserSonKuStatus(): Int
 }
@@ -205,7 +206,7 @@ class MainActivity : Activity() {
         !enabled -> "BYPASS"
         !browserPlaying || !mediaOutput -> "WAITING FOR BROWSER PCM"
         NativeAudio.browserSonKuStatus() == 2 -> "BYPASS · SOURCE RATE"
-        browserSonKuAngle >= 0 -> "ORBIT ACTIVE"
+        browserSonKuAngle >= 0 -> "SPATIAL ACTIVE"
         else -> "PREPARING BROWSER PCM"
     }
 
@@ -1122,6 +1123,11 @@ class MainActivity : Activity() {
         updateBrowserMediaStatus()
     }
 
+    internal fun applyBrowserSonKu() {
+        state.browserSonKu.publish()
+        NativeAudio.setBrowserSonKuEnabled(state.browserSonKuOn)
+    }
+
     private fun applyState() {
         // Withdraw stale PCM so the browser lane cannot play after recovery
         // until the current mixer output has been admitted.
@@ -1140,7 +1146,7 @@ class MainActivity : Activity() {
             handler.post(webPcmTimeout)
         }
         NativeAudio.setSonKuEnabled(state.sonKuOn)
-        NativeAudio.setBrowserSonKuEnabled(state.browserSonKuOn)
+        applyBrowserSonKu()
         syncBrowserAudio()
     }
 

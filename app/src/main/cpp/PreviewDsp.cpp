@@ -781,6 +781,13 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setSonKuE
 extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setBrowserSonKuEnabled(JNIEnv*, jobject, jboolean enabled) {
     arsonplay::browser::setSpatialEnabled(enabled);
 }
+extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setBrowserSonKuControls(JNIEnv* env, jobject, jfloatArray controls) {
+    arsonplay::browser::SpatialControls values{};
+    const auto count = static_cast<jsize>(values.size());
+    if (!controls || env->GetArrayLength(controls) != count) return;
+    env->GetFloatArrayRegion(controls, 0, count, values.data());
+    if (!env->ExceptionCheck()) arsonplay::browser::setSpatialControls(values);
+}
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_browserSonKuAzimuth(JNIEnv*, jobject) {
     return arsonplay::browser::azimuth();
 }
