@@ -1,0 +1,5 @@
+ArSonMix SonKu Flagship V2.6, masarray/arsonmix cbbad5cae1611120c463c74b923e1bf8ad2ef878
+Figma: https://www.figma.com/design/V7DloP9sRyEDM2rinWwdOz?node-id=25-10
+Upstream assets/fx/sonku-native: flagship-v2/{graphite,room,rotary}.png,
+photo-v6/{compact,transport}_{idle,selected,pressed}.png, sonku_v12_pan_slider.png.
+Resampled and encoded as WebP for Android. Listener and speaker reuse existing SonKu artwork.

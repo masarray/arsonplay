@@ -157,6 +157,7 @@ internal class MixerState(context: Context) {
     var demo = false
     var sonKuOn = false
     var browserSonKuOn = false
+    val browserSonKu = BrowserSonKu()
     var editingMain = false
     var limiterOn = false
     var limiterTruePeak = false
@@ -296,6 +297,7 @@ internal class MixerState(context: Context) {
         .put("auxBus", auxBus).put("fxBus", fxBus).put("explicitDemo", demo)
         .put("inputDevice", inputDevice).put("outputDevice", outputDevice).put("outputPatch", outputPatch)
         .put("sonKuOn", sonKuOn).put("browserSonKuOn", browserSonKuOn)
+        .put("browserSonKu", browserSonKu.encode())
         .put("editingMain", editingMain).put("limiterOn", limiterOn)
         .put("enhancerOn", enhancerOn).put("enhancer", JSONArray(enhancer.toList()))
         .put("limiterTruePeak", limiterTruePeak).put("limiterCeiling", limiterCeiling).put("limiterRelease", limiterRelease)
@@ -332,6 +334,7 @@ internal class MixerState(context: Context) {
         }
         sonKuOn = data.optBoolean("sonKuOn", false)
         browserSonKuOn = data.optBoolean("browserSonKuOn", false)
+        browserSonKu.restore(data.optJSONArray("browserSonKu"))
         if (main.id !in protected) {
             limiterOn = data.optBoolean("limiterOn", false)
             limiterTruePeak = data.optBoolean("limiterTruePeak")

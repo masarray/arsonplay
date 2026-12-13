@@ -1639,61 +1639,271 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun drawBrowserSonKu(c: Canvas) {
-        val sourceId = host.browserChannel.nativeId
-        val channel = state.channels.firstOrNull { it.nativeId == sourceId } ?: state.browserReserve
-        val statusText = host.browserSonKuStatus(state.browserSonKuOn)
-        editorHeader(c, "8D SONKU / BROWSER", statusText)
-        val stripWidth = if (canvasWidth < 500f) 90f else 116f
-        strip(c, 0f, channel, channel.level, meters[state.channels.indexOf(channel)], false,
-            width = stripWidth, source = host.browserStripSource,
-            set = { channel.level = it; state.changed(); invalidate() }) { back() }
-        val left = stripWidth + 10f
-        val right = canvasWidth - 8f
-        val width = right - left
-        val center = (left + right) / 2f
-        val roomWidth = min(width, 486f)
-        val imageLeft = center - roomWidth / 2f
-        val roomHeight = roomWidth * 9f / 16f
-        val roomTop = 55f + (278f - roomHeight) / 2f
-        art.image(c, "sonku-room.webp", imageLeft, roomTop, roomWidth, roomHeight)
-        val orbitY = roomTop + roomHeight * .72f
-        val rx = roomWidth * .30f
-        val ry = roomHeight * .13f
+        val controls = state.browserSonKu
+        val enabled = state.browserSonKuOn
         val angle = host.browserSonKuAngle
-        art.paint.color = art.tint(CYAN, 150)
-        art.paint.strokeWidth = 1.4f
+        val status = if (angle >= 0) "AZ ${angle}° · ${if (controls.orbit) "ORBIT ACTIVE" else "FIXED"}"
+            else host.browserSonKuStatus(enabled)
+        editorHeader(c, "8D·SONKU / BROWSER", "")
+        val showStrip = canvasWidth >= 680f
+        if (showStrip) {
+            val sourceId = host.browserChannel.nativeId
+            val channel = state.channels.firstOrNull { it.nativeId == sourceId } ?: state.browserReserve
+            strip(c, 0f, channel, channel.level, meters[state.channels.indexOf(channel)], false,
+                width = 116f, source = host.browserStripSource,
+                set = { channel.level = it; state.changed(); invalidate() }) { back() }
+        }
+        val inset = if (showStrip) 124f else 7f
+        val left = inset + max(0f, (canvasWidth - inset - 7f - 930f) / 2f)
+        val right = canvasWidth - 7f - (left - inset)
+        val width = right - left
+        val compact = width < 560f
+        val controlX = left + width * if (compact) .56f else .635f
+        val roomX = left + 9f
+        val roomRight = controlX - 8f
+        val railX = controlX + 5f
+        val railRight = right - 10f
+        val teal = 0xff8ce3eb.toInt()
+        val gold = 0xffeac58f.toInt()
+        val light = 0xffdeddda.toInt()
+        art.rounded(c, left, 47f, right, 389f, 5f, 0xff53524b.toInt())
+        art.image(c, "sonku/graphite.webp", left + 1f, 77f, width - 2f, 311f, fit = false)
+        art.shade(c, sonKuHeaderShade, left + 1f, 48f, right - 1f, 77f)
+        art.line(c, left + 3f, 77f, right - 3f, 77f, 0xff171917.toInt(), 2f)
+        val presetX = if (compact) left + 8f else left + 95f
+        if (!compact) art.text(c, "ArSonMix", left + 12f, 62f, 10f, light, Paint.Align.LEFT)
+        val presetWidth = min(178f, width * .51f)
+        art.rounded(c, presetX, 51f, presetX + presetWidth, 73f, 3f, 0xff46616d.toInt())
+        art.rounded(c, presetX + 1f, 52f, presetX + presetWidth - 1f, 72f, 3f, 0xff182228.toInt())
+        art.text(c, controls.preset, presetX + 8f, 62f, 9f, light, Paint.Align.LEFT, 600)
+        art.text(c, "⌄", presetX + presetWidth - 9f, 61f, 10f, light)
+        click(presetX, 47f, presetWidth, 32f) {
+            AlertDialog.Builder(host).setTitle("8D SonKu presets")
+                .setItems(BrowserSonKu.presetNames) { _, index ->
+                    controls.selectPreset(index)
+                    commitBrowserSonKu()
+                }.setNegativeButton("Cancel", null).show()
+        }
+        val powerX = right - 41f
+        art.text(c, "BROWSER · FX", powerX - 7f, 62f, 8f, light, Paint.Align.RIGHT)
+        val powerColor = if (enabled) 0xff7ce5be.toInt() else 0xffa6b7be.toInt()
+        art.rounded(c, powerX, 51f, right - 9f, 73f, 3f,
+            if (enabled) 0xff20524b.toInt() else 0xff28353b.toInt())
+        art.paint.color = powerColor
+        art.paint.strokeWidth = 1.35f
         art.paint.style = Paint.Style.STROKE
-        c.drawOval(center - rx, orbitY - ry, center + rx, orbitY + ry, art.paint)
+        val powerCenter = powerX + 16f
+        c.drawArc(powerCenter - 5f, 57f, powerCenter + 5f, 67f, -45f, 270f, false, art.paint)
         art.paint.style = Paint.Style.FILL
-        // The shared preset uses a 127-degree speaker spread. Both speakers
-        // follow the DSP azimuth, with foreground objects drawn last.
-        val phase = Math.toRadians(angle.takeIf { it >= 0 }?.toDouble() ?: 0.0)
-        val spread = Math.toRadians(63.5)
+        art.line(c, powerCenter, 55f, powerCenter, 61f, powerColor, 1.3f)
+        click(powerX - 6f, 47f, 47f, 32f) {
+            state.browserSonKuOn = !state.browserSonKuOn
+            commitBrowserSonKu()
+        }
+
+        art.text(c, if (compact) "SPATIAL FIELD" else "BINAURAL SPATIAL FIELD", roomX, 89f,
+            if (compact) 7.5f else 9f, teal, Paint.Align.LEFT, 600)
+        if (!compact) art.text(c, status, roomRight, 89f, 9f, gold, Paint.Align.RIGHT)
+        drawSonKuScene(c, roomX, 99f, roomRight, 283f, controls, angle, teal)
+        if (collecting) {
+            var anchor = 0f
+            hits += Hit(RectF(roomX, 123f, roomRight, 283f), begin = {
+                val observed = host.browserSonKuAngle
+                anchor = if (observed < 0) controls.stageAngle else if (observed > 180) observed - 360f else observed.toFloat()
+            }, drag = { x, _ ->
+                if (kotlin.math.abs(x - downX) >= 4f) {
+                    controls.place(anchor + (x - downX) * 360f / (roomRight - roomX))
+                    commitBrowserSonKu()
+                }
+            })
+        }
+        if (compact) {
+            art.rounded(c, roomX + 5f, 103f, roomRight - 5f, 119f, 2f, 0xd7101719.toInt())
+            art.text(c, status, (roomX + roomRight) * .5f, 111f, 7.6f, teal)
+        }
+        val step = (roomRight - roomX) / 4f
+        val radius = min(26f, step * .40f)
+        for (i in 0..3) {
+            val dial = SonKuDial.entries[i]
+            val x = roomX + step * (i + .5f)
+            val low = controls.min(dial)
+            val high = controls.max(dial)
+            val fraction = if (dial == SonKuDial.REVOLUTION)
+                kotlin.math.ln(controls[dial] / low) / kotlin.math.ln(high / low)
+            else ((controls[dial] - low) / (high - low)).coerceIn(0f, 1f)
+            val dialTitle = if (compact && dial == SonKuDial.SPREAD) "ANGLE"
+                else if (compact && dial == SonKuDial.GAIN) "GAIN" else dial.title
+            art.text(c, dialTitle, x, 296f, if (compact) 6.8f else 9f, light, weight = 600)
+            drawSonKuRotary(c, x, 332f, radius, fraction, enabled, teal)
+            val lcdHalf = min(36f, step * .46f)
+            art.rounded(c, x - lcdHalf, 363f, x + lcdHalf, 381f, 2f, 0xff101719.toInt())
+            art.text(c, controls.label(dial), x, 372f, if (compact) 8f else 10f, gold, weight = 600)
+            click(x - step / 2f, 359f, step, 29f) { editSonKuDial(dial) }
+            if (collecting) {
+                var anchor = controls[dial]
+                hits += Hit(RectF(x - step / 2f, 305f, x + step / 2f, 358f),
+                    begin = { anchor = controls[dial] },
+                    drag = { _, y ->
+                        val change = (downY - y) / 170f
+                        val next = if (dial == SonKuDial.REVOLUTION) anchor * (high / low).pow(change)
+                            else anchor + change * (high - low)
+                        if (controls.set(dial, next)) commitBrowserSonKu()
+                    })
+            }
+        }
+
+        art.text(c, "MOTION CONTROL", railX, 89f, if (compact) 7.7f else 9f, light, Paint.Align.LEFT, 600)
+        val railWidth = railRight - railX
+        val toggleWidth = (railWidth - 5f) * .5f
+        sonKuKey(c, if (controls.orbit) "ORBIT" else "FIXED", railX, 99f, toggleWidth, 23f, controls.orbit, gold) {
+            controls.toggleOrbit()
+            commitBrowserSonKu()
+        }
+        val direction = if (compact) {
+            if (controls.clockwise) "CW" else "CCW"
+        } else if (controls.clockwise) "CLOCKWISE" else "COUNTERCLOCKWISE"
+        sonKuKey(c, direction, railRight - toggleWidth, 99f, toggleWidth, 23f, controls.clockwise, gold) {
+            controls.reverse()
+            commitBrowserSonKu()
+        }
+        art.rounded(c, controlX, 128f, right - 5f, 382f, 5f, 0xd5222725.toInt())
+        art.rounded(c, railRight - min(91f, railWidth * .66f), 134f, railRight, 151f, 2f, 0xff101719.toInt())
+        art.text(c, "SPACE", railX, 142.5f, if (compact) 7.5f else 9f, light, Paint.Align.LEFT, 600)
+        art.text(c, BrowserSonKu.roomDisplays[controls.room], railRight - 5f, 142.5f,
+            if (compact) 7.5f else 10f, gold, Paint.Align.RIGHT, 600)
+        val segment = (railWidth + 3f) / 4f
+        for (i in BrowserSonKu.roomNames.indices) {
+            val name = if (compact && i == 2) "CHMBR" else BrowserSonKu.roomNames[i]
+            sonKuKey(c, name, railX + i * segment, 156f, segment - 3f, 21f, controls.room == i, gold) {
+                controls.selectRoom(i)
+                commitBrowserSonKu()
+            }
+        }
+        for (i in 4..8) {
+            val dial = SonKuDial.entries[i]
+            val y = 189f + (i - 4) * 39f
+            val low = controls.min(dial)
+            val high = controls.max(dial)
+            val fraction = ((controls[dial] - low) / (high - low)).coerceIn(0f, 1f)
+            art.text(c, dial.title, railX, y, if (compact) 8f else 9f, light, Paint.Align.LEFT, 600)
+            val lcdWidth = min(55f, railWidth * .40f)
+            art.rounded(c, railRight - lcdWidth, y - 7f, railRight, y + 7f, 2f, 0xff101719.toInt())
+            art.text(c, controls.label(dial), railRight - lcdWidth * .5f, y,
+                if (compact) 8.5f else 10f, gold, weight = 600)
+            click(railRight - lcdWidth - 4f, y - 9f, lcdWidth + 8f, 17f) { editSonKuDial(dial) }
+            val trackY = y + 17f
+            val x = railX + fraction * railWidth
+            art.rounded(c, railX - 1f, trackY - 2f, railRight + 1f, trackY + 4f, 3f, 0xff6a6c63.toInt())
+            art.rounded(c, railX - 1f, trackY - 3f, railRight + 1f, trackY + 2.5f, 3f, 0xff090d0e.toInt())
+            art.line(c, railX + 1f, trackY, x, trackY,
+                if (enabled && (controls.room != 0 || i < 7)) teal else 0xff4e6769.toInt(), 1.5f)
+            art.image(c, "sonku/sonku_v12_pan_slider.webp", x - 5f, trackY - 11f, 10f, 22f)
+            drag(railX - 3f, trackY - 8f, railWidth + 6f, 22f) { currentX, _ ->
+                if (controls.set(dial, low + (currentX - railX) / railWidth * (high - low)))
+                    commitBrowserSonKu()
+            }
+        }
+    }
+
+    private val sonKuHeaderShade = android.graphics.LinearGradient(0f, 47f, 0f, 79f,
+        0xff454744.toInt(), 0xff1a1e1d.toInt(), android.graphics.Shader.TileMode.CLAMP)
+
+    private fun commitBrowserSonKu() {
+        state.changed(audio = false)
+        host.applyBrowserSonKu()
+        invalidate()
+    }
+
+    private fun editSonKuDial(dial: SonKuDial) {
+        val controls = state.browserSonKu
+        editFxValue(dial.title, dial.unit, controls[dial], controls.min(dial), controls.max(dial)) {
+            if (controls.set(dial, it)) commitBrowserSonKu()
+        }
+    }
+
+    private fun sonKuKey(c: Canvas, label: String, x: Float, y: Float, width: Float, height: Float,
+        active: Boolean, accent: Int, action: () -> Unit) {
+        val down = held?.let { it.click != null && it.bounds.contains(x + width / 2f, y + height / 2f) } == true
+        val motion = height > 22f
+        val texture = when {
+            motion && down -> "sonku/transport_pressed.webp"
+            motion && active -> "sonku/transport_selected.webp"
+            motion -> "sonku/transport_idle.webp"
+            down -> "sonku/compact_pressed.webp"
+            active -> "sonku/compact_selected.webp"
+            else -> "sonku/compact_idle.webp"
+        }
+        art.image(c, texture, x, y, width, height * 1.18f, fit = false)
+        art.text(c, label, x + width * .5f, y + height * .5f, if (width < 46f) 6.4f else 8.4f,
+            if (active || down) accent else 0xffe4e4df.toInt(), weight = 600)
+        click(x, y, width, height, action)
+    }
+
+    private fun drawSonKuRotary(c: Canvas, x: Float, y: Float, r: Float, value: Float, powered: Boolean, teal: Int) {
+        art.paint.style = Paint.Style.STROKE
+        art.paint.strokeWidth = 2.1f
+        art.paint.color = 0xff141917.toInt()
+        c.drawArc(x - r, y - r, x + r, y + r, 135f, 270f, false, art.paint)
+        if (powered && value > 0f) {
+            art.paint.color = 0x5076edff
+            art.paint.strokeWidth = 4.5f
+            c.drawArc(x - r, y - r, x + r, y + r, 135f, 270f * value, false, art.paint)
+            art.paint.color = teal
+            art.paint.strokeWidth = 1.65f
+            c.drawArc(x - r, y - r, x + r, y + r, 135f, 270f * value, false, art.paint)
+        }
+        art.paint.style = Paint.Style.FILL
+        c.save()
+        c.rotate(-135f + value * 270f, x, y)
+        art.image(c, "sonku/rotary.webp", x - r * .91f, y - r * .91f, r * 1.82f, r * 1.82f)
+        c.restore()
+    }
+
+    private fun drawSonKuScene(c: Canvas, left: Float, top: Float, right: Float, bottom: Float,
+        controls: BrowserSonKu, angle: Int, teal: Int) {
+        val width = right - left
+        val height = bottom - top
+        art.rounded(c, left - 2f, top - 2f, right + 2f, bottom + 3f, 5f, 0xff0a1012.toInt())
+        c.save()
+        c.clipRect(left, top, right, bottom)
+        val imageWidth = max(width, height * 16f / 9f)
+        val imageHeight = imageWidth * 9f / 16f
+        val center = (left + right) * .5f
+        art.image(c, "sonku/room.webp", center - imageWidth * .5f, top + (height - imageHeight) * .55f,
+            imageWidth, imageHeight, fit = false)
+        val depthScale = (.88f + controls[SonKuDial.DISTANCE] * .045f).coerceIn(.8f, 1.33f)
+        val orbitY = top + height * .66f
+        val rx = width * .31f * min(depthScale, 1.23f)
+        val ry = height * .15f * depthScale
+        if (angle >= 0 && controls.orbit) {
+            art.paint.style = Paint.Style.STROKE
+            art.paint.strokeWidth = 1f
+            art.paint.color = art.tint(teal, 115)
+            c.drawOval(center - rx, orbitY - ry, center + rx, orbitY + ry, art.paint)
+            art.paint.style = Paint.Style.FILL
+        }
+        val spread = Math.toRadians(controls[SonKuDial.SPREAD] * .5)
+        val phase = Math.toRadians(((if (angle >= 0) angle.toFloat() else controls.stageAngle) - controls[SonKuDial.YAW]).toDouble())
         val leftSpeaker = phase - spread
         val rightSpeaker = phase + spread
-        val first = if (kotlin.math.cos(leftSpeaker) >= kotlin.math.cos(rightSpeaker)) leftSpeaker else rightSpeaker
-        val second = if (first == leftSpeaker) rightSpeaker else leftSpeaker
-        fun drawSpeaker(position: Double) {
-            val depth = kotlin.math.cos(position).toFloat()
+        val leftDepth = kotlin.math.cos(leftSpeaker).toFloat()
+        val rightDepth = kotlin.math.cos(rightSpeaker).toFloat()
+        val elevation = controls[SonKuDial.ELEVATION]
+        fun speaker(position: Double, depth: Float, name: String) {
             val x = center + kotlin.math.sin(position).toFloat() * rx
-            val y = orbitY - depth * ry
-            val size = (roomHeight * .16f).coerceIn(24f, 43f) * (1f - depth * .17f)
+            val y = orbitY - depth * ry - elevation * .55f
+            val size = min(width * .19f, height * .22f) * (1f - depth * .20f)
             art.image(c, "sonku-speaker.webp", x - size * .34f, y - size, size * .68f, size)
+            art.text(c, name, x, y + 5f, 7f, 0xffe0e6e1.toInt())
         }
-        if (kotlin.math.cos(first) >= 0) drawSpeaker(first)
-        if (kotlin.math.cos(second) >= 0) drawSpeaker(second)
-        val listenerHeight = (roomHeight * .33f).coerceIn(42f, 89f)
-        art.image(c, "sonku-listener.webp", center - listenerHeight * .47f,
-            orbitY - listenerHeight * .83f, listenerHeight * .94f, listenerHeight)
-        if (kotlin.math.cos(first) < 0) drawSpeaker(first)
-        if (kotlin.math.cos(second) < 0) drawSpeaker(second)
-        val status = if (angle >= 0) "AZ ${angle % 360}° · ORBIT ACTIVE" else statusText
-        art.text(c, status, center, 330f, 10f, CYAN, weight = 600)
-        key(c, "8D SONKU", center - 59f, 343f, 118f, 40f, state.browserSonKuOn, "wide") {
-            state.browserSonKuOn = !state.browserSonKuOn
-            state.changed()
-            refresh()
-        }
+        if (leftDepth >= 0f) speaker(leftSpeaker, leftDepth, "L")
+        if (rightDepth >= 0f) speaker(rightSpeaker, rightDepth, "R")
+        val listener = min(width * .47f, height * .54f)
+        art.image(c, "sonku-listener.webp", center - listener * .47f, orbitY - listener * .62f,
+            listener * .94f, listener)
+        if (leftDepth < 0f) speaker(leftSpeaker, leftDepth, "L")
+        if (rightDepth < 0f) speaker(rightSpeaker, rightDepth, "R")
+        c.restore()
     }
 
     private fun drawPlayerMic(c: Canvas, width: Float) {

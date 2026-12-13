@@ -1,5 +1,6 @@
 #pragma once
 #include "PcmSource.h"
+#include <array>
 
 namespace arsonplay::media {
 // Separate ownership: only the serialized media decoder calls push/reset.
@@ -17,6 +18,8 @@ void render(StereoFrame* output, unsigned count, unsigned rate) noexcept;
 }
 
 namespace arsonplay::browser {
+using SpatialControls = std::array<float, 14>;
+bool setSpatialControls(const SpatialControls& values) noexcept;
 void resetDecoded() noexcept;
 bool pushLive(const float* interleaved, unsigned frames, unsigned rate) noexcept;
 unsigned pushDecoded(const float* stereo,unsigned frames,unsigned rate) noexcept;

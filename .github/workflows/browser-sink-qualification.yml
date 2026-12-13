@@ -69,6 +69,7 @@ jobs:
             adb exec-out run-as com.arsonplay.mixer cat files/meter-glow.png > qualification/results/meter-glow.png
             adb exec-out run-as com.arsonplay.mixer cat files/main-enhancer.png > qualification/results/main-enhancer.png
             adb exec-out run-as com.arsonplay.mixer cat files/browser-sonku.png > qualification/results/browser-sonku.png
+            adb exec-out run-as com.arsonplay.mixer cat files/browser-sonku-compact.png > qualification/results/browser-sonku-compact.png
             adb exec-out run-as com.arsonplay.mixer cat files/fx-edit.png > qualification/results/fx-edit.png
             adb exec-out run-as com.arsonplay.mixer cat files/fx-reverb.png > qualification/results/fx-reverb.png
             adb exec-out run-as com.arsonplay.mixer cat files/fx-compact.png > qualification/results/fx-compact.png

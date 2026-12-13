@@ -62,6 +62,9 @@ public:
             }
         }
     }
+    void applySettings(const armix::sonku::Settings& settings) noexcept {
+        if (ready_) core_.setSettings(settings);
+    }
     double azimuth() const noexcept { return core_.azimuthDegrees(); }
 private:
     armix::sonku::SonKuSpatialCore core_{};
