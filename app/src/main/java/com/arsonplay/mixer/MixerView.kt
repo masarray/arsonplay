@@ -1856,6 +1856,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         c.save()
         c.rotate(-135f + value * 270f, x, y)
         art.image(c, "sonku/rotary.webp", x - r * .91f, y - r * .91f, r * 1.82f, r * 1.82f)
+        art.paint.color = 0xff28241b.toInt()
+        c.drawCircle(x, y - r * .59f, r * .058f, art.paint)
         c.restore()
     }
 
