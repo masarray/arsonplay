@@ -33,8 +33,9 @@ class BrowserAudioCheckQualificationTest {
         var web: WebView? = null
         try {
             val root = activity.findViewById<android.view.View>(android.R.id.content)
+            lateinit var console: MixerView
             onMain {
-                val console = descendants(root).filterIsInstance<MixerView>().first()
+                console = descendants(root).filterIsInstance<MixerView>().first()
                 console.stopFrames()
                 console.showBrowser()
             }
@@ -107,15 +108,36 @@ class BrowserAudioCheckQualificationTest {
                 }
                 throw AssertionError(diagnostic.poll(3, java.util.concurrent.TimeUnit.SECONDS), failure)
             }
+            onMain {
+                console.openBrowserSonKu(Page.PLAYER)
+                NativeAudio.setBrowserSonKuEnabled(true)
+            }
+            var firstAngle = -1f
+            await("Live WebView PCM did not publish SonKu orbit positions at the mixer") {
+                val angle = NativeAudio.browserSonKuAzimuth()
+                if (angle >= 0f && firstAngle < 0f) firstAngle = angle
+                var editorVisible = false
+                onMain { editorVisible = web?.isShown == false }
+                editorVisible && angle >= 0f && kotlin.math.abs(angle - firstAngle) > 3f
+            }
+            onMain { console.back() }
+            await("Browser did not return from the SonKu editor") {
+                var shown = false
+                onMain { shown = web?.isShown == true }
+                shown
+            }
             pressTestButton()
             await("Stopping the test did not silence Browser and MAIN") {
                 NativeAudio.readPeaks(peaks, false)
                 var quiet = false
                 onMain { quiet = activity.webStatus != "BROWSER PCM → MIXER" }
-                quiet && (26..29).all { peaks[it] < .001f }
+                quiet && NativeAudio.browserSonKuAzimuth() < 0f && (26..29).all { peaks[it] < .001f }
             }
         } finally {
-            onMain { activity.finish() }
+            onMain {
+                NativeAudio.setBrowserSonKuEnabled(false)
+                activity.finish()
+            }
         }
     }
 

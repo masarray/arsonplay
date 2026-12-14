@@ -73,7 +73,7 @@ internal object NativeAudio {
     external fun sonKuStatus(): Int
     external fun setBrowserSonKuEnabled(enabled: Boolean)
     external fun setBrowserSonKuControls(values: FloatArray)
-    external fun browserSonKuAzimuth(): Int
+    external fun browserSonKuAzimuth(): Float
     external fun browserSonKuStatus(): Int
 }
 
@@ -201,7 +201,7 @@ class MainActivity : Activity() {
         }
     }
     internal val browserSonKuAngle get() = if (state.browserSonKuOn && browserPlaying && mediaOutput)
-        NativeAudio.browserSonKuAzimuth() else -1
+        NativeAudio.browserSonKuAzimuth() else -1f
     internal fun browserSonKuStatus(enabled: Boolean) = when {
         !enabled -> "BYPASS"
         !browserPlaying || !mediaOutput -> "WAITING FOR BROWSER PCM"

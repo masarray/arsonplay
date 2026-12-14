@@ -1633,7 +1633,10 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         }
     }
 
-    private fun openBrowserSonKu(from: Page) {
+    private var lastSonKuAngle = -1f
+
+    fun openBrowserSonKu(from: Page) {
+        lastSonKuAngle = -1f
         sonKuParent = from
         show(Page.SONKU)
     }
@@ -1642,7 +1645,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val controls = state.browserSonKu
         val enabled = state.browserSonKuOn
         val angle = host.browserSonKuAngle
-        val status = if (angle >= 0) "AZ ${angle}° · ${if (controls.orbit) "ORBIT ACTIVE" else "FIXED"}"
+        val status = if (angle >= 0) "AZ ${angle.toInt()}° · ${if (controls.orbit) "ORBIT ACTIVE" else "FIXED"}"
             else host.browserSonKuStatus(enabled)
         editorHeader(c, "8D·SONKU / BROWSER", "")
         val showStrip = canvasWidth >= 680f
@@ -1698,18 +1701,27 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         art.line(c, powerCenter, 55f, powerCenter, 61f, powerColor, 1.3f)
         click(powerX - 6f, 47f, 47f, 32f) {
             state.browserSonKuOn = !state.browserSonKuOn
+            if (!state.browserSonKuOn) lastSonKuAngle = -1f
             commitBrowserSonKu()
         }
 
         art.text(c, if (compact) "SPATIAL FIELD" else "BINAURAL SPATIAL FIELD", roomX, 89f,
             if (compact) 7.5f else 9f, teal, Paint.Align.LEFT, 600)
         if (!compact) art.text(c, status, roomRight, 89f, 9f, gold, Paint.Align.RIGHT)
-        drawSonKuScene(c, roomX, 99f, roomRight, 283f, controls, angle, teal)
+        if (angle >= 0f) lastSonKuAngle = angle
+        val sceneAngle = when {
+            angle >= 0f -> angle
+            enabled && controls.orbit && lastSonKuAngle >= 0f -> lastSonKuAngle
+            else -> controls.stageAngle
+        }
+        drawSonKuScene(c, roomX, 99f, roomRight, 283f, controls, sceneAngle, angle >= 0f, teal)
+        // Follow display vsync only while the visible orbit has real mixer PCM.
+        if (frames && controls.orbit && angle >= 0f) postInvalidateOnAnimation()
         if (collecting) {
             var anchor = 0f
             hits += Hit(RectF(roomX, 123f, roomRight, 283f), begin = {
                 val observed = host.browserSonKuAngle
-                anchor = if (observed < 0) controls.stageAngle else if (observed > 180) observed - 360f else observed.toFloat()
+                anchor = if (observed < 0) controls.stageAngle else if (observed > 180f) observed - 360f else observed
             }, drag = { x, _ ->
                 if (kotlin.math.abs(x - downX) >= 4f) {
                     controls.place(anchor + (x - downX) * 360f / (roomRight - roomX))
@@ -1864,7 +1876,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun drawSonKuScene(c: Canvas, left: Float, top: Float, right: Float, bottom: Float,
-        controls: BrowserSonKu, angle: Int, teal: Int) {
+        controls: BrowserSonKu, angle: Float, active: Boolean, teal: Int) {
         val width = right - left
         val height = bottom - top
         art.rounded(c, left - 2f, top - 2f, right + 2f, bottom + 3f, 5f, 0xff0a1012.toInt())
@@ -1879,7 +1891,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val orbitY = top + height * .66f
         val rx = width * .31f * min(depthScale, 1.23f)
         val ry = height * .15f * depthScale
-        if (angle >= 0 && controls.orbit) {
+        if (active && controls.orbit) {
             art.paint.style = Paint.Style.STROKE
             art.paint.strokeWidth = 1f
             art.paint.color = art.tint(teal, 115)
@@ -1887,7 +1899,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             art.paint.style = Paint.Style.FILL
         }
         val spread = Math.toRadians(controls[SonKuDial.SPREAD] * .5)
-        val phase = Math.toRadians(((if (angle >= 0) angle.toFloat() else controls.stageAngle) - controls[SonKuDial.YAW]).toDouble())
+        val phase = Math.toRadians((angle - controls[SonKuDial.YAW]).toDouble())
         val leftSpeaker = phase - spread
         val rightSpeaker = phase + spread
         val leftDepth = kotlin.math.cos(leftSpeaker).toFloat()
@@ -1900,13 +1912,16 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             art.image(c, "sonku-speaker.webp", x - size * .34f, y - size, size * .68f, size)
             art.text(c, name, x, y + 5f, 7f, 0xffe0e6e1.toInt())
         }
-        if (leftDepth >= 0f) speaker(leftSpeaker, leftDepth, "L")
+        val leftBehind = leftDepth >= rightDepth
+        if (leftBehind && leftDepth >= 0f) speaker(leftSpeaker, leftDepth, "L")
         if (rightDepth >= 0f) speaker(rightSpeaker, rightDepth, "R")
+        if (!leftBehind && leftDepth >= 0f) speaker(leftSpeaker, leftDepth, "L")
         val listener = min(width * .47f, height * .54f)
         art.image(c, "sonku-listener.webp", center - listener * .47f, orbitY - listener * .62f,
             listener * .94f, listener)
-        if (leftDepth < 0f) speaker(leftSpeaker, leftDepth, "L")
+        if (leftBehind && leftDepth < 0f) speaker(leftSpeaker, leftDepth, "L")
         if (rightDepth < 0f) speaker(rightSpeaker, rightDepth, "R")
+        if (!leftBehind && leftDepth < 0f) speaker(leftSpeaker, leftDepth, "L")
         c.restore()
     }
 

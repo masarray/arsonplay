@@ -27,6 +27,7 @@ void setPlaying(bool enabled) noexcept;
 unsigned pending() noexcept;
 void setSpatialEnabled(bool enabled) noexcept;
 media::SpatialStatus spatialStatus() noexcept;
-int azimuth() noexcept;
+// Last SonKu position emitted into the mixer, or -1 while idle.
+float azimuth() noexcept;
 void render(StereoFrame* output,unsigned count,unsigned rate) noexcept;
 }
