@@ -15,7 +15,7 @@ internal class MixerControlDispatch(size: Int) {
         private const val BUS_MUTES = SEND_MUTES + CHANNELS * 8
         private const val FX_PARAMS = BUS_MUTES + 8
         private const val TONE = FX_PARAMS + 8
-        private const val TONE_STRIDE = 8
+        private const val TONE_STRIDE = 12
         private const val PFL = TONE + (CHANNELS + 1) * TONE_STRIDE
         private const val TRUE_PEAK = PFL + 1
         private const val LIVE_MUTE_MASK = TRUE_PEAK + 1
@@ -206,6 +206,11 @@ internal class MixerControlDispatch(size: Int) {
         parameters[start + 5] = if (channel.deEsser) 1f else 0f
         parameters[start + 6] = channel.deEsserThreshold
         parameters[start + 7] = channel.deEsserDepth
+        val fifth = channel.bands[4]
+        parameters[start + 8] = fifth.hz
+        parameters[start + 9] = fifth.db
+        parameters[start + 10] = fifth.q
+        parameters[start + 11] = channel.deEsserFrequency
     }
 
     private fun readTone(channel: Channel, slot: Int) {
@@ -219,5 +224,10 @@ internal class MixerControlDispatch(size: Int) {
         channel.deEsser = last[start + 5] > .5f
         channel.deEsserThreshold = last[start + 6]
         channel.deEsserDepth = last[start + 7]
+        val fifth = channel.bands[4]
+        fifth.hz = last[start + 8]
+        fifth.db = last[start + 9]
+        fifth.q = last[start + 10]
+        channel.deEsserFrequency = last[start + 11]
     }
 }

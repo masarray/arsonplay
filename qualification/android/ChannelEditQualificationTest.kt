@@ -164,6 +164,29 @@ class ChannelEditQualificationTest {
                     tap(480f, 115f)
                     assertEquals(Page.EQ, state.page)
                     assertEquals(channel.id, state.channel.id)
+                    fun slide(x: Float, y: Float, toX: Float, toY: Float) {
+                        touch(MotionEvent.ACTION_DOWN, x, y)
+                        touch(MotionEvent.ACTION_MOVE, toX, toY)
+                        touch(MotionEvent.ACTION_UP, toX, toY)
+                        view.draw(canvas)
+                    }
+                    slide(169f, 219f, 214f, 219f) // HPF 80 Hz
+                    assertTrue(channel.highPass > 100f)
+                    slide(647f, 219f, 591f, 219f) // LPF from its off marker
+                    assertTrue(channel.lowPass in 6000f..10000f)
+                    slide(664f, 197f, 630f, 161f) // Band 5
+                    assertTrue(channel.bands[4].db > 3f)
+                    slide(581f, 256f, 604f, 256f) // DS focus
+                    assertTrue(channel.deEsserFrequency > 7200f)
+                    val peq = state.exportSession()
+                    channel.bands[4].db = 0f
+                    channel.deEsserFrequency = DS_DEFAULT_HZ
+                    assertTrue(state.importSession(peq))
+                    assertTrue(channel.bands[4].db > 3f)
+                    assertTrue(channel.deEsserFrequency > 7200f)
+                    context.openFileOutput("peq-touch.png", 0).use {
+                        assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
                     tap(837f, 22f)
                     assertEquals(Page.EDIT, state.page)
                     tap(480f, 260f)

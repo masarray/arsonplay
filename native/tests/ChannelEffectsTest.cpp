@@ -52,13 +52,14 @@ int main() {
     // are checked on both stereo lanes after the coefficient ramp.
     const float neutral[] = {155, 0, 1, 1800, 0, 1, 5000, 0, 1};
     const auto amplitude = [&](float hz, const float* tone, bool eqOn,
-                               bool deEsserOn = false, float input = .1f) {
+                               bool deEsserOn = false, float input = .1f,
+                               const float* fifth = nullptr, float focus = 6500.f) {
         arsonplay::dsp::StereoEq eq;
         arsonplay::dsp::StereoDeEsser deEsser;
         eq.prepare(48000);
         deEsser.prepare(48000);
-        eq.set(eqOn, neutral, tone);
-        deEsser.set(deEsserOn, -26, 12);
+        eq.set(eqOn, neutral, tone, fifth);
+        deEsser.set(deEsserOn, -26, 12, focus);
         double signal = 0, transformed = 0;
         for (int block = 0; block < 125; ++block) {
             for (unsigned i = 0; i < l.size(); ++i) {
@@ -76,6 +77,11 @@ int main() {
         return std::sqrt(transformed / signal);
     };
     const float fourth[] = {6500, 6, 1, 0, 0};
+    const float fifth[] = {11000, -9, 2, 0, 0};
+    assert(amplitude(11000, nullptr, true, false, .1f, fifth) < .37);
+    assert(amplitude(11000, nullptr, false, false, .1f, fifth) == 1.);
+    assert(amplitude(10000, nullptr, false, true, .35f, nullptr, 10000) < .5);
+    assert(amplitude(3500, nullptr, false, true, .35f, nullptr, 10000) > .86);
     const float highPass[] = {6500, 0, 1, 150, 0};
     const float lowPass[] = {6500, 0, 1, 0, 3500};
     assert(amplitude(6500, fourth, true) > 1.95);
