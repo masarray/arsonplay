@@ -53,7 +53,7 @@ class StereoEq {
             }
         }
     };
-    std::array<Band, 4> bands{};
+    std::array<Band, 5> bands{};
     Band highPass, lowPass;
     double rate = 48000;
 public:
@@ -63,9 +63,9 @@ public:
     }
     // The first three bands keep the original control layout. Extra holds
     // band four (Hz, dB, Q), HPF cutoff and LPF cutoff. Zero cutoff bypasses.
-    void set(bool enabled, const float* p, const float* extra = nullptr) noexcept {
+    void set(bool enabled, const float* p, const float* extra = nullptr, const float* fifth = nullptr) noexcept {
         for (unsigned i = 0; i < bands.size(); ++i) {
-            const auto* b = i == 3 ? extra : p + i * 3;
+            const auto* b = i < 3 ? p + i * 3 : i == 3 ? extra : fifth;
             if (!enabled || !b || std::abs(detail::finite(b[1], 0, -18, 18)) < 1e-5) {
                 bands[i].set({1, 0, 0, 0, 0});
                 continue;
@@ -108,21 +108,31 @@ private:
 // while the complementary signal remains dry. No delay or PCM buffering.
 class StereoDeEsser {
     std::array<float, 2> z1{}, z2{};
-    float b = 0.f, a1 = 0.f, a2 = 0.f, attack = 0.f, release = 0.f;
+    std::array<float, 3> coeff{}, target{}, step{};
+    double rate = 48000;
+    float focus = 6500.f;
+    int ramp = 0;
+    float attack = 0.f, release = 0.f;
     float threshold = .1f, maxAttenuation = 0.f, attenuation = 0.f;
 public:
-    void prepare(double rate) noexcept {
-        rate = std::clamp(rate, 8000.0, 384000.0);
-        const double w = 6.283185307179586 * std::min(6500.0, rate * .34) / rate;
-        const double alpha = std::sin(w) / 1.9;
-        b = static_cast<float>(alpha / (1 + alpha));
-        a1 = static_cast<float>(-2 * std::cos(w) / (1 + alpha));
-        a2 = static_cast<float>((1 - alpha) / (1 + alpha));
+    void prepare(double sampleRate) noexcept {
+        rate = std::clamp(sampleRate, 8000.0, 384000.0);
+        focus = 6500.f;
+        target = coefficients(focus);
+        coeff = target;
+        ramp = 0;
         attack = static_cast<float>(-std::expm1(-1000.0 / (rate * 2.5)));
         release = static_cast<float>(-std::expm1(-1000.0 / (rate * 68.0)));
         z1 = {}; z2 = {}; maxAttenuation = attenuation = 0.f;
     }
-    void set(bool enabled, float thresholdDb, float reductionDb) noexcept {
+    void set(bool enabled, float thresholdDb, float reductionDb, float hz = 6500.f) noexcept {
+        const auto next = detail::finite(hz, 6500.f, 2500.f, 12000.f);
+        if (next != focus) {
+            focus = next;
+            target = coefficients(focus);
+            ramp = 128;
+            for (unsigned i = 0; i < coeff.size(); ++i) step[i] = (target[i] - coeff[i]) / ramp;
+        }
         threshold = std::pow(10.f, detail::finite(thresholdDb, -26.f, -54.f, -6.f) * .05f);
         maxAttenuation = enabled ? 1.f - std::pow(10.f, -detail::finite(reductionDb, 8.f, 0.f, 15.f) * .05f) : 0.f;
     }
@@ -132,6 +142,10 @@ public:
             return;
         }
         for (int i = 0; i < n; ++i) {
+            if (ramp > 0) {
+                for (unsigned j = 0; j < coeff.size(); ++j) coeff[j] += step[j];
+                if (--ramp == 0) coeff = target;
+            }
             const float left = band(l[i], 0), right = band(r[i], 1);
             const float peak = std::max(std::abs(left), std::abs(right));
             const float reduction = peak > threshold ? std::min(maxAttenuation, .85f * (1.f - threshold / peak)) : 0.f;
@@ -141,10 +155,17 @@ public:
         }
     }
 private:
+    std::array<float, 3> coefficients(float hz) const noexcept {
+        const double w = 6.283185307179586 * std::min<double>(hz, rate * .34) / rate;
+        const double alpha = std::sin(w) / 1.9;
+        return {static_cast<float>(alpha / (1 + alpha)),
+            static_cast<float>(-2 * std::cos(w) / (1 + alpha)),
+            static_cast<float>((1 - alpha) / (1 + alpha))};
+    }
     float band(float input, unsigned lane) noexcept {
-        const float y = b * input + z1[lane];
-        const float next1 = z2[lane] - a1 * y;
-        const float next2 = -b * input - a2 * y;
+        const float y = coeff[0] * input + z1[lane];
+        const float next1 = z2[lane] - coeff[1] * y;
+        const float next2 = -coeff[0] * input - coeff[2] * y;
         z1[lane] = std::abs(next1) > 1e-24f ? next1 : 0.f;
         z2[lane] = std::abs(next2) > 1e-24f ? next2 : 0.f;
         return y;

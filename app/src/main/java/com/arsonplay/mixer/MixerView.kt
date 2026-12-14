@@ -244,6 +244,10 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         if (page in graphPages || page == Page.ENHANCER) parentPage = Page.EDIT
         if (page !in setOf(Page.EDIT, Page.EQ, Page.COMP, Page.LIMITER, Page.ENHANCER)) state.editingMain = false
         showEqControls = false
+        if (page == Page.EQ) graph.selectEqHandle(state.band)
+        if (page == Page.CHANNEL_AUX || page == Page.CHANNEL_FX) {
+            if (state.page != page) sendEditorBack = if (state.page in sendPages) state.page else Page.EDIT
+        }
         state.page = page
         setAnalysisTarget(-1)
         graph.resetHistory()
@@ -253,8 +257,10 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         refresh()
     }
 
+    private var sendEditorBack = Page.EDIT
+
     fun back() = show(when (state.page) {
-        Page.CHANNEL_AUX, Page.CHANNEL_FX -> Page.EDIT
+        Page.CHANNEL_AUX, Page.CHANNEL_FX -> sendEditorBack
         Page.FX_EDIT -> fxEditorBack
         Page.SONKU -> sonKuParent
         Page.AUX_EQ -> Page.AUX
@@ -283,10 +289,12 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 downX = x(changeIndex)
                 downY = y(changeIndex)
                 held = hits.lastOrNull { it.bounds.contains(downX, downY) }
+                val previousHandle = graph.eqHandle
                 graph.beginIfHandle(downX, downY, state.page)
+                if (graph.eqHandle != previousHandle) refresh()
                 held?.begin?.invoke()
                 held?.drag?.invoke(downX, downY)
-                if (held?.click != null) invalidate()
+                if (held?.click != null || state.page == Page.EQ) invalidate()
             }
             MotionEvent.ACTION_POINTER_DOWN -> if (held?.fader == true || secondaryFaders.size() > 0) {
                 val x = x(changeIndex)
@@ -370,7 +378,13 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val w = min(60f, step - if (wide) 4f else 2f)
         var x = brand + 2f
         fun button(label: String, page: Page) {
-            key(c, label, x, 2f, w, 37f, state.page == page) { show(page) }
+            val mode = when {
+                state.page != page -> label
+                page == Page.AUX -> "AUX ${state.auxBus + 1}"
+                page == Page.FX -> "FX ${state.fxBus + 1}"
+                else -> label
+            }
+            key(c, mode, x, 2f, w, 37f, state.page == page) { show(page) }
             if (state.page == page) {
                 val color = when (page) { Page.GAIN -> Tone.GOLD.color; Page.AUX -> Tone.TEAL.color
                     Page.FX -> Tone.BLUE.color; else -> Tone.GREEN.color }
@@ -400,7 +414,22 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         key(c, "MIX", 5f, 2f, 60f, 37f) { show(Page.MIX) }
         art.text(c, title, 86f, 22f, if (canvasWidth < 450) 12f else 15f, INK, Paint.Align.LEFT, 600)
         if (canvasWidth >= 510f) art.text(c, detail.take(32), canvasWidth - 99, 22f, 12f, if (state.editingMain) Tone.COPPER.color else CYAN, Paint.Align.RIGHT, 600)
-        key(c, "BACK", canvasWidth - 65f, 2f, 60f, 37f) { back() }
+        val backX = canvasWidth - 65f
+        val pressed = held?.bounds?.contains(backX + 30f, 20f) == true
+        art.key(c, "", backX, 2f, 60f, 37f, pressed, accent = Tone.BLUE.color)
+        c.save()
+        c.translate(backX + 30f, 20f)
+        art.paint.color = if (pressed) INK else 0xff212729.toInt()
+        c.drawPath(backArrow, art.paint)
+        c.restore()
+        click(backX, 2f, 60f, 37f) { back() }
+    }
+
+    private val backArrow = Path().apply {
+        moveTo(-12f, 0f); lineTo(-1f, -8f); lineTo(-1f, -3.5f)
+        cubicTo(8f, -3f, 12f, .5f, 13f, 7.5f)
+        cubicTo(9f, 4.5f, 5f, 2.5f, -1f, 3.5f)
+        lineTo(-1f, 8f); close()
     }
 
     private fun signalStatus(): String = when {
@@ -472,8 +501,11 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 invalidate()
             }
             val sendIndex = bus + if (aux) 0 else 4
+            val sendTap = if (send) (if ((if (aux) state.auxPre else state.fxPre)[bus]) "PRE" else "POST") else null
             strip(c, x, channel, value, meters[index], page == Page.GAIN, width = stripWidth, set = write,
-                keys = !send, muteLit = if (send) channel.sendMute[sendIndex]
+                source = if (send) "${if (aux) "AUX" else "FX"} ${bus + 1} · $sendTap" else sourceLabel(channel),
+                tone = if (aux) Tone.TEAL else if (send) Tone.PURPLE else channel.tone,
+                showSolo = !send, keys = !send, muteLit = if (send) channel.sendMute[sendIndex]
                     else channel.mute || (state.effectiveMuteMask() and (1 shl index)) != 0,
                 muteAction = if (send) ({ toggleSendMute(channel, sendIndex) }) else null) {
                 state.selected = index
@@ -1013,43 +1045,73 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             val band = channel.bands[state.band]
             val x = pane.left
             val w = pane.width()
-            key(c, "RESET", x, 49f, w, 43f, style = "wide") {
-                val values = defaultBands()
-                values.forEachIndexed { i, new ->
+            fun eqKey(label: String, row: Int, active: Boolean = false, action: () -> Unit) =
+                key(c, label, x, 49f + 42f * row, w, 38f, active, "wide", action)
+            fun updateEq() { state.changed(); graph.dirty(); invalidate() }
+            eqKey("RESET", 0) {
+                defaultBands().forEachIndexed { i, new ->
                     channel.bands[i].hz = new.hz
                     channel.bands[i].db = 0f
                     channel.bands[i].q = new.q
                 }
                 channel.highPass = 0f
                 channel.lowPass = 0f
-                state.changed(); graph.dirty(); invalidate()
+                channel.deEsser = false
+                channel.deEsserFrequency = DS_DEFAULT_HZ
+                channel.deEsserThreshold = -26f
+                channel.deEsserDepth = 8f
+                graph.selectEqHandle(0)
+                state.band = 0
+                updateEq()
             }
-            key(c, "BYPASS", x, 107f, w, 43f, !channel.eqOn, "wide") {
-                channel.eqOn = !channel.eqOn; state.changed(); graph.dirty(); invalidate()
+            eqKey("EQ BYPASS", 1, !channel.eqOn) { channel.eqOn = !channel.eqOn; updateEq() }
+            eqKey("PRESETS", 2) { eqPresets(channel) }
+            eqKey("RTA", 3, channel.rta) {
+                channel.rta = !channel.rta; setAnalysisTarget(-1); state.changed(false); refresh()
+            }
+            eqKey("HPF", 4, channel.highPass > 0f && channel.eqOn) {
+                channel.highPass = if (channel.highPass > 0f) 0f else 65f
+                if (channel.highPass > 0f) channel.eqOn = true
+                graph.selectEqHandle(DspGraph.HPF_HANDLE)
+                updateEq()
+            }
+            eqKey("LPF", 5, channel.lowPass > 0f && channel.eqOn) {
+                channel.lowPass = if (channel.lowPass > 0f) 0f else 13000f
+                if (channel.lowPass > 0f) channel.eqOn = true
+                graph.selectEqHandle(DspGraph.LPF_HANDLE)
+                updateEq()
             }
             if (state.editingMain) {
-                key(c, "PRESETS", x, 166f, w, 43f, style = "wide") { eqPresets(channel) }
-                key(c, "RTA", x, 224f, w, 43f, channel.rta, "wide") {
-                    channel.rta = !channel.rta; setAnalysisTarget(-1); state.changed(false); refresh()
-                }
-                key(c, "LIMITER", x, 282f, w, 43f, style = "wide") { show(Page.LIMITER) }
+                eqKey("LIMITER", 6) { show(Page.LIMITER) }
             } else {
-                key(c, "RTA", x, 166f, w, 43f, channel.rta, "wide") {
-                    channel.rta = !channel.rta; setAnalysisTarget(-1); state.changed(false); refresh()
+                eqKey("DE-ESSER", 6, channel.deEsser) {
+                    channel.deEsser = !channel.deEsser
+                    graph.selectEqHandle(DspGraph.DS_HANDLE)
+                    updateEq()
+                    refresh()
                 }
-                key(c, "DE-ESSER", x, 224f, w, 43f, channel.deEsser, "wide") {
-                    editDeEsser(channel)
+                eqKey("DS SETUP", 7, showEqControls && graph.eqHandle == DspGraph.DS_HANDLE) {
+                    graph.selectEqHandle(DspGraph.DS_HANDLE)
+                    showEqControls = true
+                    refresh()
                 }
-                key(c, "PRESETS", x, 282f, w, 43f, style = "wide") { eqPresets(channel) }
-            }
-            key(c, "HPF / LPF", x, 340f, w, 43f, channel.highPass > 0f || channel.lowPass > 0f, "wide") {
-                editCutFilters(channel)
             }
             click(5f, 352f, min(204f, area.right - 12f), 41f) {
                 showEqControls = !showEqControls
                 refresh()
             }
-            if (showEqControls) {
+            if (showEqControls && graph.eqHandle == DspGraph.DS_HANDLE) {
+                val left = if (canvasWidth < 510f) 112f else 205f
+                val step = (pane.left - left - 6f) / 2f
+                horizontal(c, "THRESHOLD", left, 349f, step - 5f, channel.deEsserThreshold,
+                    -54f, -6f, formatDb(channel.deEsserThreshold, false)) {
+                    channel.deEsserThreshold = it; updateEq()
+                }
+                horizontal(c, "MAX REDUCTION", left + step, 349f, step - 5f, channel.deEsserDepth,
+                    0f, 15f, formatDb(channel.deEsserDepth, false)) {
+                    channel.deEsserDepth = it; updateEq()
+                }
+            } else if (showEqControls && graph.eqHandle < PEQ_BANDS) {
                 val left = if (canvasWidth < 510f) 112f else 205f
                 val step = (pane.left - left - 6f) / 3f
                 val sliderWidth = step - 5f
@@ -1461,69 +1523,6 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         dynamicsButtons(c, left, width, true)
     }
 
-    private fun editCutFilters(channel: Channel) {
-        val panel = android.widget.LinearLayout(host).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(24, 4, 24, 12)
-        }
-        val high = dialogSlider(panel, "High-pass", 0, 400, channel.highPass.toInt()) {
-            if (it < 20) "Off" else "$it Hz"
-        }
-        val low = dialogSlider(panel, "Low-pass", 0, 200, (channel.lowPass / 100f).roundToInt()) {
-            if (it < 20) "Off" else "${it * 100} Hz"
-        }
-        AlertDialog.Builder(host).setTitle("${channel.name} · HPF / LPF").setView(panel)
-            .setNegativeButton("Cancel", null).setPositiveButton("Apply") { _, _ ->
-                channel.highPass = high.progress.takeIf { it >= 20 }?.toFloat() ?: 0f
-                channel.lowPass = low.progress.takeIf { it >= 20 }?.times(100f) ?: 0f
-                if (channel.highPass > 0f || channel.lowPass > 0f) channel.eqOn = true
-                state.changed(); graph.dirty(); invalidate()
-            }.show()
-    }
-
-    private fun editDeEsser(channel: Channel) {
-        val panel = android.widget.LinearLayout(host).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(24, 4, 24, 12)
-        }
-        val enabled = android.widget.CheckBox(host).apply {
-            text = "Enabled"
-            isChecked = channel.deEsser
-            panel.addView(this)
-        }
-        val threshold = dialogSlider(panel, "Threshold", -54, -6, channel.deEsserThreshold.toInt()) { "$it dBFS" }
-        val depth = dialogSlider(panel, "Maximum reduction", 0, 15, channel.deEsserDepth.toInt()) { "$it dB" }
-        AlertDialog.Builder(host).setTitle("${channel.name} · De-esser").setView(panel)
-            .setNegativeButton("Cancel", null).setPositiveButton("Apply") { _, _ ->
-                channel.deEsser = enabled.isChecked
-                channel.deEsserThreshold = (threshold.progress - 54).toFloat()
-                channel.deEsserDepth = depth.progress.toFloat()
-                state.changed(); invalidate()
-            }.show()
-    }
-
-    private fun dialogSlider(
-        panel: android.widget.LinearLayout, label: String, minimum: Int, maximum: Int,
-        initial: Int, display: (Int) -> String
-    ): android.widget.SeekBar {
-        val caption = android.widget.TextView(host)
-        panel.addView(caption)
-        return android.widget.SeekBar(host).apply {
-            max = maximum - minimum
-            progress = (initial - minimum).coerceIn(0, max)
-            contentDescription = label
-            caption.text = "$label · ${display(progress + minimum)}"
-            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-                override fun onStartTrackingTouch(bar: android.widget.SeekBar) = Unit
-                override fun onStopTrackingTouch(bar: android.widget.SeekBar) = Unit
-                override fun onProgressChanged(bar: android.widget.SeekBar, progress: Int, fromUser: Boolean) {
-                    caption.text = "$label · ${display(progress + minimum)}"
-                }
-            })
-            panel.addView(this)
-        }
-    }
-
     private fun eqPresets(channel: Channel) {
         val master = channel === state.main
         val choices = if (master) arrayOf("Flat", "Warm", "Clarity", "Live PA") else arrayOf("Flat", "Vocal", "Owner reference")
@@ -1532,7 +1531,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 val band = channel.bands[index]
                 band.q = default.q
                 band.hz = default.hz
-                band.db = if (index == 3) 0f else if (master) when(choice) { 1 -> floatArrayOf(2f,-1f,0f)[index]; 2 -> floatArrayOf(-1f,1f,2f)[index]; 3 -> floatArrayOf(-3f,-1f,1f)[index]; else -> 0f } else when (choice) { 0 -> 0f; 1 -> vocalPreset[index]; else -> default.db }
+                band.db = if (index >= 3) 0f else if (master) when(choice) { 1 -> floatArrayOf(2f,-1f,0f)[index]; 2 -> floatArrayOf(-1f,1f,2f)[index]; 3 -> floatArrayOf(-3f,-1f,1f)[index]; else -> 0f } else when (choice) { 0 -> 0f; 1 -> vocalPreset[index]; else -> default.db }
             }
             if (master) channel.eqOn = true
             state.changed()

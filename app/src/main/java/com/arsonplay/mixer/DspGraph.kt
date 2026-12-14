@@ -33,23 +33,28 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
     )
     private val previewTransform = android.graphics.Matrix()
     private val area = Path()
-    private val bands = Array(4) { Path() }
+    private val dsBand = Path()
+    private val dsArea = Path()
+    private val bands = Array(PEQ_BANDS) { Path() }
     private val telemetry = Path()
     private val secondary = Path()
     private val xPositions = FloatArray(145) { it / 144f }
     private val frequencies = DoubleArray(145) { 20.0 * 1000.0.pow(it / 144.0) }
-    private val handleX = FloatArray(4)
-    private val handleY = FloatArray(4)
+    private val handleX = FloatArray(PEQ_BANDS + 3)
+    private val handleY = FloatArray(PEQ_BANDS + 3)
     private var handleCount = 0
     private var dragIndex = -1
     private var graphDirty = true
     private var lastPage = Page.EQ
     private var lastWidth = 0f
+    var eqHandle = 0
+        private set
+    fun selectEqHandle(index: Int) { eqHandle = index }
     private var dragX = 0f
     private var dragY = 0f
     private var dragHandleX = 0f
     private var dragHandleY = 0f
-    private var shade = arrayOfNulls<LinearGradient>(4)
+    private var shade = arrayOfNulls<LinearGradient>(PEQ_BANDS)
     private var telemetryShade: LinearGradient? = null
     private var preShade: LinearGradient? = null
     private var postShade: LinearGradient? = null
@@ -120,7 +125,10 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             dragY = y
             dragHandleX = handleX[dragIndex]
             dragHandleY = handleY[dragIndex]
-            if (page == Page.EQ) state.band = dragIndex
+            if (page == Page.EQ) {
+                eqHandle = dragIndex
+                if (dragIndex < PEQ_BANDS) state.band = dragIndex
+            }
         }
     }
 
@@ -132,8 +140,18 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         val channel = state.channel
         when (page) {
             Page.EQ -> {
-                channel.bands[index].hz = 20f * 1000f.pow(nx)
-                channel.bands[index].db = ny * 36f - 18f
+                // A touch selects a handle. Movement is the explicit edit.
+                if (x == dragX && y == dragY) return false
+                val hz = 20f * 1000f.pow(nx)
+                when (index) {
+                    HPF_HANDLE -> { channel.highPass = hz.coerceIn(20f, 400f); channel.eqOn = true }
+                    LPF_HANDLE -> { channel.lowPass = hz.coerceIn(2000f, 20000f); channel.eqOn = true }
+                    DS_HANDLE -> { channel.deEsserFrequency = hz.coerceIn(2500f, 12000f); channel.deEsser = true }
+                    else -> {
+                        channel.bands[index].hz = hz
+                        channel.bands[index].db = ny * 36f - 18f
+                    }
+                }
             }
             Page.COMP -> {
                 if (index == 0) channel.comp[0] = nx * 90f - 90f
@@ -189,6 +207,12 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         h.graphFill(c, area, plot.top, plot.bottom, if (isGate) Tone.GREEN.color else CYAN)
         if (eq) {
             if (live && state.channel.rta && spectrumReady) drawSpectrum(c)
+            if (!state.editingMain && state.channel.deEsser) {
+                h.graphFill(c, dsArea, plot.top, plot.bottom, Tone.GREEN.color)
+                h.line(c, handleX[DS_HANDLE], plot.top, handleX[DS_HANDLE], plot.bottom,
+                    h.tint(Tone.GREEN.color, 105), 1f)
+                h.graphStroke(c, dsBand, h.tint(Tone.GREEN.color, 170), 1.2f)
+            }
             for (i in bands.indices) {
                 fill(c, bands[i], shade[i])
                 stroke(c, bands[i], h.tint(state.channel.bands[i].tone.color, 110), .65f)
@@ -207,10 +231,19 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         h.graphStroke(c, response, if (eq) INK else if (isGate) 0xff80d8b3.toInt() else CYAN, 2f)
         c.restore()
         for (i in 0 until handleCount) {
-            val active = if (eq) i == state.band else i == 0
-            val color = if (eq) state.channel.bands[i].tone.color else if (i == 0) Tone.GOLD.color
-                else if (isGate) Tone.GREEN.color else CYAN
-            val label = if (eq) bandLabels[i] else if (i == 0) "T" else if (isGate) "D" else "R"
+            val active = if (eq) i == eqHandle else i == 0
+            val color = if (eq) when (i) {
+                HPF_HANDLE -> Tone.BLUE.color
+                LPF_HANDLE -> Tone.COPPER.color
+                DS_HANDLE -> Tone.GREEN.color
+                else -> state.channel.bands[i].tone.color
+            } else if (i == 0) Tone.GOLD.color else if (isGate) Tone.GREEN.color else CYAN
+            val label = if (eq) when (i) {
+                HPF_HANDLE -> "HPF"
+                LPF_HANDLE -> "LPF"
+                DS_HANDLE -> "DS"
+                else -> bandLabels[i]
+            } else if (i == 0) "T" else if (isGate) "D" else "R"
             h.handle(c, handleX[i], handleY[i], color, label, active || i == dragIndex, i == dragIndex)
         }
         drawLabels(c, eq, isGate, live, gr)
@@ -304,7 +337,25 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             handleX[i] = frequencyX(band.hz)
             handleY[i] = toY(band.db, -18f, 18f)
         }
-        handleCount = channel.bands.size
+        handleX[HPF_HANDLE] = frequencyX(channel.highPass.takeIf { it > 0f } ?: 65f)
+        handleY[HPF_HANDLE] = toY(-3f, -18f, 18f)
+        handleX[LPF_HANDLE] = frequencyX(channel.lowPass.takeIf { it > 0f } ?: 13000f)
+        handleY[LPF_HANDLE] = toY(-3f, -18f, 18f)
+        handleX[DS_HANDLE] = frequencyX(channel.deEsserFrequency)
+        handleY[DS_HANDLE] = toY(-8f, -18f, 18f)
+        handleCount = if (state.editingMain) DS_HANDLE else DS_HANDLE + 1
+        if (eqHandle >= handleCount) eqHandle = state.band
+        dsBand.rewind()
+        if (!state.editingMain && channel.deEsser) {
+            val w = 2 * PI * min(channel.deEsserFrequency.toDouble(), rate * .34) / rate
+            val alpha = sin(w) / 1.9
+            val detector = Peaking(alpha, 0.0, -alpha, 1 + alpha, -2 * cos(w), 1 - alpha)
+            for (i in xPositions.indices) {
+                val db = detector.dbAt(frequencies[i], rate)
+                point(dsBand, i, toX(xPositions[i]), toY(-8f + db, -18f, 18f))
+            }
+            closeArea(dsArea, dsBand, plot.left, plot.right, plot.bottom)
+        }
     }
 
     private fun updateDynamics(gate: Boolean) {
@@ -362,9 +413,15 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             if (live && state.channel.rta && spectrumReady) {
                 for (i in 0..3) h.text(c, rtaLabels[i], plot.right + 4f, plot.top + plot.height()*i/3f, 7f, DIM, Paint.Align.LEFT)
             }
-            val band = state.channel.bands[state.band]
-            h.text(c, "BAND ${state.band + 1}   ${band.hz.toInt()} Hz    ${"%.1f".format(java.util.Locale.US, band.db)} dB    Q ${"%.1f".format(java.util.Locale.US, band.q)}",
-                15f, 370f, if (touchBounds.width() < 300) 7f else 12f, CYAN, Paint.Align.LEFT)
+            val channel = state.channel
+            val band = channel.bands[state.band]
+            val readout = when (eqHandle) {
+                HPF_HANDLE -> if (channel.highPass > 0f) "HPF  ${channel.highPass.toInt()} Hz" else "HPF  OFF"
+                LPF_HANDLE -> if (channel.lowPass > 0f) "LPF  ${channel.lowPass.toInt()} Hz" else "LPF  OFF"
+                DS_HANDLE -> "DS  ${channel.deEsserFrequency.toInt()} Hz  ${if (channel.deEsser) "ON" else "OFF"}"
+                else -> "BAND ${state.band + 1}   ${band.hz.toInt()} Hz    ${"%.1f".format(java.util.Locale.US, band.db)} dB    Q ${"%.1f".format(java.util.Locale.US, band.q)}"
+            }
+            h.text(c, readout, 15f, 370f, if (touchBounds.width() < 300) 7f else 12f, CYAN, Paint.Align.LEFT)
         } else {
             val labels = if (gate) gateTicks else compTicks
             for (i in labels.indices) {
@@ -483,10 +540,13 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         return Peaking(1 + alpha * a, b, 1 - alpha * a, 1 + alpha / a, b, 1 - alpha / a)
     }
 
-    private companion object {
+    companion object {
         val pages = setOf(Page.EQ, Page.COMP, Page.GATE)
         val dash = android.graphics.DashPathEffect(floatArrayOf(4f, 5f), 0f)
-        val bandLabels = arrayOf("1", "2", "3", "4")
+        private val bandLabels = Array(PEQ_BANDS) { (it + 1).toString() }
+        const val HPF_HANDLE = PEQ_BANDS
+        const val LPF_HANDLE = PEQ_BANDS + 1
+        const val DS_HANDLE = PEQ_BANDS + 2
         val freqTicks = floatArrayOf(20f, 50f, 100f, 200f, 500f, 1000f, 2000f, 5000f, 10000f, 20000f)
         val freqLabels = arrayOf("20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k")
         val rtaLabels = arrayOf("0","−30","−60","−90")

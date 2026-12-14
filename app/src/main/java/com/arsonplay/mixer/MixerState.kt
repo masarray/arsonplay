@@ -27,9 +27,12 @@ internal enum class Tone(val asset: String, val rgb: Int) {
 }
 
 internal data class Band(var hz: Float, var db: Float, var q: Float, val tone: Tone)
+internal const val PEQ_BANDS = 5
+internal const val DS_DEFAULT_HZ = 6500f
 internal fun defaultBands() = arrayOf(
     Band(155f, 9.6f, 1f, Tone.GREEN), Band(1800f, -5.5f, 1.6f, Tone.RUBY),
-    Band(5000f, -0.5f, 2.4f, Tone.PURPLE), Band(10000f, 0f, 1f, Tone.GOLD)
+    Band(5000f, -0.5f, 2.4f, Tone.PURPLE), Band(10000f, 0f, 1f, Tone.GOLD),
+    Band(15500f, 0f, 1f, Tone.ICE)
 )
 
 internal class Channel(val id: String, val originalName: String, val tone: Tone, val initialLevel: Float, val defaultInput: String) {
@@ -51,6 +54,7 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
     var gateOn = false
     var rta = true
     var deEsser = false
+    var deEsserFrequency = DS_DEFAULT_HZ
     var deEsserThreshold = -26f
     var deEsserDepth = 8f
     var highPass = 0f
@@ -66,7 +70,7 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
         .put("level", level).put("trim", trim).put("mute", mute).put("solo", solo)
         .put("pan", pan).put("eqOn", eqOn).put("compOn", compOn).put("gateOn", gateOn)
         .put("rta", rta).put("deEsser", deEsser)
-        .put("deEsserThreshold", deEsserThreshold).put("deEsserDepth", deEsserDepth)
+        .put("deEsserFrequency", deEsserFrequency).put("deEsserThreshold", deEsserThreshold).put("deEsserDepth", deEsserDepth)
         .put("highPass", highPass).put("lowPass", lowPass)
         .put("aux", JSONArray(aux.toList())).put("fx", JSONArray(fx.toList()))
         .put("sendMute", JSONArray(sendMute.toList()))
@@ -87,6 +91,7 @@ internal class Channel(val id: String, val originalName: String, val tone: Tone,
         rta = data.optBoolean("rta", true)
         // Values created before schema 5 lacked actual processing.
         deEsser = data.has("deEsserThreshold") && data.optBoolean("deEsser")
+        deEsserFrequency = data.number("deEsserFrequency", DS_DEFAULT_HZ, 2500f, 12000f)
         deEsserThreshold = data.number("deEsserThreshold", -26f, -54f, -6f)
         deEsserDepth = data.number("deEsserDepth", 8f, 0f, 15f)
         highPass = data.number("highPass", 0f, 0f, 400f).let { if (it < 20f) 0f else it }
