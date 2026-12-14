@@ -788,7 +788,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_arsonplay_mixer_NativeAudio_setBrowse
     env->GetFloatArrayRegion(controls, 0, count, values.data());
     if (!env->ExceptionCheck()) arsonplay::browser::setSpatialControls(values);
 }
-extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_browserSonKuAzimuth(JNIEnv*, jobject) {
+extern "C" JNIEXPORT jfloat JNICALL Java_com_arsonplay_mixer_NativeAudio_browserSonKuAzimuth(JNIEnv*, jobject) {
     return arsonplay::browser::azimuth();
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_arsonplay_mixer_NativeAudio_browserSonKuStatus(JNIEnv*, jobject) {

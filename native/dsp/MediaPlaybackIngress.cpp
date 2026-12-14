@@ -59,15 +59,15 @@ private:
 
 BrowserSpatialSettings browserSpatialSettings;
 
+template<bool TrackAzimuth>
 class MediaLane {
 public:
     explicit MediaLane(const BrowserSpatialSettings* controls = nullptr) : settings(controls) {}
 
-    PcmSource queue;
+    PcmSource<TrackAzimuth> queue;
     dsp::SonKuInsert spatial;
     std::atomic<bool> enabled{false};
     std::atomic<media::SpatialStatus> status{media::SpatialStatus::Waiting};
-    std::atomic<int> azimuth{-1};
     const BrowserSpatialSettings* settings = nullptr;
     unsigned appliedSettings = 0;
     unsigned preparedRate=0;
@@ -75,7 +75,6 @@ public:
     std::atomic<unsigned> liveTarget{0};
     void reset() noexcept {
         queue.reset();preparedRate=0;prepared=false;
-        azimuth.store(-1,std::memory_order_relaxed);
         liveTarget.store(0, std::memory_order_release);
         status.store(media::SpatialStatus::Waiting,std::memory_order_release);
     }
@@ -99,19 +98,25 @@ public:
             left[i]=std::isfinite(stereo[2*i])?stereo[2*i]:0.f;
             right[i]=std::isfinite(stereo[2*i+1])?stereo[2*i+1]:0.f;
         }
+        float firstAngle = -1.f, endAngle = -1.f;
         if (prepared) {
             if (requested && settings) settings->apply(spatial, appliedSettings);
+            if constexpr (TrackAzimuth) if (requested) firstAngle = wrapAzimuth(spatial.azimuth());
             spatial.process(left.data(), right.data(), static_cast<int>(count), requested);
+            if constexpr (TrackAzimuth) if (requested) endAngle = wrapAzimuth(spatial.azimuth());
         }
-        azimuth.store(requested && prepared ? static_cast<int>(std::fmod(spatial.azimuth() + 360., 360.)) : -1,
-            std::memory_order_relaxed);
         for(unsigned i=0;i<count;++i){clean[2*i]=left[i];clean[2*i+1]=right[i];}
-        return queue.push(clean.data(),count,rate);
+        return queue.push(clean.data(),count,rate,firstAngle,endAngle);
+    }
+
+private:
+    static float wrapAzimuth(double angle) noexcept {
+        return static_cast<float>(std::fmod(angle + 360., 360.));
     }
 };
 static_assert(std::atomic<media::SpatialStatus>::is_always_lock_free);
-MediaLane playerLane;
-MediaLane browserLane{&browserSpatialSettings};
+MediaLane<false> playerLane;
+MediaLane<true> browserLane{&browserSpatialSettings};
 }
 namespace media {
 void resetDecoded() noexcept {playerLane.reset();}
@@ -147,7 +152,7 @@ void setPlaying(bool enabled) noexcept {browserLane.queue.playing(enabled);}
 unsigned pending() noexcept {return browserLane.queue.pending();}
 void setSpatialEnabled(bool enabled) noexcept {browserLane.enabled.store(enabled,std::memory_order_release);}
 media::SpatialStatus spatialStatus() noexcept {return browserLane.status.load(std::memory_order_acquire);}
-int azimuth() noexcept {return browserLane.azimuth.load(std::memory_order_relaxed);}
+float azimuth() noexcept {return browserLane.queue.renderedAzimuth();}
 unsigned pushDecoded(const float* pcm,unsigned n,unsigned rate) noexcept {return browserLane.push(pcm,n,rate);}
 void render(StereoFrame* out,unsigned n,unsigned rate) noexcept {browserLane.queue.render(out,n,rate,browserLane.liveTarget.load(std::memory_order_acquire));}
 }
