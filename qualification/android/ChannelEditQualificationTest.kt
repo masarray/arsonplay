@@ -176,6 +176,38 @@ class ChannelEditQualificationTest {
                     assertTrue(channel.lowPass in 6000f..10000f)
                     slide(664f, 197f, 630f, 161f) // Band 5
                     assertTrue(channel.bands[4].db > 3f)
+                    val fifth = channel.bands[4]
+                    val hz = fifth.hz
+                    val db = fifth.db
+                    val originalQ = fifth.q
+                    fun twoFingers(action: Int, first: Float, second: Float) {
+                        val time = SystemClock.uptimeMillis()
+                        val pointers = Array(2) { index -> MotionEvent.PointerProperties().apply {
+                            id = index * 3
+                            toolType = MotionEvent.TOOL_TYPE_FINGER
+                        } }
+                        val coords = Array(2) { index -> MotionEvent.PointerCoords().apply {
+                            x = if (index == 0) first else second
+                            y = 120f
+                            pressure = 1f
+                        } }
+                        val event = MotionEvent.obtain(time, time, action, 2, pointers, coords, 0, 0,
+                            1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+                        view.onTouchEvent(event)
+                        event.recycle()
+                    }
+                    touch(MotionEvent.ACTION_DOWN, 330f, 120f)
+                    twoFingers(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 330f, 510f)
+                    twoFingers(MotionEvent.ACTION_MOVE, 368f, 472f)
+                    assertTrue(fifth.q > originalQ * 1.5f)
+                    twoFingers(MotionEvent.ACTION_MOVE, 288f, 552f)
+                    assertTrue(fifth.q < originalQ)
+                    twoFingers(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 288f, 552f)
+                    touch(MotionEvent.ACTION_MOVE, 460f, 260f)
+                    touch(MotionEvent.ACTION_UP, 460f, 260f)
+                    assertEquals(hz, fifth.hz, 0f)
+                    assertEquals(db, fifth.db, 0f)
+                    view.draw(canvas)
                     slide(581f, 256f, 604f, 256f) // DS focus
                     assertTrue(channel.deEsserFrequency > 7200f)
                     val peq = state.exportSession()

@@ -9,7 +9,10 @@ import android.graphics.RectF
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.log10
+import kotlin.math.sign
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -278,7 +281,62 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         if (collecting) hits += Hit(RectF(l, t, l + w, t + h), drag = onDrag, fader = fader)
     }
 
+    private class EqPinch(val first: Int, val second: Int, val band: Band,
+        val startSpan: Float, val startQ: Float, var active: Boolean = true)
+
+    private var eqPinch: EqPinch? = null
+
+    private fun handleEqPinch(event: MotionEvent): Boolean {
+        fun span(first: Int, second: Int) = hypot(
+            event.getX(first) - event.getX(second), event.getY(first) - event.getY(second)
+        ) / scale
+        val gesture = eqPinch
+        if (gesture != null) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> if (gesture.active && state.page == Page.EQ &&
+                    state.channel.bands[state.band] === gesture.band) {
+                    val first = event.findPointerIndex(gesture.first)
+                    val second = event.findPointerIndex(gesture.second)
+                    if (first >= 0 && second >= 0) {
+                        val delta = span(first, second) - gesture.startSpan
+                        val effective = gesture.startSpan + delta.sign * max(0f, abs(delta) - 3f)
+                        val next = (gesture.startQ * (gesture.startSpan / effective.coerceAtLeast(8f))
+                            .pow(1.5f)).coerceIn(.2f, 12f)
+                        if (abs(next - gesture.band.q) >= .001f) {
+                            gesture.band.q = next
+                            graph.dirty()
+                            state.changed()
+                            invalidate()
+                        }
+                    }
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    val released = event.getPointerId(event.actionIndex)
+                    if (released == gesture.first || released == gesture.second) gesture.active = false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> releaseTouch()
+            }
+            return true
+        }
+        if (event.actionMasked != MotionEvent.ACTION_POINTER_DOWN || event.pointerCount != 2 ||
+            state.page != Page.EQ || graph.eqHandle >= PEQ_BANDS ||
+            !graph.touchBounds.contains(downX, downY)) return false
+        val first = event.findPointerIndex(pointer)
+        val second = event.actionIndex
+        if (first < 0 || !graph.touchBounds.contains((event.getX(second) - originX) / scale,
+            (event.getY(second) - originY) / scale)) return false
+        val start = span(first, second)
+        if (start < 12f) return false
+        val band = state.channel.bands[state.band]
+        eqPinch = EqPinch(pointer, event.getPointerId(second), band, start, band.q)
+        graph.endTouch()
+        held = null
+        invalidate()
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (handleEqPinch(event)) return true
         val changeIndex = event.actionIndex
         val changeId = event.getPointerId(changeIndex)
         fun x(i: Int) = (event.getX(i) - originX) / scale
@@ -338,6 +396,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun releaseTouch() {
+        eqPinch = null
         graph.endTouch()
         pointer = -1
         held = null
