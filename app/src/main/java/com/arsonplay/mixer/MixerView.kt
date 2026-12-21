@@ -443,12 +443,17 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 page == Page.FX -> "FX ${state.fxBus + 1}"
                 else -> label
             }
-            key(c, mode, x, 2f, w, 37f, state.page == page) { show(page) }
-            if (state.page == page) {
-                val color = when (page) { Page.GAIN -> Tone.GOLD.color; Page.AUX -> Tone.TEAL.color
-                    Page.FX -> Tone.BLUE.color; else -> Tone.GREEN.color }
-                art.rect(c, x + w * .2f, 38f, x + w * .8f, 40f, color)
+            val color = when (page) {
+                Page.GAIN -> Tone.GOLD.color
+                Page.AUX -> Tone.TEAL.color
+                Page.FX -> Tone.PURPLE.color
+                Page.PLAYER -> Tone.BLUE.color
+                Page.IO -> Tone.COPPER.color
+                else -> Tone.GREEN.color
             }
+            val pressed = held?.bounds?.contains(x + w / 2f, 20f) == true
+            art.commandKey(c, mode, x, w, state.page == page || pressed, color)
+            click(x, 2f, w, 37f) { show(page) }
             x += step
         }
         button("MIX", Page.MIX)
@@ -456,7 +461,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         button("AUX", Page.AUX)
         button("FX", Page.FX)
         button(if (wide) "METERS" else "MTR", Page.METERS)
-        button(if (wide) "PLAYER" else "PLAY", Page.PLAYER)
+        button(if (wide) "BROWSER" else "WEB", Page.PLAYER)
         key(c, "❮", x, 2f, w, 37f) { changeBank(-1, count) }
         x += step
         key(c, "❯", x, 2f, w, 37f) { changeBank(1, count) }
@@ -916,12 +921,11 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             val pos = ((y - 119f) / 209f).coerceIn(0f, 1f)
             if (onPosition != null) onPosition(pos) else set(FaderLaw.value(pos, trim))
         }
-        art.rect(c, 0f, 317f, 116f, 349f, 0xff1e2325.toInt())
-        art.rect(c, 0f, 317f, 116f, 349f, art.tint(tone.color, 102))
-        art.rect(c, 0f, 317f, 116f, 319f, tone.color)
+        val selected = if (state.editingMain) channel === state.main else channel === state.channels[state.selected]
+        art.channelPlate(c, tone.color, selected)
         art.text(c, label.take(18), 57f, 329f, 11f, weight = 700)
-        art.text(c, source.take(23), 57f, 341.5f, 8f, DIM)
-        click(x, 361f, width, 32f, edit)
+        art.text(c, source.take(23), 57f, 341.5f, 8f, LABEL)
+        click(x, 359f, width, 34f, edit)
         c.restore()
     }
 

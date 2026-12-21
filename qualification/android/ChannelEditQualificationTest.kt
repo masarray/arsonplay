@@ -146,6 +146,14 @@ class ChannelEditQualificationTest {
                     val bitmap = Bitmap.createBitmap(873, 393, Bitmap.Config.ARGB_8888)
                     val canvas = Canvas(bitmap)
                     view.layout(0, 0, bitmap.width, bitmap.height)
+                    state.page = Page.MIX
+                    view.refresh()
+                    view.draw(canvas)
+                    context.openFileOutput("mixer-polish.png", 0).use {
+                        assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                    state.page = Page.EDIT
+                    view.refresh()
                     view.draw(canvas)
                     context.openFileOutput("channel-edit.png", 0).use {
                         assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))

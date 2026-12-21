@@ -50,6 +50,54 @@ internal class Hardware(context: Context) {
         intArrayOf(0xb5090e10.toInt(), 0x5e0e1518, 0xac090e10.toInt()),
         floatArrayOf(0f, .46f, 1f), Shader.TileMode.CLAMP)
 
+    private val commandCap = LinearGradient(0f, 0f, 0f, 27f,
+        0xffe1eaeb.toInt(), 0xff9aaaae.toInt(), Shader.TileMode.CLAMP)
+    private val commandAccents = HashMap<Int, LinearGradient>()
+    private val channelPlates = HashMap<Int, LinearGradient>()
+
+    fun commandKey(c: Canvas, label: String, x: Float, w: Float, active: Boolean, accent: Int) {
+        c.save()
+        c.translate(x, 8f)
+        rounded(c, 0f, 1f, w, 28f, 3f, Color.BLACK)
+        if (active) rounded(c, -.8f, -1f, w + .8f, 27f, 4f, tint(accent, 78))
+        c.save()
+        c.clipRect(1f, 1f, w - 1f, 25f)
+        val surface = if (active) commandAccents.getOrPut(accent) {
+            LinearGradient(0f, 0f, 0f, 25f, mixColor(0xff21363c.toInt(), accent, .44f),
+                0xff101b20.toInt(), Shader.TileMode.CLAMP)
+        } else commandCap
+        shade(c, surface, 1f, 1f, w - 1f, 25f)
+        c.restore()
+        line(c, 3f, 1.5f, w - 3f, 1.5f, if (active) tint(accent, 210) else 0xfff9ffff.toInt(), .8f)
+        if (active) line(c, w * .16f, 29f, w * .84f, 29f, accent, 1.5f)
+        text(c, label, w / 2f, 13f, when {
+            w < 26f -> 6f
+            w < 43f -> 8f
+            else -> 10f
+        }, if (active) 0xfff1fbff.toInt() else 0xff152025.toInt(), weight = 700)
+        c.restore()
+    }
+
+    fun channelPlate(c: Canvas, accent: Int, selected: Boolean) {
+        val surface = channelPlates.getOrPut(accent) {
+            LinearGradient(0f, 317f, 0f, 349f, mixColor(0xff111b21.toInt(), accent, .30f),
+                0xff0b1216.toInt(), Shader.TileMode.CLAMP)
+        }
+        shade(c, surface, 0f, 317f, 116f, 349f)
+        line(c, 1f, 317.7f, 115f, 317.7f, tint(accent, if (selected) 255 else 172), 1.35f)
+        if (selected) {
+            rect(c, 0f, 315f, 116f, 317f, tint(accent, 42))
+            line(c, 111f, 326f, 114f, 329f, INK, 1f)
+            line(c, 114f, 329f, 111f, 332f, INK, 1f)
+        }
+    }
+
+    private fun mixColor(a: Int, b: Int, amount: Float): Int {
+        fun blend(start: Int, end: Int) = (start + (end - start) * amount).roundToInt()
+        return Color.rgb(blend(Color.red(a), Color.red(b)), blend(Color.green(a), Color.green(b)),
+            blend(Color.blue(a), Color.blue(b)))
+    }
+
     fun fxPanel(c: Canvas, left: Float, right: Float) {
         rounded(c, left - 1f, 46f, right + 1f, 389f, 4f, Color.BLACK)
         shade(c, texture, left, 47f, right, 388f)
@@ -332,6 +380,8 @@ internal class Hardware(context: Context) {
         shade(c, texture, 0f, 0f, width, 393f)
         rect(c, 0f, 0f, width, 393f, 0xa90a0d0e.toInt())
         shade(c, headerShade, 0f, 0f, width, 44f)
+        line(c, 0f, 42f, width, 42f, 0xff314149.toInt(), 1f)
+        line(c, 0f, 43f, width, 43f, Color.BLACK, 1f)
     }
 
     fun strip(c: Canvas) = shade(c, stripShade, 0f, 0f, 116f, 349f)
