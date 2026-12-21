@@ -436,6 +436,12 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val step = (canvasWidth - brand - if (wide) 42f else 22f) / 11f
         val w = min(60f, step - if (wide) 4f else 2f)
         var x = brand + 2f
+        fun command(label: String, selected: Boolean = false, action: () -> Unit) {
+            val pressed = held?.bounds?.contains(x + w / 2f, 20f) == true
+            art.commandKey(c, label, x, w, selected, pressed)
+            click(x, 2f, w, 37f, action)
+            x += step
+        }
         fun button(label: String, page: Page) {
             val mode = when {
                 state.page != page -> label
@@ -443,18 +449,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 page == Page.FX -> "FX ${state.fxBus + 1}"
                 else -> label
             }
-            val color = when (page) {
-                Page.GAIN -> Tone.GOLD.color
-                Page.AUX -> Tone.TEAL.color
-                Page.FX -> Tone.PURPLE.color
-                Page.PLAYER -> Tone.BLUE.color
-                Page.IO -> Tone.COPPER.color
-                else -> Tone.GREEN.color
-            }
-            val pressed = held?.bounds?.contains(x + w / 2f, 20f) == true
-            art.commandKey(c, mode, x, w, state.page == page || pressed, color)
-            click(x, 2f, w, 37f) { show(page) }
-            x += step
+            command(mode, state.page == page) { show(page) }
         }
         button("MIX", Page.MIX)
         button("GAIN", Page.GAIN)
@@ -462,16 +457,14 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         button("FX", Page.FX)
         button(if (wide) "METERS" else "MTR", Page.METERS)
         button(if (wide) "BROWSER" else "WEB", Page.PLAYER)
-        key(c, "❮", x, 2f, w, 37f) { changeBank(-1, count) }
-        x += step
-        key(c, "❯", x, 2f, w, 37f) { changeBank(1, count) }
-        x += step
+        command("❮") { changeBank(-1, count) }
+        command("❯") { changeBank(1, count) }
         val bankTag = if (wide) 40f else 20f
         art.text(c, "${state.bank + 1}–${min(state.bank + count, deck().size)}", x + bankTag * .45f, 23f, if (wide) 10f else 7f, LABEL)
         x += bankTag
         button("I/O", Page.IO)
         button("EDIT", Page.EDIT)
-        key(c, "MENU", x, 2f, w, 37f) { liveMenu() }
+        command("MENU") { liveMenu() }
     }
 
     private fun editorHeader(c: Canvas, title: String, detail: String) {

@@ -50,32 +50,26 @@ internal class Hardware(context: Context) {
         intArrayOf(0xb5090e10.toInt(), 0x5e0e1518, 0xac090e10.toInt()),
         floatArrayOf(0f, .46f, 1f), Shader.TileMode.CLAMP)
 
-    private val commandCap = LinearGradient(0f, 0f, 0f, 27f,
-        0xffe1eaeb.toInt(), 0xff9aaaae.toInt(), Shader.TileMode.CLAMP)
-    private val commandAccents = HashMap<Int, LinearGradient>()
     private val channelPlates = HashMap<Int, LinearGradient>()
 
-    fun commandKey(c: Canvas, label: String, x: Float, w: Float, active: Boolean, accent: Int) {
-        c.save()
-        c.translate(x, 8f)
-        rounded(c, 0f, 1f, w, 28f, 3f, Color.BLACK)
-        if (active) rounded(c, -.8f, -1f, w + .8f, 27f, 4f, tint(accent, 78))
-        c.save()
-        c.clipRect(1f, 1f, w - 1f, 25f)
-        val surface = if (active) commandAccents.getOrPut(accent) {
-            LinearGradient(0f, 0f, 0f, 25f, mixColor(0xff21363c.toInt(), accent, .44f),
-                0xff101b20.toInt(), Shader.TileMode.CLAMP)
-        } else commandCap
-        shade(c, surface, 1f, 1f, w - 1f, 25f)
-        c.restore()
-        line(c, 3f, 1.5f, w - 3f, 1.5f, if (active) tint(accent, 210) else 0xfff9ffff.toInt(), .8f)
-        if (active) line(c, w * .16f, 29f, w * .84f, 29f, accent, 1.5f)
-        text(c, label, w / 2f, 13f, when {
-            w < 26f -> 6f
-            w < 43f -> 8f
+    fun commandKey(c: Canvas, label: String, x: Float, width: Float, selected: Boolean, pressed: Boolean) {
+        // Exact SonKuPik K500 Perform key skins, scene 197:6116.
+        val active = selected || pressed
+        val asset = if (active) "k500/standard-on.png" else "k500/standard-off.png"
+        val capWidth = width.coerceAtMost(64f)
+        val capHeight = capWidth * (37f / 72f)
+        val centerX = x + width * .5f
+        val centerY = if (pressed) 21f else 20f
+        image(c, asset, centerX - capWidth * .5f, centerY - capHeight * .5f, capWidth, capHeight)
+        val fontSize = when {
+            width < 26f -> 6f
+            width < 43f -> 8f
             else -> 10f
-        }, if (active) 0xfff1fbff.toInt() else 0xff152025.toInt(), weight = 700)
-        c.restore()
+        }
+        text(c, label, centerX, centerY - .6f, fontSize,
+            if (active) 0xfff2fff5.toInt() else 0xff111b1f.toInt(), weight = 700)
+        if (selected) line(c, centerX - capWidth * .26f, 38f, centerX + capWidth * .26f,
+            38f, 0xff6ce995.toInt(), 1.2f)
     }
 
     fun channelPlate(c: Canvas, accent: Int, selected: Boolean) {
