@@ -30,7 +30,8 @@ public:
     static constexpr unsigned channels=14, dspStride=26, stride=29, masterSize=20;
     static constexpr unsigned main=channels*stride, flags=main+masterSize, sends=flags+6, buses=sends+channels*8;
     static constexpr unsigned sendMutes=buses+17, busMutes=sendMutes+channels*8, fxParams=busMutes+8;
-    static constexpr unsigned toneStride=12, tone=fxParams+8, pfl=tone+(channels+1)*toneStride, truePeak=pfl+1;
+    static constexpr unsigned extraPeq=8, extraPeqBands=6, dsFrequency=extraPeq+extraPeqBands*3;
+    static constexpr unsigned toneStride=dsFrequency+1, tone=fxParams+8, pfl=tone+(channels+1)*toneStride, truePeak=pfl+1;
     static constexpr unsigned liveMuteMask=truePeak+1, liveFxMute=liveMuteMask+1, monitorSource=liveFxMute+1;
     static constexpr unsigned monitorMe=monitorSource+1, monitorBand=monitorMe+1, auxEq=monitorBand+1, reverbDamping=auxEq+12, enhancer=reverbDamping+1, enhancerSize=8, count=enhancer+enhancerSize;
     static constexpr unsigned renderMain=channels*dspStride, renderSends=renderMain+masterSize, renderBuses=renderSends+channels*16, renderFx=renderBuses+9, renderTone=renderFx+8, renderPfl=renderTone+(channels+1)*toneStride, renderTruePeak=renderPfl+1;

@@ -218,10 +218,16 @@ class ChannelEditQualificationTest {
                     view.draw(canvas)
                     slide(581f, 256f, 604f, 256f) // DS focus
                     assertTrue(channel.deEsserFrequency > 7200f)
+                    tap(692f, 370f)
+                    assertEquals(9, state.band)
+                    slide(594f, 197f, 613f, 155f)
+                    assertTrue(channel.bands[9].db > 5f)
                     val peq = state.exportSession()
+                    channel.bands[9].db = 0f
                     channel.bands[4].db = 0f
                     channel.deEsserFrequency = DS_DEFAULT_HZ
                     assertTrue(state.importSession(peq))
+                    assertTrue(channel.bands[9].db > 5f)
                     assertTrue(channel.bands[4].db > 3f)
                     assertTrue(channel.deEsserFrequency > 7200f)
                     context.openFileOutput("peq-touch.png", 0).use {

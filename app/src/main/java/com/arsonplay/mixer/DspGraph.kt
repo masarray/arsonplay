@@ -150,6 +150,7 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
                     else -> {
                         channel.bands[index].hz = hz
                         channel.bands[index].db = ny * 36f - 18f
+                        channel.eqOn = true
                     }
                 }
             }

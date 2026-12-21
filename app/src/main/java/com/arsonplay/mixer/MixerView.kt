@@ -304,6 +304,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                             .pow(1.5f)).coerceIn(.2f, 12f)
                         if (abs(next - gesture.band.q) >= .001f) {
                             gesture.band.q = next
+                            state.channel.eqOn = true
                             graph.dirty()
                             state.changed()
                             invalidate()
@@ -1155,6 +1156,26 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             click(5f, 352f, min(204f, area.right - 12f), 41f) {
                 showEqControls = !showEqControls
                 refresh()
+            }
+            if (!showEqControls) {
+                val left = if (canvasWidth < 510f) 120f else 207f
+                val step = (area.right - left) / PEQ_BANDS
+                channel.bands.forEachIndexed { i, point ->
+                    val x = left + i * step
+                    val selected = graph.eqHandle == i
+                    val color = point.tone.color
+                    art.rounded(c, x, 358f, x + step - 2f, 383f, 3f,
+                        if (selected) art.tint(color, 72) else 0xff111c21.toInt())
+                    art.line(c, x + 2f, 359f, x + step - 4f, 359f, art.tint(color, 205), 1f)
+                    art.text(c, (i + 1).toString(), x + step / 2f - 1f, 371f,
+                        if (step < 19f) 7f else 10f, if (selected) INK else color, weight = 700)
+                    click(x, 352f, step - 2f, 41f) {
+                        state.band = i
+                        graph.selectEqHandle(i)
+                        showEqControls = true
+                        refresh()
+                    }
+                }
             }
             if (showEqControls && graph.eqHandle == DspGraph.DS_HANDLE) {
                 val left = if (canvasWidth < 510f) 112f else 205f
