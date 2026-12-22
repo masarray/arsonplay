@@ -107,10 +107,29 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         graphDirty = true
         previewsDirty = true
     }
+    private var cycleOnTap = false
+    private var moved = false
+
     fun endTouch() { dragIndex = -1 }
+
+    fun finishTap(x: Float, y: Float, page: Page): Boolean {
+        if (page != Page.EQ || dragIndex < 0 || !cycleOnTap || moved ||
+            hypot(x - dragX, y - dragY) > 4f) return false
+        for (offset in 1 until handleCount) {
+            val index = (dragIndex + offset) % handleCount
+            if (hypot(handleX[index] - handleX[dragIndex], handleY[index] - handleY[dragIndex]) > 15f ||
+                hypot(x - handleX[index], y - handleY[index]) > 24f) continue
+            eqHandle = index
+            if (index < PEQ_BANDS) state.band = index
+            return true
+        }
+        return false
+    }
 
     fun beginIfHandle(x: Float, y: Float, page: Page) {
         dragIndex = -1
+        cycleOnTap = false
+        moved = false
         if (page !in pages || !touchBounds.contains(x, y)) return
         var nearest = 24f
         for (i in 0 until handleCount) {
@@ -121,6 +140,12 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             }
         }
         if (dragIndex >= 0) {
+            if (page == Page.EQ &&
+                hypot(x - handleX[eqHandle], y - handleY[eqHandle]) <= 24f &&
+                hypot(handleX[eqHandle] - handleX[dragIndex], handleY[eqHandle] - handleY[dragIndex]) <= 15f) {
+                dragIndex = eqHandle
+                cycleOnTap = true
+            }
             dragX = x
             dragY = y
             dragHandleX = handleX[dragIndex]
@@ -141,7 +166,8 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
         when (page) {
             Page.EQ -> {
                 // A touch selects a handle. Movement is the explicit edit.
-                if (x == dragX && y == dragY) return false
+                if (!moved && hypot(x - dragX, y - dragY) <= 4f) return false
+                moved = true
                 val hz = 20f * 1000f.pow(nx)
                 when (index) {
                     HPF_HANDLE -> { channel.highPass = hz.coerceIn(20f, 400f); channel.eqOn = true }
@@ -229,9 +255,13 @@ internal class DspGraph(private val hardware: Hardware, private val state: Mixer
             h.line(c, plot.left, plot.bottom, plot.right, plot.top, 0x79617b83, .8f)
             paint.pathEffect = null
         }
-        h.graphStroke(c, response, if (eq) INK else if (isGate) 0xff80d8b3.toInt() else CYAN, 2f)
+        val liveEq = eq && state.channel.eqOn
+        h.graphStroke(c, response, if (liveEq) 0xffb8f5ff.toInt() else if (eq) INK
+            else if (isGate) 0xff80d8b3.toInt() else CYAN, if (eq) 2.9f else 2f, luminous = liveEq)
         c.restore()
-        for (i in 0 until handleCount) {
+        for (order in 0 until handleCount) {
+            val i = if (!eq) order else if (order == handleCount - 1) eqHandle
+                else if (order < eqHandle) order else order + 1
             val active = if (eq) i == eqHandle else i == 0
             val color = if (eq) when (i) {
                 HPF_HANDLE -> Tone.BLUE.color

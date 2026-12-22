@@ -233,6 +233,22 @@ class ChannelEditQualificationTest {
                     context.openFileOutput("peq-touch.png", 0).use {
                         assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
                     }
+                    // Two bands at the exact same point can both be selected without moving either.
+                    val topBand = channel.bands[9]
+                    val underlyingBand = channel.bands[4]
+                    underlyingBand.hz = topBand.hz
+                    underlyingBand.db = topBand.db
+                    tap(837f, 22f)
+                    tap(480f, 115f)
+                    val nodeX = 31f + 657f * kotlin.math.log10(topBand.hz / 20f) / 3f
+                    val nodeY = 329f - 264f * (topBand.db + 18f) / 36f
+                    val before = state.band
+                    val unchanged = topBand.copy()
+                    tap(nodeX, nodeY)
+                    assertTrue(state.band in listOf(4, 9) && before != state.band)
+                    tap(nodeX, nodeY)
+                    assertEquals(before, state.band)
+                    assertEquals(unchanged, topBand)
                     tap(837f, 22f)
                     assertEquals(Page.EDIT, state.page)
                     tap(480f, 260f)

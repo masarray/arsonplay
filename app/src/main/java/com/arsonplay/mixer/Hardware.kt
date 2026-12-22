@@ -66,7 +66,7 @@ internal class Hardware(context: Context) {
             width < 43f -> 8f
             else -> 10f
         }
-        text(c, label, centerX, centerY - .6f, fontSize,
+        text(c, label, centerX, centerY - 1.65f, fontSize,
             if (active) 0xfff2fff5.toInt() else 0xff111b1f.toInt(), weight = 700)
         if (selected) line(c, centerX - capWidth * .26f, 38f, centerX + capWidth * .26f,
             38f, 0xff6ce995.toInt(), 1.2f)
@@ -245,11 +245,16 @@ internal class Hardware(context: Context) {
         paint.shader = null
     }
 
-    fun graphStroke(c: Canvas, path: Path, color: Int, width: Float) {
+    fun graphStroke(c: Canvas, path: Path, color: Int, width: Float, luminous: Boolean = false) {
         paint.style = Paint.Style.STROKE
         paint.strokeJoin = Paint.Join.ROUND
+        if (luminous) {
+            paint.strokeWidth = width + 9f
+            paint.color = tint(color, 24)
+            c.drawPath(path, paint)
+        }
         paint.strokeWidth = width + 3.2f
-        paint.color = tint(color, 40)
+        paint.color = tint(color, if (luminous) 87 else 40)
         c.drawPath(path, paint)
         paint.strokeWidth = width
         paint.color = color
@@ -370,6 +375,12 @@ internal class Hardware(context: Context) {
         paint.alpha = 255
     }
 
+    fun eqFaceplate(c: Canvas, width: Float) {
+        shade(c, texture, 0f, 44f, width, 393f)
+        shade(c, fxRackShade, 0f, 44f, width, 393f)
+        line(c, 0f, 44.5f, width, 44.5f, 0xff556068.toInt(), .8f)
+    }
+
     fun background(c: Canvas, width: Float) {
         shade(c, texture, 0f, 0f, width, 393f)
         rect(c, 0f, 0f, width, 393f, 0xa90a0d0e.toInt())
@@ -433,12 +444,13 @@ internal class Hardware(context: Context) {
         paint.strokeWidth = if (active) 1.3f else .75f
         c.drawCircle(x, y, radius - 1f, paint)
         paint.style = Paint.Style.FILL
-        paint.color = color
-        c.drawCircle(x, y, 10f, paint)
+        val core = if (active) 11.5f else 10f
+        paint.color = if (active) mixColor(color, Color.WHITE, .25f) else color
+        c.drawCircle(x, y, core, paint)
         paint.style = Paint.Style.STROKE
         paint.color = 0xffdfedf2.toInt()
-        paint.strokeWidth = .8f
-        c.drawCircle(x, y, 10f, paint)
+        paint.strokeWidth = if (active) 1.9f else .8f
+        c.drawCircle(x, y, core, paint)
         paint.style = Paint.Style.FILL
         text(c, label, x, y, 10f, 0xff142126.toInt(), weight = 700)
     }

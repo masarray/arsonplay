@@ -379,6 +379,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     val y = y(changeIndex)
                     pointer = -1
                     held = null
+                    if (event.actionMasked == MotionEvent.ACTION_UP && graph.finishTap(x, y, state.page)) refresh()
                     graph.endTouch()
                     if (hit?.click != null && hit.bounds.contains(x, y)) {
                         hit.click.invoke()
@@ -477,6 +478,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         art.key(c, "", backX, 2f, 60f, 37f, pressed, accent = Tone.BLUE.color)
         c.save()
         c.translate(backX + 30f, 20f)
+        c.scale(.72f, .72f)
         art.paint.color = if (pressed) INK else 0xff212729.toInt()
         c.drawPath(backArrow, art.paint)
         c.restore()
@@ -535,7 +537,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val deckWidth = canvasWidth - if (send) sendWidth() else 0f
         val inner = if (send) 2f else 5f
         val stripWidth = mixerStripWidth(deckWidth - if (send) 1f else 0f, inner, count)
-        val step = stripWidth + 6f
+        val step = stripWidth + MIXER_STRIP_GAP
         val masterX = inner + count * step
         val bus = if (aux) state.auxBus else state.fxBus
         for (column in 0 until count) {
@@ -1070,24 +1072,42 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun horizontal(c: Canvas, label: String, x: Float, y: Float, width: Float, value: Float,
-        min: Float, max: Float, display: String, set: (Float) -> Unit) {
+        min: Float, max: Float, display: String, hardwareSlider: Boolean = false, set: (Float) -> Unit) {
         val labelSize = if (width < 90f) 7f else 10f
         art.text(c, "$label  $display", x + width * .5f, y + 7f, labelSize, LABEL)
         val start = x + 9f
         val end = x + width - 9f
         val center = start + (end - start) * ((value - min) / (max - min)).coerceIn(0f, 1f)
         art.rounded(c, start, y + 23f, end, y + 29f, 3f, 0xff070b0d.toInt())
-        art.image(c, "dsp-thumbs/teal_cyan.png", center - 10, y + 17, 20f, 17f)
-        drag(x, y + 13f, width, 31f) { px, _ ->
+        if (hardwareSlider) {
+            art.line(c, start, y + 26f, center, y + 26f, 0xff80e5ef.toInt(), 2f)
+            art.image(c, "mixer/pan-slider.png", center - 5.4f, y + 14f, 10.8f, 24f)
+        } else art.image(c, "dsp-thumbs/teal_cyan.png", center - 10, y + 17, 20f, 17f)
+        val adjust: (Float) -> Unit = { px ->
             set(min + ((px - start) / (end - start)).coerceIn(0f, 1f) * (max - min))
             graph.dirty()
             invalidate()
+        }
+        if (!hardwareSlider) drag(x, y + 13f, width, 31f) { px, _ -> adjust(px) }
+        else if (collecting) {
+            var grabOffset = 0f
+            var grabbed = false
+            hits += Hit(RectF(x, y + 13f, x + width, y + 44f), begin = {
+                grabbed = abs(downX - center) <= 10f
+                grabOffset = if (grabbed) center - downX else 0f
+            }, drag = { px, _ ->
+                if (!grabbed || px != downX) {
+                    adjust(px + grabOffset)
+                    grabbed = false
+                }
+            })
         }
     }
 
     private fun drawDsp(c: Canvas) {
         val page = state.page
         editorHeader(c, page.title, state.channel.name)
+        if (page == Page.EQ) art.eqFaceplate(c, canvasWidth)
         graph.draw(c, canvasWidth, page, host.metersLive, if (state.editingMain) mainDynamics[0] else channelGr)
         val area = graph.touchBounds
         drag(area.left, area.top, area.width(), area.height()) { x, y ->
@@ -1181,27 +1201,27 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 val left = if (canvasWidth < 510f) 112f else 205f
                 val step = (pane.left - left - 6f) / 2f
                 horizontal(c, "THRESHOLD", left, 349f, step - 5f, channel.deEsserThreshold,
-                    -54f, -6f, formatDb(channel.deEsserThreshold, false)) {
+                    -54f, -6f, formatDb(channel.deEsserThreshold, false), hardwareSlider = true) {
                     channel.deEsserThreshold = it; updateEq()
                 }
                 horizontal(c, "MAX REDUCTION", left + step, 349f, step - 5f, channel.deEsserDepth,
-                    0f, 15f, formatDb(channel.deEsserDepth, false)) {
+                    0f, 15f, formatDb(channel.deEsserDepth, false), hardwareSlider = true) {
                     channel.deEsserDepth = it; updateEq()
                 }
             } else if (showEqControls && graph.eqHandle < PEQ_BANDS) {
                 val left = if (canvasWidth < 510f) 112f else 205f
                 val step = (pane.left - left - 6f) / 3f
                 val sliderWidth = step - 5f
-                horizontal(c, "FREQ", left, 349f, sliderWidth, log10(band.hz), log10(20f), log10(20000f), "${band.hz.toInt()} Hz") {
+                horizontal(c, "FREQ", left, 349f, sliderWidth, log10(band.hz), log10(20f), log10(20000f), "${band.hz.toInt()} Hz", hardwareSlider = true) {
                     channel.bands[state.band].hz = 10f.pow(it)
                     graph.dirty(); state.changed()
                 }
-                horizontal(c, "GAIN", left + step, 349f, sliderWidth, band.db, -18f, 18f, formatDb(band.db, false)) {
+                horizontal(c, "GAIN", left + step, 349f, sliderWidth, band.db, -18f, 18f, formatDb(band.db, false), hardwareSlider = true) {
                     channel.bands[state.band].db = it
                     graph.dirty(); state.changed()
                 }
                 val qDisplay = String.format(java.util.Locale.US, "%.1f", band.q)
-                horizontal(c, "Q", left + 2 * step, 349f, sliderWidth, band.q, .2f, 12f, qDisplay) {
+                horizontal(c, "Q", left + 2 * step, 349f, sliderWidth, band.q, .2f, 12f, qDisplay, hardwareSlider = true) {
                     channel.bands[state.band].q = it
                     graph.dirty(); state.changed()
                 }

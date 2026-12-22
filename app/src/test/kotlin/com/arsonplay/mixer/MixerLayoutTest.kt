@@ -45,7 +45,7 @@ class MixerLayoutTest {
         val count = visibleChannels(785f, 0f, 12)
         val width = mixerStripWidth(785f, 5f, count)
         assertEquals(6, count + 1)
-        assertEquals(785f, 5f + count * (width + 6f) + width, 0.01f)
+        assertEquals(785f, 5f + count * (width + MIXER_STRIP_GAP) + width, 0.01f)
     }
 
     @Test fun browserUsesFullSafeHeightBetweenMixerStrips() {
