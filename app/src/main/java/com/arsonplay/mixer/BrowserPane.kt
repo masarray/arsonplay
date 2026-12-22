@@ -155,6 +155,8 @@ internal class BrowserPane(
         this.text = text
         contentDescription = name
         gravity = Gravity.CENTER
+        includeFontPadding = false
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
         setTextColor(0xffcde4e6.toInt())
         setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (text == "GO") 12f else 19f)
         isFocusable = true

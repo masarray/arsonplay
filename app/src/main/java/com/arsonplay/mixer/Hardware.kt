@@ -43,9 +43,14 @@ internal class Hardware(context: Context) {
     private val stripShade = LinearGradient(0f, 0f, 116f, 0f,
         intArrayOf(0x9b101416.toInt(), 0x3424272a, 0x3924272a, 0xa6101315.toInt()),
         floatArrayOf(0f, .12f, .75f, 1f), Shader.TileMode.CLAMP)
-    private val slotShade = LinearGradient(0f, 75f, 0f, 284f,
-        intArrayOf(0xff070a0b.toInt(), 0xff101516.toInt(), 0xff917245.toInt(), 0xff16272d.toInt(), 0xff061922.toInt()),
-        floatArrayOf(0f, .42f, .62f, .82f, 1f), Shader.TileMode.CLAMP)
+    private val slotWall = LinearGradient(77f, 0f, 83f, 0f,
+        intArrayOf(0xff232b2e.toInt(), 0xff040607.toInt(), 0xff030405.toInt(), 0xff121a1e.toInt()),
+        floatArrayOf(0f, .24f, .75f, 1f), Shader.TileMode.CLAMP)
+    private val slotLight = LinearGradient(0f, 0f, 0f, 1f,
+        intArrayOf(0x00147795, 0xff468ba3.toInt(), 0xff24667d.toInt(), 0x00147795),
+        floatArrayOf(0f, .32f, .72f, 1f), Shader.TileMode.CLAMP)
+    private val slotLightMatrix = Matrix()
+    private val captionBounds = Rect()
     private val fxRackShade = LinearGradient(0f, 46f, 0f, 388f,
         intArrayOf(0xb5090e10.toInt(), 0x5e0e1518, 0xac090e10.toInt()),
         floatArrayOf(0f, .46f, 1f), Shader.TileMode.CLAMP)
@@ -66,8 +71,8 @@ internal class Hardware(context: Context) {
             width < 43f -> 8f
             else -> 10f
         }
-        text(c, label, centerX, centerY - 1.65f, fontSize,
-            if (active) 0xfff2fff5.toInt() else 0xff111b1f.toInt(), weight = 700)
+        caption(c, label, centerX, centerY - capHeight * .075f, fontSize,
+            if (active) 0xfff2fff5.toInt() else 0xff111b1f.toInt(), capWidth - 8f)
         if (selected) line(c, centerX - capWidth * .26f, 38f, centerX + capWidth * .26f,
             38f, 0xff6ce995.toInt(), 1.2f)
     }
@@ -391,7 +396,20 @@ internal class Hardware(context: Context) {
 
     fun strip(c: Canvas) = shade(c, stripShade, 0f, 0f, 116f, 349f)
 
-    fun rail(c: Canvas) = shade(c, slotShade, 82.5f, 75f, 87.5f, 284f)
+    fun faderWell(c: Canvas, capY: Float) {
+        image(c, "hardware-stereo/fader-pocket-original.png", 64f, 48f, 32f, 263f)
+        rounded(c, 76f, 70f, 84f, 289f, 1.2f, 0xff07090a.toInt())
+        shade(c, slotWall, 77f, 72f, 83f, 287f)
+        line(c, 84f, 72f, 84f, 287f, 0xff535a5d.toInt(), .65f)
+        line(c, 77f, 288f, 83f, 288f, 0xff454e53.toInt(), .7f)
+        val lightTop = capY + 23f
+        if (lightTop < 287f) {
+            slotLightMatrix.setScale(1f, 287f - lightTop)
+            slotLightMatrix.postTranslate(0f, lightTop)
+            slotLight.setLocalMatrix(slotLightMatrix)
+            shade(c, slotLight, 79f, lightTop, 81f, 287f)
+        }
+    }
 
     fun shade(c: Canvas, shader: Shader, l: Float, t: Float, r: Float, b: Float) {
         paint.color = Color.WHITE
@@ -417,13 +435,26 @@ internal class Hardware(context: Context) {
         paint.colorFilter = filter
         image(c, "hardware-stereo/$cap.png", x, y, w, h, fit = style != "wide" && style != "long")
         paint.colorFilter = null
-        val font = when {
-            label.length == 1 -> 14f
-            label.length * 6f > w - 10f -> 8f
-            else -> 10f
+        val fit = style != "wide" && style != "long"
+        val faceHeight = if (fit) destination.height() else h
+        caption(c, label, x + w * .5f, y + h * .5f - faceHeight * .075f,
+            if (label.length == 1) 14f else 10f,
+            if (lit) 0xfff7f9fa.toInt() else 0xff181c1e.toInt(), destination.width() - 8f)
+    }
+
+    fun caption(c: Canvas, label: String, x: Float, y: Float, size: Float, color: Int,
+        availableWidth: Float = Float.POSITIVE_INFINITY) {
+        if (label.isEmpty()) return
+        paint.color = color
+        paint.textSize = size
+        paint.textAlign = Paint.Align.LEFT
+        paint.typeface = bold
+        val advance = paint.measureText(label)
+        if (advance > availableWidth && availableWidth > 0f) {
+            paint.textSize = size * availableWidth / advance
         }
-        text(c, label, x + w / 2, y + h / 2 - .5f, font,
-            if (lit) 0xfff7f9fa.toInt() else 0xff181c1e.toInt(), weight = 600)
+        paint.getTextBounds(label, 0, label.length, captionBounds)
+        c.drawText(label, x - captionBounds.exactCenterX(), y - captionBounds.exactCenterY(), paint)
     }
 
     fun handle(c: Canvas, x: Float, y: Float, color: Int, label: String, active: Boolean, pressed: Boolean) {

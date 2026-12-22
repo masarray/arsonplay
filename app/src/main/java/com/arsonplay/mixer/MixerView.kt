@@ -690,8 +690,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         if (active) {
             art.rect(c, x + 3f, y + height - 7f, x + width - 3f, y + height - 5f, CYAN)
         }
-        art.text(c, name, x + width * .5f, y + height * .5f, if (width < 58f) 8.5f else 10.5f,
-            if (active) CYAN else INK, weight = 600)
+        art.caption(c, name, x + width * .5f, y + height * .5f, if (width < 58f) 8.5f else 10.5f,
+            if (active) CYAN else INK, width - 8f)
         click(x, y, width, height, action)
     }
 
@@ -904,15 +904,18 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             if (showSolo) art.rounded(c, 59f, 20f, 101f, 47.75f, 3f, 0x66000000)
         }
         meter.housing(c, art, 3f, 49f)
-        art.image(c, "hardware-stereo/fader-pocket-original.png", 69f, 48f, 32f, 263f)
-        art.rail(c)
-        for (i in ticks.indices) {
-            val y = 75f + 209f * ticks[i]
-            art.line(c, 103f, y, if (i == 2) 112f else 109f, y, if (i == 2) 0xff9ba6aa.toInt() else 0xff505d62.toInt())
-        }
         val capY = 75f + 209f * (position ?: FaderLaw.position(value, trim))
-        art.rounded(c, 72f, capY - 20f, 99f, capY + 32f, 4f, 0x88000000.toInt())
-        art.image(c, "fader-colors/${tone.asset}.png", 71.5f, capY - 27f, 27f, 54f)
+        art.faderWell(c, capY)
+        val scale = if (trim) FaderLaw.trimScale else FaderLaw.levelScale
+        for ((mark, stop) in scale) {
+            val y = 75f + 209f * stop
+            val unity = mark == "0"
+            val color = if (unity) INK else LABEL
+            art.line(c, 95f, y, if (unity) 100f else 98f, y, color, if (unity) 1f else .65f)
+            art.text(c, mark, 114.5f, y, 7.8f, color, Paint.Align.RIGHT, weight = if (unity) 700 else 600)
+        }
+        art.rounded(c, 69.5f, capY - 19f, 91.5f, capY + 25f, 3f, 0x88000000.toInt())
+        art.image(c, "fader-colors/${tone.asset}.png", 69f, capY - 22f, 22f, 44f)
         if (faderEnabled) drag(x + 61f * sx, 90f, 55f * sx, 267f, fader = true) { _, y ->
             val pos = ((y - 119f) / 209f).coerceIn(0f, 1f)
             if (onPosition != null) onPosition(pos) else set(FaderLaw.value(pos, trim))
@@ -1024,7 +1027,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             art.rounded(c, x + 1f, 367f, x + size - 1f, 391f, 2f, 0xff172025.toInt())
             if (active) art.rounded(c, x + 1f, 367f, x + size - 1f, 391f, 2f, art.tint(tone.color, 45))
             art.line(c, x + 2f, 368f, x + size - 2f, 368f, art.tint(tone.color, if (active) 255 else 115), 1.4f)
-            art.text(c, label, x + size * .5f, 380f, if (size < 60f) 8f else 9f, if (active) INK else LABEL)
+            art.caption(c, label, x + size * .5f, 379.5f, if (size < 60f) 8f else 9f, if (active) INK else LABEL, size - 8f)
             click(x, 365f, size, 28f) { selectEditChannel(index) }
             x += size
         }
@@ -1386,9 +1389,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         art.rounded(c, selector + 1f, 69f, selector + presetWidth - 1f, 91f, 2f, 0xff101211.toInt())
         val actual = nativeEnhancerPresets.indexOfFirst { it?.contentEquals(state.enhancer) == true }
         if (actual >= 0) enhancerPresetIndex = actual
-        art.text(c, if (actual == -1) "Custom" else enhancerPresets[actual], midpoint, 80f, 10f, 0xffefdfbd.toInt())
-        art.text(c, "‹", selector + 12f, 80f, 16f, Tone.CHAMPAGNE.color)
-        art.text(c, "›", selector + presetWidth - 12f, 80f, 16f, Tone.CHAMPAGNE.color)
+        art.caption(c, if (actual == -1) "Custom" else enhancerPresets[actual], midpoint, 80f, 10f, 0xffefdfbd.toInt(), presetWidth - 56f)
+        art.caption(c, "‹", selector + 12f, 80f, 16f, Tone.CHAMPAGNE.color)
+        art.caption(c, "›", selector + presetWidth - 12f, 80f, 16f, Tone.CHAMPAGNE.color)
         click(selector, 59f, 28f, 42f) { selectEnhancerPreset(enhancerPresetIndex - 1) }
         click(selector + presetWidth - 28f, 59f, 28f, 42f) { selectEnhancerPreset(enhancerPresetIndex + 1) }
         click(selector + 28f, 59f, presetWidth - 56f, 42f) {
@@ -1774,8 +1777,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val presetWidth = min(178f, width * .51f)
         art.rounded(c, presetX, 51f, presetX + presetWidth, 73f, 3f, 0xff46616d.toInt())
         art.rounded(c, presetX + 1f, 52f, presetX + presetWidth - 1f, 72f, 3f, 0xff182228.toInt())
-        art.text(c, controls.preset, presetX + 8f, 62f, 9f, light, Paint.Align.LEFT, 600)
-        art.text(c, "⌄", presetX + presetWidth - 9f, 61f, 10f, light)
+        art.caption(c, controls.preset, presetX + (presetWidth - 18f) * .5f, 62f, 9f, light, presetWidth - 28f)
+        art.caption(c, "⌄", presetX + presetWidth - 9f, 62f, 10f, light)
         click(presetX, 47f, presetWidth, 32f) {
             AlertDialog.Builder(host).setTitle("8D SonKu presets")
                 .setItems(BrowserSonKu.presetNames) { _, index ->
@@ -1944,8 +1947,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             else -> "sonku/compact_idle.webp"
         }
         art.image(c, texture, x, y, width, height * 1.18f, fit = false)
-        art.text(c, label, x + width * .5f, y + height * .5f, if (width < 46f) 6.4f else 8.4f,
-            if (active || down) accent else 0xffe4e4df.toInt(), weight = 600)
+        art.caption(c, label, x + width * .5f, y + height * .5f, if (width < 46f) 6.4f else 8.4f,
+            if (active || down) accent else 0xffe4e4df.toInt(), width - 6f)
         click(x, y, width, height, action)
     }
 
@@ -2345,7 +2348,6 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val analysisWorker = Executors.newSingleThreadExecutor()
         val analysisHandler = android.os.Handler(android.os.Looper.getMainLooper())
         var analysisSequence = 0
-        val ticks = floatArrayOf(0f, .23f, .46f, .61f, .73f, .86f, 1f)
         val deckPages = setOf(Page.MIX, Page.GAIN, Page.AUX, Page.FX)
         val sendPages = setOf(Page.AUX, Page.FX)
         val graphPages = setOf(Page.EQ, Page.COMP, Page.GATE, Page.LIMITER)
