@@ -84,18 +84,19 @@ public:
     static constexpr int controls=20;
     void prepare(double rate) noexcept {
         eq_.prepare(rate);comp_.prepare(rate);lim_.prepare(rate);
-        previous_.fill(0.f); previousFifth_.fill(0.f); fresh_=true;
+        previous_.fill(0.f); previousUpper_.fill(0.f); fresh_=true;
         enhancerReady_=enhancer_.prepare(rate,2,EnhancerParameters::neutral());
         enhancerActive_=false;
         enhancerFade_=0;
         enhancerRamp_=enhancerReady_?static_cast<unsigned>(std::ceil(rate*.022)):0;
         previousEnhancer_.fill(0.f);
     }
-    void set(const float* p, const float* tone = nullptr, bool truePeak = false, const float* fifth = nullptr) noexcept {
-        const bool fifthChanged = fifth && !std::equal(fifth, fifth + 3, previousFifth_.begin());
+    void set(const float* p, const float* tone = nullptr, bool truePeak = false, const float* upper = nullptr, unsigned upperCount = 1) noexcept {
+        const auto count = std::min<unsigned>(upperCount, previousUpper_.size() / 3);
+        const bool upperChanged = upper && !std::equal(upper, upper + count * 3, previousUpper_.begin());
         const bool toneChanged = tone && !std::equal(tone, tone + 5, previousTone_.begin());
-        if (fresh_ || toneChanged || fifthChanged || !std::equal(p+1,p+11,previous_.data()+1)) eq_.set(p[1]>.5f,p+2,tone,fifth);
-        if (fifthChanged) std::copy_n(fifth, 3, previousFifth_.begin());
+        if (fresh_ || toneChanged || upperChanged || !std::equal(p+1,p+11,previous_.data()+1)) eq_.set(p[1]>.5f,p+2,tone,upper,count);
+        if (upperChanged) std::copy_n(upper, count * 3, previousUpper_.begin());
         if (toneChanged) std::copy_n(tone, 5, previousTone_.begin());
         if(fresh_||!std::equal(p+11,p+17,previous_.data()+11))comp_.set(p[11]>.5f,p+12);
         if(fresh_||truePeak!=truePeak_||!std::equal(p+17,p+20,previous_.data()+17))
@@ -140,7 +141,7 @@ private:
     StereoCompressor comp_;
     StereoPeakLimiter lim_;
     std::array<float,controls> previous_{};
-    std::array<float,3> previousFifth_{};
+    std::array<float,18> previousUpper_{};
     std::array<float,5> previousTone_{};
     bool fresh_=true, truePeak_=false;
 };

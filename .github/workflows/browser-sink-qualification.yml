@@ -55,16 +55,10 @@ jobs:
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             mkdir -p qualification/results
-            adb shell am instrument -w -r -e class com.arsonplay.mixer.BrowserSinkQualificationTest,com.arsonplay.mixer.WebViewPcmQualificationTest com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/instrumentation.txt
-            adb shell am instrument -w -r -e class com.arsonplay.mixer.YouTubeFieldProbe com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/youtube-probe.txt
-            adb logcat -d -s ArSonPlayQualification:I > qualification/results/logcat.txt
-            grep 'YOUTUBE PUBLIC PROBE' qualification/results/logcat.txt
-            grep -F 'OK (2 tests)' qualification/results/instrumentation.txt
-            adb shell am instrument -w -r -e class com.arsonplay.mixer.BrowserAudioCheckQualificationTest com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/browser-check.txt
-            grep -F 'OK (1 test)' qualification/results/browser-check.txt
             adb shell am instrument -w -r -e class com.arsonplay.mixer.ChannelEditQualificationTest com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/channel-edit.txt
             grep -F 'OK (3 tests)' qualification/results/channel-edit.txt
             adb exec-out run-as com.arsonplay.mixer cat files/peq-touch.png > qualification/results/peq-touch.png
+            adb exec-out run-as com.arsonplay.mixer cat files/mixer-polish.png > qualification/results/mixer-polish.png
             adb exec-out run-as com.arsonplay.mixer cat files/channel-edit.png > qualification/results/channel-edit.png
             adb exec-out run-as com.arsonplay.mixer cat files/main-graphs.png > qualification/results/main-graphs.png
             adb exec-out run-as com.arsonplay.mixer cat files/meter-glow.png > qualification/results/meter-glow.png
@@ -74,6 +68,13 @@ jobs:
             adb exec-out run-as com.arsonplay.mixer cat files/fx-edit.png > qualification/results/fx-edit.png
             adb exec-out run-as com.arsonplay.mixer cat files/fx-reverb.png > qualification/results/fx-reverb.png
             adb exec-out run-as com.arsonplay.mixer cat files/fx-compact.png > qualification/results/fx-compact.png
+            adb shell am instrument -w -r -e class com.arsonplay.mixer.BrowserSinkQualificationTest,com.arsonplay.mixer.WebViewPcmQualificationTest com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/instrumentation.txt
+            grep -F 'OK (2 tests)' qualification/results/instrumentation.txt
+            adb shell am instrument -w -r -e class com.arsonplay.mixer.BrowserAudioCheckQualificationTest com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner | tee qualification/results/browser-check.txt
+            grep -F 'OK (1 test)' qualification/results/browser-check.txt
+            timeout --signal=TERM --kill-after=10s 120s adb shell am instrument -w -r -e class com.arsonplay.mixer.YouTubeFieldProbe com.arsonplay.mixer.test/androidx.test.runner.AndroidJUnitRunner > qualification/results/youtube-probe.txt
+            adb logcat -d -s ArSonPlayQualification:I > qualification/results/logcat.txt
+            grep 'YOUTUBE PUBLIC PROBE' qualification/results/logcat.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

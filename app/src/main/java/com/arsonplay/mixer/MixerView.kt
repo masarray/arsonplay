@@ -304,6 +304,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                             .pow(1.5f)).coerceIn(.2f, 12f)
                         if (abs(next - gesture.band.q) >= .001f) {
                             gesture.band.q = next
+                            state.channel.eqOn = true
                             graph.dirty()
                             state.changed()
                             invalidate()
@@ -378,6 +379,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                     val y = y(changeIndex)
                     pointer = -1
                     held = null
+                    if (event.actionMasked == MotionEvent.ACTION_UP && graph.finishTap(x, y, state.page)) refresh()
                     graph.endTouch()
                     if (hit?.click != null && hit.bounds.contains(x, y)) {
                         hit.click.invoke()
@@ -436,6 +438,12 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val step = (canvasWidth - brand - if (wide) 42f else 22f) / 11f
         val w = min(60f, step - if (wide) 4f else 2f)
         var x = brand + 2f
+        fun command(label: String, selected: Boolean = false, action: () -> Unit) {
+            val pressed = held?.bounds?.contains(x + w / 2f, 20f) == true
+            art.commandKey(c, label, x, w, selected, pressed)
+            click(x, 2f, w, 37f, action)
+            x += step
+        }
         fun button(label: String, page: Page) {
             val mode = when {
                 state.page != page -> label
@@ -443,30 +451,22 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 page == Page.FX -> "FX ${state.fxBus + 1}"
                 else -> label
             }
-            key(c, mode, x, 2f, w, 37f, state.page == page) { show(page) }
-            if (state.page == page) {
-                val color = when (page) { Page.GAIN -> Tone.GOLD.color; Page.AUX -> Tone.TEAL.color
-                    Page.FX -> Tone.BLUE.color; else -> Tone.GREEN.color }
-                art.rect(c, x + w * .2f, 38f, x + w * .8f, 40f, color)
-            }
-            x += step
+            command(mode, state.page == page) { show(page) }
         }
         button("MIX", Page.MIX)
         button("GAIN", Page.GAIN)
         button("AUX", Page.AUX)
         button("FX", Page.FX)
         button(if (wide) "METERS" else "MTR", Page.METERS)
-        button(if (wide) "PLAYER" else "PLAY", Page.PLAYER)
-        key(c, "❮", x, 2f, w, 37f) { changeBank(-1, count) }
-        x += step
-        key(c, "❯", x, 2f, w, 37f) { changeBank(1, count) }
-        x += step
+        button(if (wide) "BROWSER" else "WEB", Page.PLAYER)
+        command("❮") { changeBank(-1, count) }
+        command("❯") { changeBank(1, count) }
         val bankTag = if (wide) 40f else 20f
         art.text(c, "${state.bank + 1}–${min(state.bank + count, deck().size)}", x + bankTag * .45f, 23f, if (wide) 10f else 7f, LABEL)
         x += bankTag
         button("I/O", Page.IO)
         button("EDIT", Page.EDIT)
-        key(c, "MENU", x, 2f, w, 37f) { liveMenu() }
+        command("MENU") { liveMenu() }
     }
 
     private fun editorHeader(c: Canvas, title: String, detail: String) {
@@ -478,6 +478,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         art.key(c, "", backX, 2f, 60f, 37f, pressed, accent = Tone.BLUE.color)
         c.save()
         c.translate(backX + 30f, 20f)
+        c.scale(.72f, .72f)
         art.paint.color = if (pressed) INK else 0xff212729.toInt()
         c.drawPath(backArrow, art.paint)
         c.restore()
@@ -536,7 +537,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val deckWidth = canvasWidth - if (send) sendWidth() else 0f
         val inner = if (send) 2f else 5f
         val stripWidth = mixerStripWidth(deckWidth - if (send) 1f else 0f, inner, count)
-        val step = stripWidth + 6f
+        val step = stripWidth + MIXER_STRIP_GAP
         val masterX = inner + count * step
         val bus = if (aux) state.auxBus else state.fxBus
         for (column in 0 until count) {
@@ -689,8 +690,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         if (active) {
             art.rect(c, x + 3f, y + height - 7f, x + width - 3f, y + height - 5f, CYAN)
         }
-        art.text(c, name, x + width * .5f, y + height * .5f, if (width < 58f) 8.5f else 10.5f,
-            if (active) CYAN else INK, weight = 600)
+        art.caption(c, name, x + width * .5f, y + height * .5f, if (width < 58f) 8.5f else 10.5f,
+            if (active) CYAN else INK, width - 8f)
         click(x, y, width, height, action)
     }
 
@@ -903,25 +904,27 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             if (showSolo) art.rounded(c, 59f, 20f, 101f, 47.75f, 3f, 0x66000000)
         }
         meter.housing(c, art, 3f, 49f)
-        art.image(c, "hardware-stereo/fader-pocket-original.png", 69f, 48f, 32f, 263f)
-        art.rail(c)
-        for (i in ticks.indices) {
-            val y = 75f + 209f * ticks[i]
-            art.line(c, 103f, y, if (i == 2) 112f else 109f, y, if (i == 2) 0xff9ba6aa.toInt() else 0xff505d62.toInt())
-        }
         val capY = 75f + 209f * (position ?: FaderLaw.position(value, trim))
-        art.rounded(c, 72f, capY - 20f, 99f, capY + 32f, 4f, 0x88000000.toInt())
-        art.image(c, "fader-colors/${tone.asset}.png", 71.5f, capY - 27f, 27f, 54f)
+        art.faderWell(c, capY)
+        val scale = if (trim) FaderLaw.trimScale else FaderLaw.levelScale
+        for ((mark, stop) in scale) {
+            val y = 75f + 209f * stop
+            val unity = mark == "0"
+            val color = if (unity) INK else LABEL
+            art.line(c, 95f, y, if (unity) 100f else 98f, y, color, if (unity) 1f else .65f)
+            art.text(c, mark, 114.5f, y, 7.8f, color, Paint.Align.RIGHT, weight = if (unity) 700 else 600)
+        }
+        art.rounded(c, 69.5f, capY - 19f, 91.5f, capY + 25f, 3f, 0x88000000.toInt())
+        art.image(c, "fader-colors/${tone.asset}.png", 69f, capY - 22f, 22f, 44f)
         if (faderEnabled) drag(x + 61f * sx, 90f, 55f * sx, 267f, fader = true) { _, y ->
             val pos = ((y - 119f) / 209f).coerceIn(0f, 1f)
             if (onPosition != null) onPosition(pos) else set(FaderLaw.value(pos, trim))
         }
-        art.rect(c, 0f, 317f, 116f, 349f, 0xff1e2325.toInt())
-        art.rect(c, 0f, 317f, 116f, 349f, art.tint(tone.color, 102))
-        art.rect(c, 0f, 317f, 116f, 319f, tone.color)
+        val selected = if (state.editingMain) channel === state.main else channel === state.channels[state.selected]
+        art.channelPlate(c, tone.color, selected)
         art.text(c, label.take(18), 57f, 329f, 11f, weight = 700)
-        art.text(c, source.take(23), 57f, 341.5f, 8f, DIM)
-        click(x, 361f, width, 32f, edit)
+        art.text(c, source.take(23), 57f, 341.5f, 8f, LABEL)
+        click(x, 359f, width, 34f, edit)
         c.restore()
     }
 
@@ -1024,7 +1027,7 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             art.rounded(c, x + 1f, 367f, x + size - 1f, 391f, 2f, 0xff172025.toInt())
             if (active) art.rounded(c, x + 1f, 367f, x + size - 1f, 391f, 2f, art.tint(tone.color, 45))
             art.line(c, x + 2f, 368f, x + size - 2f, 368f, art.tint(tone.color, if (active) 255 else 115), 1.4f)
-            art.text(c, label, x + size * .5f, 380f, if (size < 60f) 8f else 9f, if (active) INK else LABEL)
+            art.caption(c, label, x + size * .5f, 379.5f, if (size < 60f) 8f else 9f, if (active) INK else LABEL, size - 8f)
             click(x, 365f, size, 28f) { selectEditChannel(index) }
             x += size
         }
@@ -1072,24 +1075,42 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
     }
 
     private fun horizontal(c: Canvas, label: String, x: Float, y: Float, width: Float, value: Float,
-        min: Float, max: Float, display: String, set: (Float) -> Unit) {
+        min: Float, max: Float, display: String, hardwareSlider: Boolean = false, set: (Float) -> Unit) {
         val labelSize = if (width < 90f) 7f else 10f
         art.text(c, "$label  $display", x + width * .5f, y + 7f, labelSize, LABEL)
         val start = x + 9f
         val end = x + width - 9f
         val center = start + (end - start) * ((value - min) / (max - min)).coerceIn(0f, 1f)
         art.rounded(c, start, y + 23f, end, y + 29f, 3f, 0xff070b0d.toInt())
-        art.image(c, "dsp-thumbs/teal_cyan.png", center - 10, y + 17, 20f, 17f)
-        drag(x, y + 13f, width, 31f) { px, _ ->
+        if (hardwareSlider) {
+            art.line(c, start, y + 26f, center, y + 26f, 0xff80e5ef.toInt(), 2f)
+            art.image(c, "mixer/pan-slider.png", center - 5.4f, y + 14f, 10.8f, 24f)
+        } else art.image(c, "dsp-thumbs/teal_cyan.png", center - 10, y + 17, 20f, 17f)
+        val adjust: (Float) -> Unit = { px ->
             set(min + ((px - start) / (end - start)).coerceIn(0f, 1f) * (max - min))
             graph.dirty()
             invalidate()
+        }
+        if (!hardwareSlider) drag(x, y + 13f, width, 31f) { px, _ -> adjust(px) }
+        else if (collecting) {
+            var grabOffset = 0f
+            var grabbed = false
+            hits += Hit(RectF(x, y + 13f, x + width, y + 44f), begin = {
+                grabbed = abs(downX - center) <= 10f
+                grabOffset = if (grabbed) center - downX else 0f
+            }, drag = { px, _ ->
+                if (!grabbed || px != downX) {
+                    adjust(px + grabOffset)
+                    grabbed = false
+                }
+            })
         }
     }
 
     private fun drawDsp(c: Canvas) {
         val page = state.page
         editorHeader(c, page.title, state.channel.name)
+        if (page == Page.EQ) art.eqFaceplate(c, canvasWidth)
         graph.draw(c, canvasWidth, page, host.metersLive, if (state.editingMain) mainDynamics[0] else channelGr)
         val area = graph.touchBounds
         drag(area.left, area.top, area.width(), area.height()) { x, y ->
@@ -1159,31 +1180,51 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
                 showEqControls = !showEqControls
                 refresh()
             }
+            if (!showEqControls) {
+                val left = if (canvasWidth < 510f) 120f else 207f
+                val step = (area.right - left) / PEQ_BANDS
+                channel.bands.forEachIndexed { i, point ->
+                    val x = left + i * step
+                    val selected = graph.eqHandle == i
+                    val color = point.tone.color
+                    art.rounded(c, x, 358f, x + step - 2f, 383f, 3f,
+                        if (selected) art.tint(color, 72) else 0xff111c21.toInt())
+                    art.line(c, x + 2f, 359f, x + step - 4f, 359f, art.tint(color, 205), 1f)
+                    art.text(c, (i + 1).toString(), x + step / 2f - 1f, 371f,
+                        if (step < 19f) 7f else 10f, if (selected) INK else color, weight = 700)
+                    click(x, 352f, step - 2f, 41f) {
+                        state.band = i
+                        graph.selectEqHandle(i)
+                        showEqControls = true
+                        refresh()
+                    }
+                }
+            }
             if (showEqControls && graph.eqHandle == DspGraph.DS_HANDLE) {
                 val left = if (canvasWidth < 510f) 112f else 205f
                 val step = (pane.left - left - 6f) / 2f
                 horizontal(c, "THRESHOLD", left, 349f, step - 5f, channel.deEsserThreshold,
-                    -54f, -6f, formatDb(channel.deEsserThreshold, false)) {
+                    -54f, -6f, formatDb(channel.deEsserThreshold, false), hardwareSlider = true) {
                     channel.deEsserThreshold = it; updateEq()
                 }
                 horizontal(c, "MAX REDUCTION", left + step, 349f, step - 5f, channel.deEsserDepth,
-                    0f, 15f, formatDb(channel.deEsserDepth, false)) {
+                    0f, 15f, formatDb(channel.deEsserDepth, false), hardwareSlider = true) {
                     channel.deEsserDepth = it; updateEq()
                 }
             } else if (showEqControls && graph.eqHandle < PEQ_BANDS) {
                 val left = if (canvasWidth < 510f) 112f else 205f
                 val step = (pane.left - left - 6f) / 3f
                 val sliderWidth = step - 5f
-                horizontal(c, "FREQ", left, 349f, sliderWidth, log10(band.hz), log10(20f), log10(20000f), "${band.hz.toInt()} Hz") {
+                horizontal(c, "FREQ", left, 349f, sliderWidth, log10(band.hz), log10(20f), log10(20000f), "${band.hz.toInt()} Hz", hardwareSlider = true) {
                     channel.bands[state.band].hz = 10f.pow(it)
                     graph.dirty(); state.changed()
                 }
-                horizontal(c, "GAIN", left + step, 349f, sliderWidth, band.db, -18f, 18f, formatDb(band.db, false)) {
+                horizontal(c, "GAIN", left + step, 349f, sliderWidth, band.db, -18f, 18f, formatDb(band.db, false), hardwareSlider = true) {
                     channel.bands[state.band].db = it
                     graph.dirty(); state.changed()
                 }
                 val qDisplay = String.format(java.util.Locale.US, "%.1f", band.q)
-                horizontal(c, "Q", left + 2 * step, 349f, sliderWidth, band.q, .2f, 12f, qDisplay) {
+                horizontal(c, "Q", left + 2 * step, 349f, sliderWidth, band.q, .2f, 12f, qDisplay, hardwareSlider = true) {
                     channel.bands[state.band].q = it
                     graph.dirty(); state.changed()
                 }
@@ -1348,9 +1389,9 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         art.rounded(c, selector + 1f, 69f, selector + presetWidth - 1f, 91f, 2f, 0xff101211.toInt())
         val actual = nativeEnhancerPresets.indexOfFirst { it?.contentEquals(state.enhancer) == true }
         if (actual >= 0) enhancerPresetIndex = actual
-        art.text(c, if (actual == -1) "Custom" else enhancerPresets[actual], midpoint, 80f, 10f, 0xffefdfbd.toInt())
-        art.text(c, "‹", selector + 12f, 80f, 16f, Tone.CHAMPAGNE.color)
-        art.text(c, "›", selector + presetWidth - 12f, 80f, 16f, Tone.CHAMPAGNE.color)
+        art.caption(c, if (actual == -1) "Custom" else enhancerPresets[actual], midpoint, 80f, 10f, 0xffefdfbd.toInt(), presetWidth - 56f)
+        art.caption(c, "‹", selector + 12f, 80f, 16f, Tone.CHAMPAGNE.color)
+        art.caption(c, "›", selector + presetWidth - 12f, 80f, 16f, Tone.CHAMPAGNE.color)
         click(selector, 59f, 28f, 42f) { selectEnhancerPreset(enhancerPresetIndex - 1) }
         click(selector + presetWidth - 28f, 59f, 28f, 42f) { selectEnhancerPreset(enhancerPresetIndex + 1) }
         click(selector + 28f, 59f, presetWidth - 56f, 42f) {
@@ -1736,8 +1777,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val presetWidth = min(178f, width * .51f)
         art.rounded(c, presetX, 51f, presetX + presetWidth, 73f, 3f, 0xff46616d.toInt())
         art.rounded(c, presetX + 1f, 52f, presetX + presetWidth - 1f, 72f, 3f, 0xff182228.toInt())
-        art.text(c, controls.preset, presetX + 8f, 62f, 9f, light, Paint.Align.LEFT, 600)
-        art.text(c, "⌄", presetX + presetWidth - 9f, 61f, 10f, light)
+        art.caption(c, controls.preset, presetX + (presetWidth - 18f) * .5f, 62f, 9f, light, presetWidth - 28f)
+        art.caption(c, "⌄", presetX + presetWidth - 9f, 62f, 10f, light)
         click(presetX, 47f, presetWidth, 32f) {
             AlertDialog.Builder(host).setTitle("8D SonKu presets")
                 .setItems(BrowserSonKu.presetNames) { _, index ->
@@ -1906,8 +1947,8 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             else -> "sonku/compact_idle.webp"
         }
         art.image(c, texture, x, y, width, height * 1.18f, fit = false)
-        art.text(c, label, x + width * .5f, y + height * .5f, if (width < 46f) 6.4f else 8.4f,
-            if (active || down) accent else 0xffe4e4df.toInt(), weight = 600)
+        art.caption(c, label, x + width * .5f, y + height * .5f, if (width < 46f) 6.4f else 8.4f,
+            if (active || down) accent else 0xffe4e4df.toInt(), width - 6f)
         click(x, y, width, height, action)
     }
 
@@ -2307,7 +2348,6 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
         val analysisWorker = Executors.newSingleThreadExecutor()
         val analysisHandler = android.os.Handler(android.os.Looper.getMainLooper())
         var analysisSequence = 0
-        val ticks = floatArrayOf(0f, .23f, .46f, .61f, .73f, .86f, 1f)
         val deckPages = setOf(Page.MIX, Page.GAIN, Page.AUX, Page.FX)
         val sendPages = setOf(Page.AUX, Page.FX)
         val graphPages = setOf(Page.EQ, Page.COMP, Page.GATE, Page.LIMITER)

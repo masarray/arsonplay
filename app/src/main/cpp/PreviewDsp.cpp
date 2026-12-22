@@ -521,11 +521,12 @@ private:
             const auto* tone = snapshot.data() + Session::renderTone + i * Session::toneStride;
             if (!std::equal(next + 10, next + 20, old + 10) ||
                 !std::equal(tone, tone + 5, channel.tone.begin()) ||
-                !std::equal(tone + 8, tone + 11, channel.tone.begin() + 8)) {
-                channel.eq.set(next[10] > .5f, next + 11, tone, tone + 8);
+                !std::equal(tone + Session::extraPeq, tone + Session::dsFrequency,
+                    channel.tone.begin() + Session::extraPeq)) {
+                channel.eq.set(next[10] > .5f, next + 11, tone, tone + Session::extraPeq, Session::extraPeqBands);
             }
-            if (!std::equal(tone + 5, tone + 8, channel.tone.begin() + 5) || tone[11] != channel.tone[11]) {
-                channel.deEsser.set(tone[5] > .5f, tone[6], tone[7], tone[11]);
+            if (!std::equal(tone + 5, tone + 8, channel.tone.begin() + 5) || tone[Session::dsFrequency] != channel.tone[Session::dsFrequency]) {
+                channel.deEsser.set(tone[5] > .5f, tone[6], tone[7], tone[Session::dsFrequency]);
             }
             std::copy_n(tone, Session::toneStride, channel.tone.begin());
             if (!std::equal(next + 20, next + 26, old + 20)) {
@@ -535,7 +536,8 @@ private:
         }
         master = snapshot[mainOffset];
         mainBus.set(snapshot.data()+mainOffset, snapshot.data()+Session::renderTone+channelCount*Session::toneStride,
-            snapshot[Session::renderTruePeak] > .5f, snapshot.data()+Session::renderTone+channelCount*Session::toneStride+8);
+            snapshot[Session::renderTruePeak] > .5f,
+            snapshot.data()+Session::renderTone+channelCount*Session::toneStride+Session::extraPeq, Session::extraPeqBands);
         mainBus.setEnhancer(snapshot.data()+Session::renderEnhancer);
         std::copy_n(snapshot.data()+Session::renderSends,sendTarget.size(),sendTarget.data());
         std::copy_n(snapshot.data()+Session::renderBuses,8,busTargets.data());

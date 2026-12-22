@@ -6,6 +6,15 @@ internal object FaderLaw {
     private val db = floatArrayOf(10f, 0f, -12f, -24f, -36f, -48f, -60f)
     private val stops = floatArrayOf(0f, .23f, .46f, .61f, .73f, .86f, 1f)
 
+    val levelScale = db.map { mark -> scaleLabel(mark.toInt()) to position(mark, false) }
+    val trimScale = (24 downTo -24 step 12).map { mark -> scaleLabel(mark) to position(mark.toFloat(), true) }
+
+    private fun scaleLabel(value: Int): String = when {
+        value > 0 -> "+$value"
+        value < 0 -> "−${-value}"
+        else -> "0"
+    }
+
     fun position(value: Float, trim: Boolean): Float {
         if (trim) return (24f - value.coerceIn(-24f, 24f)) / 48f
         val bounded = value.coerceIn(-60f, 10f)

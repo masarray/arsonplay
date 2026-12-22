@@ -9,8 +9,10 @@ internal fun visibleChannels(consoleWidth: Float, selectorWidth: Float, channelC
     return floor((consoleWidth - selectorWidth - strip) / pitch).toInt().coerceIn(1, channelCount)
 }
 
+internal const val MIXER_STRIP_GAP = 3f
+
 internal fun mixerStripWidth(deckWidth: Float, start: Float, inputCount: Int): Float =
-    ((deckWidth - start - 6f * inputCount) / (inputCount + 1)).coerceAtMost(138f)
+    ((deckWidth - start - MIXER_STRIP_GAP * inputCount) / (inputCount + 1)).coerceAtMost(138f)
 
 /** Canonical PLAYER geometry, shared by Canvas and embedded browser bounds. */
 internal data class PlayerLayout(val strips: Boolean, val selected: Boolean, val sourceX: Float, val left: Float, val right: Float, val stripWidth: Float = 116f) {

@@ -27,12 +27,15 @@ internal enum class Tone(val asset: String, val rgb: Int) {
 }
 
 internal data class Band(var hz: Float, var db: Float, var q: Float, val tone: Tone)
-internal const val PEQ_BANDS = 5
+internal const val PEQ_BANDS = 10
 internal const val DS_DEFAULT_HZ = 6500f
 internal fun defaultBands() = arrayOf(
     Band(155f, 9.6f, 1f, Tone.GREEN), Band(1800f, -5.5f, 1.6f, Tone.RUBY),
     Band(5000f, -0.5f, 2.4f, Tone.PURPLE), Band(10000f, 0f, 1f, Tone.GOLD),
-    Band(15500f, 0f, 1f, Tone.ICE)
+    Band(15500f, 0f, 1f, Tone.ICE),
+    Band(40f, 0f, 1f, Tone.BLUE), Band(330f, 0f, 1f, Tone.TEAL),
+    Band(800f, 0f, 1f, Tone.LIME), Band(3100f, 0f, 1f, Tone.PINK),
+    Band(7400f, 0f, 1f, Tone.COPPER)
 )
 
 internal class Channel(val id: String, val originalName: String, val tone: Tone, val initialLevel: Float, val defaultInput: String) {

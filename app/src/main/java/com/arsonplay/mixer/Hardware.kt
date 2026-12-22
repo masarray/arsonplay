@@ -43,12 +43,59 @@ internal class Hardware(context: Context) {
     private val stripShade = LinearGradient(0f, 0f, 116f, 0f,
         intArrayOf(0x9b101416.toInt(), 0x3424272a, 0x3924272a, 0xa6101315.toInt()),
         floatArrayOf(0f, .12f, .75f, 1f), Shader.TileMode.CLAMP)
-    private val slotShade = LinearGradient(0f, 75f, 0f, 284f,
-        intArrayOf(0xff070a0b.toInt(), 0xff101516.toInt(), 0xff917245.toInt(), 0xff16272d.toInt(), 0xff061922.toInt()),
-        floatArrayOf(0f, .42f, .62f, .82f, 1f), Shader.TileMode.CLAMP)
+    private val slotWall = LinearGradient(77f, 0f, 83f, 0f,
+        intArrayOf(0xff232b2e.toInt(), 0xff040607.toInt(), 0xff030405.toInt(), 0xff121a1e.toInt()),
+        floatArrayOf(0f, .24f, .75f, 1f), Shader.TileMode.CLAMP)
+    private val slotLight = LinearGradient(0f, 0f, 0f, 1f,
+        intArrayOf(0x00147795, 0xff468ba3.toInt(), 0xff24667d.toInt(), 0x00147795),
+        floatArrayOf(0f, .32f, .72f, 1f), Shader.TileMode.CLAMP)
+    private val slotLightMatrix = Matrix()
+    private val captionBounds = Rect()
     private val fxRackShade = LinearGradient(0f, 46f, 0f, 388f,
         intArrayOf(0xb5090e10.toInt(), 0x5e0e1518, 0xac090e10.toInt()),
         floatArrayOf(0f, .46f, 1f), Shader.TileMode.CLAMP)
+
+    private val channelPlates = HashMap<Int, LinearGradient>()
+
+    fun commandKey(c: Canvas, label: String, x: Float, width: Float, selected: Boolean, pressed: Boolean) {
+        // Exact SonKuPik K500 Perform key skins, scene 197:6116.
+        val active = selected || pressed
+        val asset = if (active) "k500/standard-on.png" else "k500/standard-off.png"
+        val capWidth = width.coerceAtMost(64f)
+        val capHeight = capWidth * (37f / 72f)
+        val centerX = x + width * .5f
+        val centerY = if (pressed) 21f else 20f
+        image(c, asset, centerX - capWidth * .5f, centerY - capHeight * .5f, capWidth, capHeight)
+        val fontSize = when {
+            width < 26f -> 6f
+            width < 43f -> 8f
+            else -> 10f
+        }
+        caption(c, label, centerX, centerY - capHeight * .075f, fontSize,
+            if (active) 0xfff2fff5.toInt() else 0xff111b1f.toInt(), capWidth - 8f)
+        if (selected) line(c, centerX - capWidth * .26f, 38f, centerX + capWidth * .26f,
+            38f, 0xff6ce995.toInt(), 1.2f)
+    }
+
+    fun channelPlate(c: Canvas, accent: Int, selected: Boolean) {
+        val surface = channelPlates.getOrPut(accent) {
+            LinearGradient(0f, 317f, 0f, 349f, mixColor(0xff111b21.toInt(), accent, .30f),
+                0xff0b1216.toInt(), Shader.TileMode.CLAMP)
+        }
+        shade(c, surface, 0f, 317f, 116f, 349f)
+        line(c, 1f, 317.7f, 115f, 317.7f, tint(accent, if (selected) 255 else 172), 1.35f)
+        if (selected) {
+            rect(c, 0f, 315f, 116f, 317f, tint(accent, 42))
+            line(c, 111f, 326f, 114f, 329f, INK, 1f)
+            line(c, 114f, 329f, 111f, 332f, INK, 1f)
+        }
+    }
+
+    private fun mixColor(a: Int, b: Int, amount: Float): Int {
+        fun blend(start: Int, end: Int) = (start + (end - start) * amount).roundToInt()
+        return Color.rgb(blend(Color.red(a), Color.red(b)), blend(Color.green(a), Color.green(b)),
+            blend(Color.blue(a), Color.blue(b)))
+    }
 
     fun fxPanel(c: Canvas, left: Float, right: Float) {
         rounded(c, left - 1f, 46f, right + 1f, 389f, 4f, Color.BLACK)
@@ -203,11 +250,16 @@ internal class Hardware(context: Context) {
         paint.shader = null
     }
 
-    fun graphStroke(c: Canvas, path: Path, color: Int, width: Float) {
+    fun graphStroke(c: Canvas, path: Path, color: Int, width: Float, luminous: Boolean = false) {
         paint.style = Paint.Style.STROKE
         paint.strokeJoin = Paint.Join.ROUND
+        if (luminous) {
+            paint.strokeWidth = width + 9f
+            paint.color = tint(color, 24)
+            c.drawPath(path, paint)
+        }
         paint.strokeWidth = width + 3.2f
-        paint.color = tint(color, 40)
+        paint.color = tint(color, if (luminous) 87 else 40)
         c.drawPath(path, paint)
         paint.strokeWidth = width
         paint.color = color
@@ -328,15 +380,36 @@ internal class Hardware(context: Context) {
         paint.alpha = 255
     }
 
+    fun eqFaceplate(c: Canvas, width: Float) {
+        shade(c, texture, 0f, 44f, width, 393f)
+        shade(c, fxRackShade, 0f, 44f, width, 393f)
+        line(c, 0f, 44.5f, width, 44.5f, 0xff556068.toInt(), .8f)
+    }
+
     fun background(c: Canvas, width: Float) {
         shade(c, texture, 0f, 0f, width, 393f)
         rect(c, 0f, 0f, width, 393f, 0xa90a0d0e.toInt())
         shade(c, headerShade, 0f, 0f, width, 44f)
+        line(c, 0f, 42f, width, 42f, 0xff314149.toInt(), 1f)
+        line(c, 0f, 43f, width, 43f, Color.BLACK, 1f)
     }
 
     fun strip(c: Canvas) = shade(c, stripShade, 0f, 0f, 116f, 349f)
 
-    fun rail(c: Canvas) = shade(c, slotShade, 82.5f, 75f, 87.5f, 284f)
+    fun faderWell(c: Canvas, capY: Float) {
+        image(c, "hardware-stereo/fader-pocket-original.png", 64f, 48f, 32f, 263f)
+        rounded(c, 76f, 70f, 84f, 289f, 1.2f, 0xff07090a.toInt())
+        shade(c, slotWall, 77f, 72f, 83f, 287f)
+        line(c, 84f, 72f, 84f, 287f, 0xff535a5d.toInt(), .65f)
+        line(c, 77f, 288f, 83f, 288f, 0xff454e53.toInt(), .7f)
+        val lightTop = capY + 23f
+        if (lightTop < 287f) {
+            slotLightMatrix.setScale(1f, 287f - lightTop)
+            slotLightMatrix.postTranslate(0f, lightTop)
+            slotLight.setLocalMatrix(slotLightMatrix)
+            shade(c, slotLight, 79f, lightTop, 81f, 287f)
+        }
+    }
 
     fun shade(c: Canvas, shader: Shader, l: Float, t: Float, r: Float, b: Float) {
         paint.color = Color.WHITE
@@ -362,13 +435,26 @@ internal class Hardware(context: Context) {
         paint.colorFilter = filter
         image(c, "hardware-stereo/$cap.png", x, y, w, h, fit = style != "wide" && style != "long")
         paint.colorFilter = null
-        val font = when {
-            label.length == 1 -> 14f
-            label.length * 6f > w - 10f -> 8f
-            else -> 10f
+        val fit = style != "wide" && style != "long"
+        val faceHeight = if (fit) destination.height() else h
+        caption(c, label, x + w * .5f, y + h * .5f - faceHeight * .075f,
+            if (label.length == 1) 14f else 10f,
+            if (lit) 0xfff7f9fa.toInt() else 0xff181c1e.toInt(), destination.width() - 8f)
+    }
+
+    fun caption(c: Canvas, label: String, x: Float, y: Float, size: Float, color: Int,
+        availableWidth: Float = Float.POSITIVE_INFINITY) {
+        if (label.isEmpty()) return
+        paint.color = color
+        paint.textSize = size
+        paint.textAlign = Paint.Align.LEFT
+        paint.typeface = bold
+        val advance = paint.measureText(label)
+        if (advance > availableWidth && availableWidth > 0f) {
+            paint.textSize = size * availableWidth / advance
         }
-        text(c, label, x + w / 2, y + h / 2 - .5f, font,
-            if (lit) 0xfff7f9fa.toInt() else 0xff181c1e.toInt(), weight = 600)
+        paint.getTextBounds(label, 0, label.length, captionBounds)
+        c.drawText(label, x - captionBounds.exactCenterX(), y - captionBounds.exactCenterY(), paint)
     }
 
     fun handle(c: Canvas, x: Float, y: Float, color: Int, label: String, active: Boolean, pressed: Boolean) {
@@ -389,12 +475,13 @@ internal class Hardware(context: Context) {
         paint.strokeWidth = if (active) 1.3f else .75f
         c.drawCircle(x, y, radius - 1f, paint)
         paint.style = Paint.Style.FILL
-        paint.color = color
-        c.drawCircle(x, y, 10f, paint)
+        val core = if (active) 11.5f else 10f
+        paint.color = if (active) mixColor(color, Color.WHITE, .25f) else color
+        c.drawCircle(x, y, core, paint)
         paint.style = Paint.Style.STROKE
         paint.color = 0xffdfedf2.toInt()
-        paint.strokeWidth = .8f
-        c.drawCircle(x, y, 10f, paint)
+        paint.strokeWidth = if (active) 1.9f else .8f
+        c.drawCircle(x, y, core, paint)
         paint.style = Paint.Style.FILL
         text(c, label, x, y, 10f, 0xff142126.toInt(), weight = 700)
     }

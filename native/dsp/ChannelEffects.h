@@ -53,7 +53,7 @@ class StereoEq {
             }
         }
     };
-    std::array<Band, 5> bands{};
+    std::array<Band, 10> bands{};
     Band highPass, lowPass;
     double rate = 48000;
 public:
@@ -63,9 +63,11 @@ public:
     }
     // The first three bands keep the original control layout. Extra holds
     // band four (Hz, dB, Q), HPF cutoff and LPF cutoff. Zero cutoff bypasses.
-    void set(bool enabled, const float* p, const float* extra = nullptr, const float* fifth = nullptr) noexcept {
+    // Upper bands are independent Hz, dB, Q triples.
+    void set(bool enabled, const float* p, const float* extra = nullptr, const float* upper = nullptr, unsigned upperCount = 1) noexcept {
         for (unsigned i = 0; i < bands.size(); ++i) {
-            const auto* b = i < 3 ? p + i * 3 : i == 3 ? extra : fifth;
+            const auto* b = i < 3 ? p + i * 3 : i == 3 ? extra :
+                upper && i - 4 < upperCount ? upper + (i - 4) * 3 : nullptr;
             if (!enabled || !b || std::abs(detail::finite(b[1], 0, -18, 18)) < 1e-5) {
                 bands[i].set({1, 0, 0, 0, 0});
                 continue;
