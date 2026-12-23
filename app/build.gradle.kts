@@ -60,6 +60,8 @@ dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.google.zxing:core:3.5.4")
     testImplementation("junit:junit:4.13.2")
+    // Platform org.json is a mock in JVM tests; actual parser exercised by the TLS fixture.
+    testImplementation("org.json:json:20260719")
     if (browserSinkQualification) {
         androidTestImplementation("androidx.media3:media3-exoplayer:1.9.3")
         androidTestImplementation("androidx.test:runner:1.6.2")

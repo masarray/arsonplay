@@ -182,7 +182,29 @@ internal class PhoneRemoteClient(private val invite: PhoneInvite, private val up
 internal data class PhoneStatePage(val revision: PhoneRevision, val ready: Boolean, val more: Boolean,
     val rows: List<PhoneRow>)
 internal object PhoneStateDecoder {
-    fun page(payload: String, index: Int): PhoneStatePage? = try { parse(JSONObject(payload), index) } catch (_: Exception) { null }
+    fun page(payload: String, index: Int): PhoneStatePage? {
+        if (!boundedJson(payload)) return null
+        return try { parse(JSONObject(payload), index) } catch (_: Exception) { null }
+    }
+    // Bound nesting before Android's platform JSON parser; a frame cap alone
+    // does not prevent thousands of nested arrays. Quoted text is not syntax.
+    private fun boundedJson(text: String): Boolean {
+        if (text.length > PhoneFrame.LIMIT || text.firstOrNull() != '{' || text.lastOrNull() != '}') return false
+        var depth=0; var quoted=false; var escaped=false
+        for (ch in text) {
+            if (quoted) {
+                if (escaped) escaped=false
+                else if (ch == '\\') escaped=true
+                else if (ch == '"') quoted=false
+                else if (ch.code < 32) return false
+            } else when(ch) {
+                '"' -> quoted=true
+                '{','[' -> if (++depth > 12) return false
+                '}',']' -> if (--depth < 0) return false
+            }
+        }
+        return depth==0 && !quoted && !escaped
+    }
     private fun parse(j: JSONObject, index: Int): PhoneStatePage? {
         if (j.opt("schema") != "arsonlink.state.v2" || decimalId(j.opt("page"), true) != index.toULong()) return null
         val status = j.opt("status")

@@ -1,0 +1,34 @@
+name: Remote HP private client probe
+on:
+  push:
+    branches: [feature/arsonremote-phone-probe]
+permissions:
+  contents: read
+concurrency:
+  group: remote-phone-probe
+  cancel-in-progress: true
+jobs:
+  phone-client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ARSONPLAY_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: "11076708"
+          log-accepted-android-sdk-licenses: false
+          packages: platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1
+      - name: Compile native Android controller and run focused real TLS tests
+        run: |
+          set -eux
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          ./gradlew --no-daemon -ParsonplayRc=true :app:compileDebugKotlin :app:testDebugUnitTest --tests 'com.arsonplay.mixer.remote.*'
