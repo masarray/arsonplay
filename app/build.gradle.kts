@@ -4,6 +4,7 @@ plugins {
 }
 
 val rcPackage = providers.gradleProperty("arsonplayRc").orNull == "true"
+val remoteField = providers.gradleProperty("arsonRemoteField").orNull == "true"
 val browserSinkQualification = providers.gradleProperty("browserSinkQualification").orNull == "true"
 
 android {
@@ -12,12 +13,14 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = if (rcPackage) "com.arsonplay.mixer.rc" else "com.arsonplay.mixer"
-        manifestPlaceholders["appLabel"] = if (rcPackage) "ArSonPlay RC" else "ArSonPlay"
+        applicationId = if (remoteField) "com.arsonplay.mixer.remote.field" else if (rcPackage) "com.arsonplay.mixer.rc" else "com.arsonplay.mixer"
+        manifestPlaceholders["appLabel"] = if (remoteField) "ArSonPlay Remote FIELD" else if (rcPackage) "ArSonPlay RC" else "ArSonPlay"
+        manifestPlaceholders["mainLauncherEnabled"] = (!remoteField).toString()
+        manifestPlaceholders["remoteFieldLauncher"] = remoteField.toString()
         minSdk = 28
         targetSdk = 35
         versionCode = 45
-        versionName = "0.24-rc.22"
+        versionName = if (remoteField) "0.24-remote-field" else "0.24-rc.22"
         if (browserSinkQualification) testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }

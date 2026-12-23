@@ -27,6 +27,19 @@ class PhoneProtocolTest {
         assertNotNull(PhoneInvite.parse(code("172.16.1.2")))
         assertNotNull(PhoneInvite.parse(code("172.31.1.2")))
     }
+    @Test fun realQrDecoderAcceptsOnlyPhonePayload() {
+        val content = code()
+        val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(content, com.google.zxing.BarcodeFormat.QR_CODE, 256, 256)
+        val pixels = IntArray(matrix.width * matrix.height) { i ->
+            if(matrix[i % matrix.width, i / matrix.width]) 0xff000000.toInt() else 0xffffffff.toInt()
+        }
+        val luminance = com.google.zxing.RGBLuminanceSource(matrix.width, matrix.height, pixels)
+        val bitmap = com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(luminance))
+        val result = com.google.zxing.qrcode.QRCodeReader().decode(bitmap)
+        assertEquals(content,result.text)
+        assertNotNull(PhoneInvite.parse(result.text))
+        assertNull(PhoneInvite.parse(result.text.replace("arsonremote://","arsonlink://")))
+    }
     @Test fun boundedFrameAndExactBytes() {
         val bytes = ByteArrayOutputStream()
         PhoneFrame.send(DataOutputStream(bytes),"STATE\t0")

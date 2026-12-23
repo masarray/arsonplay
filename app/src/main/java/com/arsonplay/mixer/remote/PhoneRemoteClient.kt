@@ -45,10 +45,12 @@ internal class PhoneRemoteClient(private val invite: PhoneInvite, private val up
     private var sequence = 0UL
     fun start() = Thread(::run, "arsonremote-phone").apply { isDaemon = true; start() }
     // UI thread only; capture the observed native revisions at the final gesture.
-    fun submit(id: ULong, op: PhoneOp, value: Double): Boolean {
+    fun submit(id: ULong, op: PhoneOp, value: Double, observed: PhoneSnapshot? = accepted.get()): Boolean {
         if (closed.get() || sequence == ULong.MAX_VALUE) return false
         val state = accepted.get() ?: return false
-        val command = PhoneIntent.build(sequence + 1UL, state, id, op, value) ?: return false
+        val command = PhoneIntent.build(sequence + 1UL, observed ?: return false, id, op, value) ?: return false
+        val current = state.rows.firstOrNull { it.id == id } ?: return false
+        if (state.revision != command.revision || !current.allows(op) || current.fences[op] != command.fence) return false
         if (!queue.offer(command)) return false
         sequence = command.sequence
         return true

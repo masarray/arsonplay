@@ -10,7 +10,7 @@ concurrency:
 jobs:
   phone-client:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       ARSONPLAY_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
     steps:
@@ -31,4 +31,22 @@ jobs:
         run: |
           set -eux
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          ./gradlew --no-daemon -ParsonplayRc=true :app:compileDebugKotlin :app:testDebugUnitTest --tests 'com.arsonplay.mixer.remote.*'
+          ./gradlew --no-daemon -ParsonRemoteField=true :app:compileDebugKotlin :app:testDebugUnitTest --tests 'com.arsonplay.mixer.remote.*'
+      - name: Create private side-by-side debug FIELD only after tests
+        run: |
+          set -eux
+          ./gradlew --no-daemon -ParsonRemoteField=true :app:assembleDebug
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p remote-field
+          cp app/build/outputs/apk/debug/app-debug.apk "remote-field/ArSonPlay-Remote-FIELD-$GITHUB_SHA.apk"
+          "${ANDROID_HOME}/build-tools/35.0.0/aapt" dump badging "remote-field/ArSonPlay-Remote-FIELD-$GITHUB_SHA.apk" >remote-field/BADGING.txt
+          grep -F "package: name='com.arsonplay.mixer.remote.field'" remote-field/BADGING.txt
+          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --print-certs "remote-field/ArSonPlay-Remote-FIELD-$GITHUB_SHA.apk" >remote-field/SIGNER.txt
+          printf '%s\n' "$GITHUB_SHA" >remote-field/SOURCE_SHA.txt
+          sha256sum remote-field/*.apk >remote-field/SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ArSonPlay-Remote-Private-FIELD-${{ github.sha }}
+          path: remote-field/
+          if-no-files-found: error
+          retention-days: 7

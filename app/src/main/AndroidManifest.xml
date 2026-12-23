@@ -8,8 +8,15 @@
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:icon="@mipmap/ic_launcher" android:usesCleartextTraffic="false">
         <activity android:name=".remote.RemoteControllerActivity" android:exported="false"
-            android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
-        <activity android:name=".MainActivity" android:exported="true"
+            android:screenOrientation="sensor" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+        <activity-alias android:name=".RemoteFieldLauncher" android:targetActivity=".remote.RemoteControllerActivity"
+            android:enabled="${remoteFieldLauncher}" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity android:name=".MainActivity" android:exported="true" android:enabled="${mainLauncherEnabled}"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
             <intent-filter>

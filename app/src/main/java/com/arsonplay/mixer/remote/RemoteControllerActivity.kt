@@ -187,9 +187,9 @@ class RemoteControllerActivity : Activity() {
         deck.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun commit(id: ULong, op: PhoneOp, value: Double) {
+    private fun commit(id: ULong, op: PhoneOp, value: Double, observed: PhoneSnapshot? = state) {
         val key = id to op
-        if (key in pending || client?.submit(id, op, value) != true) {
+        if (key in pending || client?.submit(id, op, value, observed) != true) {
             status.text = "Kontrol belum diterima. Coba setelah mixer siap."
             showRows(state)
             return
@@ -214,6 +214,8 @@ class RemoteControllerActivity : Activity() {
         private val mute = button("MUTE") { if (row?.mute != null) commit(id, PhoneOp.MUTE, if(row!!.mute) 0.0 else 1.0) }
         private var row: PhoneRow? = null
         private var trackingPan = false
+        private var panObserved: PhoneSnapshot? = null
+        private var faderObserved: PhoneSnapshot? = null
         init {
             container.addView(name)
             container.addView(acceptedFader)
@@ -222,13 +224,15 @@ class RemoteControllerActivity : Activity() {
             container.addView(panValue)
             container.addView(pan, LinearLayout.LayoutParams(-1, dp(38)))
             container.addView(mute, LinearLayout.LayoutParams(-1, dp(42)))
-            level.onFinal = { commit(id, PhoneOp.FADER, it) }
+            level.onStart = { faderObserved = state }
+            level.onFinal = { commit(id, PhoneOp.FADER, it, faderObserved); faderObserved = null }
             pan.setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {
-                override fun onStartTrackingTouch(seekBar: SeekBar) { trackingPan = true }
+                override fun onStartTrackingTouch(seekBar: SeekBar) { trackingPan = true; panObserved = state }
                 override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {}
                 override fun onStopTrackingTouch(seekBar: SeekBar) {
                     trackingPan = false
-                    commit(id, PhoneOp.PAN, (seekBar.progress - 100) / 100.0)
+                    commit(id, PhoneOp.PAN, (seekBar.progress - 100) / 100.0, panObserved)
+                    panObserved = null
                 }
             })
         }
@@ -259,6 +263,7 @@ class RemoteControllerActivity : Activity() {
         var position = -60.0
         var tracking = false
             private set
+        var onStart: () -> Unit = {}
         var onFinal: (Double) -> Unit = {}
         private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         init { contentDescription = "Fader kanal"; isFocusable = true }
@@ -281,7 +286,7 @@ class RemoteControllerActivity : Activity() {
         override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
             if(!isEnabled || height <= dp(34)) { tracking = false; return false }
             when(e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> { tracking = true; parent.requestDisallowInterceptTouchEvent(true) }
+                android.view.MotionEvent.ACTION_DOWN -> { tracking = true; onStart(); parent.requestDisallowInterceptTouchEvent(true) }
                 android.view.MotionEvent.ACTION_CANCEL -> { tracking = false; parent.requestDisallowInterceptTouchEvent(false); showRows(state); return true }
                 android.view.MotionEvent.ACTION_MOVE, android.view.MotionEvent.ACTION_UP -> if(!tracking) return false
                 else -> return false

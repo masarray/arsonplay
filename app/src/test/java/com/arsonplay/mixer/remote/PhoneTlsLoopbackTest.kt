@@ -54,7 +54,7 @@ class PhoneTlsLoopbackTest {
             }
         } finally { dir.toFile().deleteRecursively() }
     }
-    private fun state(fader: Double): String = """{"schema":"arsonlink.state.v2","status":"READY","workspace":"0","device":"2","graph":"3","roster":"4","page":"0","moreChannels":false,"channels":[{"id":"9","name":"Mic","role":"INPUT","known":true,"faderDb":$fader,"pan":0.0,"mute":false,"stereo":false,"peakLDb":-35.0,"SET_FADERAllowed":true,"SET_FADERFence":"7","SET_PANAllowed":true,"SET_PANFence":"8","SET_MUTEAllowed":true,"SET_MUTEFence":"9"}]}"""
+    private fun state(fader: Double): String = """{"schema":"arsonlink.state.v2","status":"READY","workspace":"0","device":"2","graph":"3","roster":"4","page":"0","moreChannels":false,"channels":[{"id":"9","name":"Mic","role":"INPUT","known":true,"faderDb":$fader,"pan":0.0,"mute":false,"stereo":false,"peakLDb":-35.0,"SET_FADERAllowed":true,"SET_FADERFence":"${if(fader == -10.0) 7 else 11}","SET_PANAllowed":true,"SET_PANFence":"8","SET_MUTEAllowed":true,"SET_MUTEFence":"9"}]}"""
     @Test fun pinnedTlsRoleAckAndFreshReadback() = fixture { server, invite, token ->
         val errors = LinkedBlockingQueue<Throwable>()
         val owner = thread(isDaemon = true) {
@@ -102,6 +102,7 @@ class PhoneTlsLoopbackTest {
             }
             assertTrue(receipt?.receipt?.accepted == true)
             assertEquals(-4.0,receipt?.snapshot?.rows?.single()?.fader ?: -999.0,.001)
+            assertFalse(client.submit(9UL,PhoneOp.FADER,-1.0,first?.snapshot)) // stale beginning-of-gesture fence
         } finally { client.stop();worker.join(5000);owner.join(5000) }
         assertTrue(errors.toString(),errors.isEmpty())
         assertFalse(worker.isAlive)
