@@ -56,6 +56,9 @@ tasks.named("preBuild") { dependsOn(stageApprovedArtwork) }
 
 dependencies {
     implementation("androidx.webkit:webkit:1.11.0")
+    // Controller-only QR, camera opened explicitly and core decoder pinned.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("com.google.zxing:core:3.5.4")
     testImplementation("junit:junit:4.13.2")
     if (browserSinkQualification) {
         androidTestImplementation("androidx.media3:media3-exoplayer:1.9.3")

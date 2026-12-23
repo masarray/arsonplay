@@ -2088,7 +2088,10 @@ internal class MixerView(private val host: MainActivity, private val state: Mixe
             "Shows / Snapshots" to { show(Page.SESSION) },
             "View groups" to { groupMenu(false) },
             "Mute groups" to { groupMenu(true) },
-            "Monitor mix" to { show(Page.MONITOR) }
+            "Monitor mix" to { show(Page.MONITOR) },
+            "Remote HP · Control desktop mixer" to {
+                host.startActivity(android.content.Intent(host, com.arsonplay.mixer.remote.RemoteControllerActivity::class.java))
+            }
         )
         AlertDialog.Builder(host).setTitle("Live controls")
             .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }.show()
